@@ -84,7 +84,7 @@ def _readable(
     return usable, unavailable
 
 
-def _build_prompt(sources: list[Source], question: str) -> str:
+def build_prompt(sources: list[Source], question: str) -> str:
     lines = ["<documents>"]
     current: uuid.UUID | None = None
     index = 0
@@ -107,6 +107,34 @@ def _build_prompt(sources: list[Source], question: str) -> str:
     return "\n".join(lines)
 
 
+def evidence_for(numbers: list[int], sources: dict[int, Source]) -> tuple[list[EvidenceOut], int]:
+    """The blocks behind a segment, from the database, and how many numbers were not ours."""
+    evidence: list[EvidenceOut] = []
+    dropped = 0
+    seen: set[int] = set()
+    for number in numbers:
+        source = sources.get(number)
+        if source is None:
+            dropped += 1
+            continue
+        if number in seen or len(evidence) >= MAX_EVIDENCE:
+            continue
+        seen.add(number)
+        block = source.block
+        evidence.append(
+            EvidenceOut(
+                block_id=block.id,
+                paper_id=source.paper.id,
+                paper_title=source.paper.title,
+                version_id=block.paper_version_id,
+                seq=block.seq,
+                page_no=block.page_no,
+                text=block.text,  # from the database, never the model's wording
+            )
+        )
+    return evidence, dropped
+
+
 def _present(
     result: model.ModelResult[model.RawAnswer], sources: dict[int, Source], unavailable: list
 ) -> AskOut:
@@ -117,28 +145,8 @@ def _present(
             text = raw.text.strip()
             if not text:
                 continue
-            evidence: list[EvidenceOut] = []
-            seen: set[int] = set()
-            for number in raw.block_numbers:
-                source = sources.get(number)
-                if source is None:
-                    dropped += 1
-                    continue
-                if number in seen or len(evidence) >= MAX_EVIDENCE:
-                    continue
-                seen.add(number)
-                block = source.block
-                evidence.append(
-                    EvidenceOut(
-                        block_id=block.id,
-                        paper_id=source.paper.id,
-                        paper_title=source.paper.title,
-                        version_id=block.paper_version_id,
-                        seq=block.seq,
-                        page_no=block.page_no,
-                        text=block.text,  # from the database, never the model's wording
-                    )
-                )
+            evidence, unknown = evidence_for(raw.block_numbers, sources)
+            dropped += unknown
             segments.append(
                 AnswerSegmentOut(text=text, supported=bool(evidence), evidence=evidence)
             )
@@ -160,18 +168,11 @@ def _present(
     )
 
 
-def run_cited_question(
-    db: Session,
-    user: User,
-    project: Project,
-    settings: Settings,
-    *,
-    paper_ids: list[uuid.UUID] | None,
-    question: str,
-    kind: str,
-) -> AskOut:
-    """Everything after the permission check, shared by questions and summaries."""
-    papers = _select_papers(db, project.id, paper_ids)
+def collect_sources(
+    db: Session, project_id: uuid.UUID, settings: Settings, paper_ids: list[uuid.UUID] | None
+) -> tuple[list[Source], list[UnavailablePaperOut]]:
+    """The numbered blocks of the papers, or the refusal when there is nothing fit to send."""
+    papers = _select_papers(db, project_id, paper_ids)
     usable, unavailable = _readable(db, papers)
 
     jobs = {version.current_parse_job_id: (paper, version) for paper, version in usable}
@@ -215,7 +216,22 @@ def run_cited_question(
         Source(number=n, block=block, paper=by_version[block.paper_version_id])
         for n, block in enumerate(blocks, start=1)
     ]
-    prompt = _build_prompt(sources, question)
+    return sources, unavailable
+
+
+def run_cited_question(
+    db: Session,
+    user: User,
+    project: Project,
+    settings: Settings,
+    *,
+    paper_ids: list[uuid.UUID] | None,
+    question: str,
+    kind: str,
+) -> AskOut:
+    """Everything after the permission check, shared by questions and summaries."""
+    sources, unavailable = collect_sources(db, project.id, settings, paper_ids)
+    prompt = build_prompt(sources, question)
     lookup = {source.number: source for source in sources}
 
     model.require_configured(settings)

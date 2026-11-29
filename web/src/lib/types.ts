@@ -210,6 +210,7 @@ export type Task = {
   overdue: boolean;
   paper_id: string | null;
   paper_title: string | null;
+  origin: "user" | "ai_draft";
   created_by: string;
   created_by_name: string;
   completed_at: string | null;
@@ -335,7 +336,78 @@ export type Answer = {
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
 
-export type Translation = { block_id: string; text: string; model: string; created_at: string };
+export type Motivation = {
+  author_statements: AnswerSegment[];
+  interpretations: AnswerSegment[];
+  dropped_statements: number;
+  dropped_citations: number;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};
+
+export type TaskDraft = {
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  rationale: string;
+  supported: boolean;
+  evidence: Evidence[];
+  after_tasks: { id: string; title: string; status: TaskStatus }[];
+  after_drafts: number[];
+};
+
+export type TaskDrafts = {
+  drafts: TaskDraft[];
+  dropped_drafts: number;
+  dropped_references: number;
+  tasks_sent: number;
+  tasks_open: number;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};
+
+export type SearchKeyword = { language: "en" | "zh"; text: string };
+
+export type SearchPlan = {
+  id: string;
+  query: string;
+  topic: string;
+  field: string;
+  year_from: number | null;
+  year_to: number | null;
+  keywords: SearchKeyword[];
+  model: string;
+  created_at: string;
+  can_delete: boolean;
+};
+
+export type SearchPlanResult = {
+  plan: SearchPlan;
+  dropped_keywords: number;
+  dropped_fields: number;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};
+
+export type Translation = {
+  block_id: string;
+  text: string;
+  model: string;
+  created_at: string;
+  stale: boolean;
+};
+
+export type GlossaryLanguage = "zh" | "en";
+
+export type GlossaryTerm = {
+  id: string;
+  language: GlossaryLanguage;
+  source: string;
+  target: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type GlossaryPage = { items: GlossaryTerm[]; total: number };
 
 export type TranslationsResult = {
   items: Translation[];
@@ -343,4 +415,26 @@ export type TranslationsResult = {
   missing: string[];
   model: string | null;
   usage: { input_tokens: number | null; output_tokens: number | null } | null;
+};
+
+export type MemoryKind = "direction" | "preference";
+
+export type Memory = {
+  id: string;
+  kind: MemoryKind;
+  text: string;
+  origin: "stated" | "inferred";
+  basis: { project_id: string; name: string }[];
+  version: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type MemoriesPage = { items: Memory[]; total: number; limit: number };
+
+export type MemoryInferResult = {
+  added: Memory[];
+  dropped: number;
+  projects_sent: number;
+  usage: { input_tokens: number | null; output_tokens: number | null };
 };

@@ -299,6 +299,7 @@ class Task(Base):
             name="ck_task_blocked_reason",
         ),
         CheckConstraint("(status = 'done') = (completed_at IS NOT NULL)", name="ck_task_completed"),
+        CheckConstraint("origin in ('user','ai_draft')", name="ck_task_origin"),
         Index("ix_tasks_project_status", "project_id", "status"),
         Index("ix_tasks_project_assignee", "project_id", "assignee_id"),
     )
@@ -314,6 +315,9 @@ class Task(Base):
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     due_date: Mapped[date | None] = mapped_column(Date)
     paper_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("papers.id"))
+    # Declared by the client when a task is accepted from an AI draft (specs/015, D-028); a hint,
+    # not an audit record.
+    origin: Mapped[str] = mapped_column(String(16), default="user", server_default="user")
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -347,9 +351,82 @@ class Meeting(Base):
     updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
 
 
+class GlossaryTerm(Base):
+    """A project's fixed wording for a term in one target language (specs/014)."""
+
+    __tablename__ = "glossary_terms"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "language", "source_key", name="uq_glossary_project_language_source"
+        ),
+        CheckConstraint("language in ('zh','en')", name="ck_glossary_language"),
+        CheckConstraint("char_length(source) between 1 and 200", name="ck_glossary_source_length"),
+        CheckConstraint("char_length(target) between 1 and 200", name="ck_glossary_target_length"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    language: Mapped[str] = mapped_column(String(8))
+    source: Mapped[str] = mapped_column(String(200))
+    source_key: Mapped[str] = mapped_column(Text)  # casefold can lengthen the text
+    target: Mapped[str] = mapped_column(String(200))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp()
+
+
+class UserMemory(Base):
+    """A researcher's own direction or preference (specs/017). Private to the user. `origin` says
+    who wrote it: the user, or the model with `basis` naming the projects it was inferred from."""
+
+    __tablename__ = "user_memories"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "text_key", name="uq_user_memory_text"),
+        CheckConstraint("kind in ('direction','preference')", name="ck_user_memory_kind"),
+        CheckConstraint("origin in ('stated','inferred')", name="ck_user_memory_origin"),
+        CheckConstraint("char_length(text) between 1 and 500", name="ck_user_memory_text_length"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(String(500))
+    text_key: Mapped[str] = mapped_column(Text)  # casefold can lengthen the text
+    origin: Mapped[str] = mapped_column(String(16))
+    basis: Mapped[list] = mapped_column(JSONB, default=list)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp()
+
+
+class SearchPlan(Base):
+    """A plain-language search request and what the model made of it (specs/016). Kept so the
+    request can be looked at again; the searches themselves are run one keyword at a time."""
+
+    __tablename__ = "search_plans"
+    __table_args__ = (
+        CheckConstraint("char_length(query) between 1 and 500", name="ck_search_plan_query_length"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    query: Mapped[str] = mapped_column(Text)
+    topic: Mapped[str] = mapped_column(String(200))
+    field: Mapped[str] = mapped_column(String(200))
+    year_from: Mapped[int | None] = mapped_column(Integer)
+    year_to: Mapped[int | None] = mapped_column(Integer)
+    keywords: Mapped[list] = mapped_column(JSONB, default=list)
+    model: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = timestamp()
+
+
 class BlockTranslation(Base):
     """A machine translation of one block's text (specs/012). Keyed by the text's hash, not the
-    block, so a re-parse or a new version with the same words reuses it instead of paying again."""
+    block, so a re-parse or a new version with the same words reuses it instead of paying again.
+    `glossary_key` fingerprints the terms it was made with (specs/014)."""
 
     __tablename__ = "block_translations"
     __table_args__ = (
@@ -366,6 +443,7 @@ class BlockTranslation(Base):
     content_hash: Mapped[str] = mapped_column(String(71))
     language: Mapped[str] = mapped_column(String(8))
     text: Mapped[str] = mapped_column(Text)
+    glossary_key: Mapped[str] = mapped_column(String(64), default="", server_default="")
     model: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
@@ -419,14 +497,19 @@ class ModelCall(Base):
 
     __tablename__ = "model_calls"
     __table_args__ = (
-        CheckConstraint("kind in ('ask','summary','translate')", name="ck_model_call_kind"),
+        CheckConstraint(
+            "kind in ('ask','summary','translate','motivation','task_draft','search_plan',"
+            "'memory')",
+            name="ck_model_call_kind",
+        ),
         CheckConstraint("status in ('started','succeeded','failed')", name="ck_model_call_status"),
         Index("ix_model_calls_user_created", "user_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    # Empty for calls that belong to no project, such as inferring a memory (specs/017).
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id"), index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     kind: Mapped[str] = mapped_column(String(16))
     model: Mapped[str] = mapped_column(String(64))

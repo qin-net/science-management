@@ -312,6 +312,7 @@ class TaskCreate(Strict):
     assignee_id: uuid.UUID | None = None
     due_date: date | None = None
     paper_id: uuid.UUID | None = None
+    origin: Literal["user", "ai_draft"] = "user"
 
     _title_ok = field_validator("title")(lambda cls, v: _title(v))
     _description_ok = field_validator("description")(
@@ -369,6 +370,7 @@ class TaskOut(BaseModel):
     overdue: bool
     paper_id: uuid.UUID | None
     paper_title: str | None
+    origin: str
     created_by: uuid.UUID
     created_by_name: str
     completed_at: datetime | None
@@ -583,6 +585,126 @@ class SummaryRequest(Strict):
     language: Literal["zh", "en"] = "zh"
 
 
+class MotivationOut(BaseModel):
+    author_statements: list[AnswerSegmentOut]
+    interpretations: list[AnswerSegmentOut]
+    dropped_statements: int
+    dropped_citations: int
+    model: str
+    usage: AskUsageOut
+
+
+class TaskDraftRequest(Strict):
+    language: Literal["zh", "en"] = "zh"
+    paper_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
+
+
+class DraftTaskRefOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    status: str
+
+
+class TaskDraftOut(BaseModel):
+    title: str
+    description: str
+    priority: TaskPriority
+    rationale: str
+    supported: bool
+    evidence: list[EvidenceOut]
+    after_tasks: list[DraftTaskRefOut]
+    after_drafts: list[int]
+
+
+class TaskDraftsOut(BaseModel):
+    drafts: list[TaskDraftOut]
+    dropped_drafts: int
+    dropped_references: int
+    tasks_sent: int
+    tasks_open: int
+    model: str
+    usage: AskUsageOut
+
+
+class SearchPlanRequest(Strict):
+    query: str
+
+    @field_validator("query")
+    @classmethod
+    def _query(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not 1 <= len(value) <= 500:
+            raise ValueError("the description must be 1 to 500 characters")
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError("the description contains control characters")
+        return value
+
+
+class SearchKeywordOut(BaseModel):
+    language: Literal["en", "zh"]
+    text: str
+
+
+class SearchPlanOut(BaseModel):
+    id: uuid.UUID
+    query: str
+    topic: str
+    field: str
+    year_from: int | None
+    year_to: int | None
+    keywords: list[SearchKeywordOut]
+    model: str
+    created_at: datetime
+    can_delete: bool
+
+
+class SearchPlanResultOut(BaseModel):
+    plan: SearchPlanOut
+    dropped_keywords: int
+    dropped_fields: int
+    usage: AskUsageOut
+
+
+class SearchPlansPage(BaseModel):
+    items: list[SearchPlanOut]
+
+
+def _term(value: str) -> str:
+    value = _plain_text(value, limit=200, field="the term")
+    if not value:
+        raise ValueError("the term is empty")
+    return value
+
+
+class GlossaryTermCreate(Strict):
+    language: Literal["zh", "en"]
+    source: str
+    target: str
+
+    _source_ok = field_validator("source")(lambda cls, v: _term(v))
+    _target_ok = field_validator("target")(lambda cls, v: _term(v))
+
+
+class GlossaryTermPatch(Strict):
+    target: str
+
+    _target_ok = field_validator("target")(lambda cls, v: _term(v))
+
+
+class GlossaryTermOut(BaseModel):
+    id: uuid.UUID
+    language: str
+    source: str
+    target: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class GlossaryPage(BaseModel):
+    items: list[GlossaryTermOut]
+    total: int
+
+
 class TranslateRequest(Strict):
     block_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
     language: Literal["zh", "en"] = "zh"
@@ -593,6 +715,7 @@ class TranslationOut(BaseModel):
     text: str
     model: str
     created_at: datetime
+    stale: bool  # made with other glossary wording than the project has now
 
 
 class TranslationsOut(BaseModel):
@@ -604,3 +727,63 @@ class TranslationsOut(BaseModel):
     missing: list[uuid.UUID]
     model: str | None
     usage: AskUsageOut | None
+
+
+def _memory_text(value: str) -> str:
+    value = " ".join(value.split())
+    if not 1 <= len(value) <= 500:
+        raise ValueError("the memory must be 1 to 500 characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError("the memory contains control characters")
+    return value
+
+
+class MemoryCreate(Strict):
+    kind: Literal["direction", "preference"]
+    text: str
+
+    _text_ok = field_validator("text")(lambda cls, v: _memory_text(v))
+
+
+class MemoryPatch(Strict):
+    kind: Literal["direction", "preference"] | None = None
+    text: str | None = None
+    expected_version: int = Field(ge=1)
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, value: str | None) -> str | None:
+        return None if value is None else _memory_text(value)
+
+
+class MemoryBasisOut(BaseModel):
+    project_id: uuid.UUID
+    name: str
+
+
+class MemoryOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    text: str
+    origin: str
+    basis: list[MemoryBasisOut]
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class MemoriesPage(BaseModel):
+    items: list[MemoryOut]
+    total: int
+    limit: int
+
+
+class MemoryInferRequest(Strict):
+    workspace_id: uuid.UUID
+
+
+class MemoryInferOut(BaseModel):
+    added: list[MemoryOut]
+    dropped: int
+    projects_sent: int
+    usage: AskUsageOut

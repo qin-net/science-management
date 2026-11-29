@@ -3,6 +3,7 @@ tests/fake_upstream.py, kept separate because the request/response shape is unre
 
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,8 +31,10 @@ class FakeModel:
         self._lock = threading.Lock()
         self._replies: list[ModelReply] = []
         self.calls: list[Seen] = []
-        # What every call gets once the queue is empty (the browser tests set this).
+        # What every call gets once the queue is empty (the browser tests set this). A responder,
+        # if set, builds that reply from the request instead.
         self.default = ModelReply()
+        self.responder: Callable[[dict], ModelReply] | None = None
 
     def queue_reply(self, reply: ModelReply) -> None:
         with self._lock:
@@ -42,6 +45,7 @@ class FakeModel:
             self._replies.clear()
             self.calls.clear()
             self.default = ModelReply()
+            self.responder = None
 
     def start(self) -> "FakeModel":
         fake = self
@@ -59,7 +63,12 @@ class FakeModel:
                     body = {"_unparsable": raw.decode("utf-8", "replace")}
                 with fake._lock:
                     fake.calls.append(Seen(body=body, headers=dict(self.headers)))
-                    reply = fake._replies.pop(0) if fake._replies else fake.default
+                    if fake._replies:
+                        reply = fake._replies.pop(0)
+                    elif fake.responder is not None:
+                        reply = fake.responder(body)
+                    else:
+                        reply = fake.default
                 if reply.drop:
                     self.connection.close()
                     return

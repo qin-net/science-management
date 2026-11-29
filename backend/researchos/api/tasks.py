@@ -97,6 +97,7 @@ def _render(
             overdue=_overdue(t, today),
             paper_id=t.paper_id,
             paper_title=titles.get(t.paper_id) if t.paper_id else None,
+            origin=t.origin,
             created_by=t.created_by,
             created_by_name=names.get(t.created_by, ""),
             completed_at=t.completed_at,
@@ -237,6 +238,7 @@ def create_task(
         assignee_id=payload.assignee_id,
         due_date=payload.due_date,
         paper_id=payload.paper_id,
+        origin=payload.origin,
         created_by=user.id,
         version=1,
     )

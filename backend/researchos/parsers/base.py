@@ -28,6 +28,21 @@ class ParsedBlock:
 
 
 @dataclass
+class ParsedFigure:
+    """A figure or table found by its caption. `bbox` covers the located graphics and is None
+    when only the caption was found; `image` names a PNG crop written next to the output."""
+
+    page_no: int  # 1-based
+    kind: str  # "figure" or "table"
+    label: str  # as printed, e.g. "Figure 3"
+    number: int
+    caption: str
+    caption_bbox: list[float] | None
+    bbox: list[float] | None
+    image: str | None
+
+
+@dataclass
 class ParseResult:
     parser: str
     parser_version: str
@@ -38,6 +53,8 @@ class ParseResult:
     pdf_metadata: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     duration_seconds: float = 0.0
+    # None: this parser does not look for figures, which is not the same as finding none.
+    figures: list[ParsedFigure] | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -45,7 +62,9 @@ class ParseResult:
     @classmethod
     def from_dict(cls, data: dict) -> "ParseResult":
         blocks = [ParsedBlock(**block) for block in data["blocks"]]
-        return cls(**{**data, "blocks": blocks})
+        raw_figures = data.get("figures")
+        figures = None if raw_figures is None else [ParsedFigure(**f) for f in raw_figures]
+        return cls(**{**data, "blocks": blocks, "figures": figures})
 
 
 def display_bbox(

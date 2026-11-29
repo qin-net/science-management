@@ -5,6 +5,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "
 
 import { Notes } from "@/components/Notes";
 import { PdfView } from "@/components/PdfView";
+import { MotivationPanel } from "@/components/MotivationPanel";
 import { SummaryPanel } from "@/components/SummaryPanel";
 import { type TranslationLanguage, TranslationPanel } from "@/components/TranslationPanel";
 import {
@@ -25,6 +26,7 @@ import type {
   NotesPage,
   Paper,
   Project,
+  Translation,
   TranslationsResult,
   Version,
   Workspace,
@@ -115,7 +117,7 @@ function BlockList({
   blocks: Block[];
   selected: Block | null;
   annotations: { blockId: string; start: number; end: number }[];
-  translations: Map<string, string>;
+  translations: Map<string, Translation>;
   onSelect: (block: Block) => void;
   onRange: (selection: BlockSelection | null) => void;
 }) {
@@ -177,7 +179,13 @@ function BlockList({
                 {translations.has(block.id) && (
                   <div className="block-translation" data-testid="block-translation">
                     <span className="block-translation-label">机器翻译</span>
-                    {translations.get(block.id)}
+                    {translations.get(block.id)?.text}
+                    {translations.get(block.id)?.stale && (
+                      <span className="muted small" data-testid="translation-stale">
+                        {" "}
+                        · 术语表已变，可重新翻译
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -205,7 +213,7 @@ function Blocks({
   onRange,
 }: {
   blocks: Resource<BlocksPage>;
-  translations: Map<string, string>;
+  translations: Map<string, Translation>;
   paper: Paper;
   version: Version;
   selected: Block | null;
@@ -558,7 +566,7 @@ export default function ReaderPage() {
     `${parseKey}:${language}`,
   );
   const translated = useMemo(
-    () => new Map((translations.data?.items ?? []).map((item) => [item.block_id, item.text])),
+    () => new Map((translations.data?.items ?? []).map((item) => [item.block_id, item])),
     [translations.data],
   );
 
@@ -716,7 +724,13 @@ export default function ReaderPage() {
                 base={`${base}/versions/${version.id}`}
                 page={page}
                 blocks={blocks.data.items}
-                translated={new Set(translated.keys())}
+                translated={
+                  new Set(
+                    [...translated.values()]
+                      .filter((item) => !item.stale)
+                      .map((item) => item.block_id),
+                  )
+                }
                 language={language}
                 canTranslate={role === "member" || role === "admin" || role === "owner"}
                 onLanguage={setLanguage}
@@ -724,6 +738,13 @@ export default function ReaderPage() {
               />
             )}
             <SummaryPanel
+              projectId={projectId}
+              paperId={paperId}
+              canAsk={role === "member" || role === "admin" || role === "owner"}
+              canWrite={!readOnly}
+              onSaved={() => setNotesRefresh((count) => count + 1)}
+            />
+            <MotivationPanel
               projectId={projectId}
               paperId={paperId}
               canAsk={role === "member" || role === "admin" || role === "owner"}

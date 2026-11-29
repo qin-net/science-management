@@ -13,12 +13,15 @@ from researchos.parsers import pdfium_parser
 from researchos.parsers.base import ParseError
 
 PARSERS = {pdfium_parser.PARSER_NAME: pdfium_parser.parse}
+# Figure crops go here, next to the output, where the worker looks for them.
+FIGURE_DIR = "figures"
 
 
 def main(argv: list[str]) -> int:
     name, pdf_path, out_path = argv
+    figure_dir = str(Path(out_path).parent / FIGURE_DIR)
     try:
-        payload = {"result": PARSERS[name](pdf_path).to_dict()}
+        payload = {"result": PARSERS[name](pdf_path, figure_dir).to_dict()}
     except ParseError as exc:
         payload = {"error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable}}
     Path(out_path).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")

@@ -5,7 +5,7 @@ import { type FormEvent, useState } from "react";
 
 import { ErrorNotice } from "@/components/ui";
 import { ApiFailure, sendJson } from "@/lib/api";
-import type { Answer, Paper } from "@/lib/types";
+import type { Answer, Evidence, Paper } from "@/lib/types";
 
 const UNAVAILABLE_REASONS: Record<string, string> = {
   no_file: "没有 PDF",
@@ -96,6 +96,29 @@ export function AskPanel({ projectId, papers }: { projectId: string; papers: Pap
   );
 }
 
+export function EvidenceList({ evidence, projectId }: { evidence: Evidence[]; projectId: string }) {
+  return (
+    <ul className="list">
+      {evidence.map((item) => (
+        <li className="list-item" key={item.block_id}>
+          <span className="muted small">
+            {item.paper_title ?? "（标题未知）"} · 第 {item.page_no} 页
+          </span>
+          <blockquote style={{ margin: 0, whiteSpace: "pre-wrap" }} data-testid="ask-evidence-text">
+            {item.text}
+          </blockquote>
+          <Link
+            data-testid="ask-evidence-link"
+            href={`/projects/${projectId}/papers/${item.paper_id}?block=${item.block_id}`}
+          >
+            在阅读器中定位
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function AnswerView({ answer, projectId }: { answer: Answer; projectId: string }) {
   return (
     <div className="stack" data-testid="ask-answer">
@@ -110,27 +133,7 @@ export function AnswerView({ answer, projectId }: { answer: Answer; projectId: s
           {segment.supported ? (
             <details data-testid="ask-evidence">
               <summary>有依据（{segment.evidence.length} 处原文）</summary>
-              <ul className="list">
-                {segment.evidence.map((item) => (
-                  <li className="list-item" key={item.block_id}>
-                    <span className="muted small">
-                      {item.paper_title ?? "（标题未知）"} · 第 {item.page_no} 页
-                    </span>
-                    <blockquote
-                      style={{ margin: 0, whiteSpace: "pre-wrap" }}
-                      data-testid="ask-evidence-text"
-                    >
-                      {item.text}
-                    </blockquote>
-                    <Link
-                      data-testid="ask-evidence-link"
-                      href={`/projects/${projectId}/papers/${item.paper_id}?block=${item.block_id}`}
-                    >
-                      在阅读器中定位
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+              <EvidenceList evidence={segment.evidence} projectId={projectId} />
             </details>
           ) : (
             <span className="badge queued" data-testid="ask-unsupported">

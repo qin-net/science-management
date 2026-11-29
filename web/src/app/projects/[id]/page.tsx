@@ -8,6 +8,7 @@ import { AskPanel } from "@/components/AskPanel";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
 import { Notes } from "@/components/Notes";
 import { ExportCitations } from "@/components/ExportCitations";
+import { Glossary } from "@/components/Glossary";
 import { Meetings } from "@/components/Meetings";
 import { Tasks } from "@/components/Tasks";
 import {
@@ -478,6 +479,10 @@ export default function ProjectPage() {
                   onPapersChanged={() => setNotesRefresh((value) => value + 1)}
                 />
                 <Meetings
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <Glossary
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />

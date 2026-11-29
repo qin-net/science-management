@@ -4,6 +4,7 @@ Each version owns its key, so concurrent uploads or deletes of equal bytes canno
 import hashlib
 import os
 import re
+import shutil
 import uuid
 from pathlib import Path
 
@@ -98,6 +99,32 @@ def open_pdf(key: str) -> Path:
 
 def delete(key: str) -> None:
     resolve(key).unlink(missing_ok=True)
+
+
+def version_dir(version_key: str) -> str:
+    """Files derived from a version live next to it, so deleting the version finds them."""
+    return version_key.removesuffix(".pdf")
+
+
+def figure_dir(version_key: str, job_id: uuid.UUID) -> str:
+    return f"{version_dir(version_key)}/figures/{job_id}"
+
+
+def put_file(key: str, source: Path) -> None:
+    dest = resolve(key)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, dest)
+
+
+def open_file(key: str) -> Path:
+    path = resolve(key)
+    if not path.is_file():
+        raise ApiError(410, "file_missing", "the stored file is no longer available")
+    return path
+
+
+def delete_tree(key: str) -> None:
+    shutil.rmtree(resolve(key), ignore_errors=True)
 
 
 def storage_writable() -> bool:

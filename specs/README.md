@@ -15,6 +15,15 @@
 | [006-p0-citation-export.md](./006-p0-citation-export.md) | P0.7：引用导出（BibTeX、RIS） |
 | [007-p0-cited-qa.md](./007-p0-cited-qa.md) | P0.8：带出处的文献问答（接入 Anthropic 模型） |
 | [008-p0-paper-summary.md](./008-p0-paper-summary.md) | P0.9：单篇文献的核心贡献总结 |
+| [009-p0-cockpit-reading-activity.md](./009-p0-cockpit-reading-activity.md) | 驾驶舱的阅读覆盖与 14 天活动 |
+| [010-p0-meetings.md](./010-p0-meetings.md) | 组会登记与倒计时 |
+| [011-p0-annotation-ranges.md](./011-p0-annotation-ranges.md) | 块内区间批注 |
+| [012-p0-block-translation.md](./012-p0-block-translation.md) | P0.10：按文本块的段落翻译 |
+| [013-p0-motivation-analysis.md](./013-p0-motivation-analysis.md) | P0.11：单篇文献的动机分析 |
+| [014-p0-translation-glossary.md](./014-p0-translation-glossary.md) | P0.10 续：项目术语表 |
+| [015-p0-task-drafts.md](./015-p0-task-drafts.md) | P0.5 续：AI 任务草案 |
+| [016-p0-natural-language-search.md](./016-p0-natural-language-search.md) | P0.3 续：自然语言检索 |
+| [017-p0-user-memory.md](./017-p0-user-memory.md) | P0.12：用户记忆 |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词

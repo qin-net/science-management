@@ -36,22 +36,24 @@ SYSTEM_PROMPT = (
     "return no segments. Answer in the language of the question."
 )
 
+SEGMENTS_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "text": {"type": "string"},
+            "block_numbers": {"type": "array", "items": {"type": "integer"}},
+        },
+        "required": ["text", "block_numbers"],
+        "additionalProperties": False,
+    },
+}
+
 ANSWER_SCHEMA = {
     "type": "object",
     "properties": {
         "answerable": {"type": "boolean"},
-        "segments": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "text": {"type": "string"},
-                    "block_numbers": {"type": "array", "items": {"type": "integer"}},
-                },
-                "required": ["text", "block_numbers"],
-                "additionalProperties": False,
-            },
-        },
+        "segments": SEGMENTS_SCHEMA,
     },
     "required": ["answerable", "segments"],
     "additionalProperties": False,

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
+import { TaskDrafts } from "@/components/TaskDrafts";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 import type { Member, PapersPage, Task, TaskPriority, TaskStatus, TasksPage } from "@/lib/types";
@@ -16,14 +17,14 @@ export const STATUS_LABELS: Record<TaskStatus, string> = {
   done: "完成",
   cancelled: "已取消",
 };
-const PRIORITY_LABELS: Record<TaskPriority, string> = { low: "低", normal: "普通", high: "高" };
+export const PRIORITY_LABELS: Record<TaskPriority, string> = { low: "低", normal: "普通", high: "高" };
 
-type Choices = {
+export type Choices = {
   members: Member[];
   papers: { id: string; title: string }[];
 };
 
-type Fields = {
+export type Fields = {
   title: string;
   description: string;
   priority: TaskPriority;
@@ -33,7 +34,7 @@ type Fields = {
   blocked_reason: string;
 };
 
-const EMPTY: Fields = {
+export const EMPTY: Fields = {
   title: "",
   description: "",
   priority: "normal",
@@ -55,7 +56,7 @@ function fieldsOf(task: Task): Fields {
   };
 }
 
-function FieldInputs({
+export function FieldInputs({
   value,
   onChange,
   choices,
@@ -283,6 +284,11 @@ function TaskCard({
             {task.title}
           </strong>
           <div className="row small">
+            {task.origin === "ai_draft" && (
+              <span className="badge queued" data-testid="task-origin">
+                AI 草案
+              </span>
+            )}
             {task.priority !== "normal" && (
               <span className={`badge ${task.priority === "high" ? "failed" : "queued"}`}>
                 优先级：{PRIORITY_LABELS[task.priority]}
@@ -475,6 +481,7 @@ export function Tasks({
           </div>
         </form>
       )}
+      {canWrite && <TaskDrafts projectId={projectId} choices={choices} onAccepted={page.reload} />}
       {error && <ErrorNotice error={error} />}
       {page.loading && <Loading />}
       {page.error && <ErrorNotice error={page.error} onRetry={page.reload} />}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
+import { SearchPlans } from "@/components/SearchPlans";
 import { ErrorNotice, formatTime } from "@/components/ui";
 import { ApiFailure, sendJson } from "@/lib/api";
 import type {
@@ -254,15 +255,28 @@ export function LiteratureSearch({
   const [asked, setAsked] = useState<string[]>([]);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [imported, setImported] = useState<Record<number, string>>({});
+  const [query, setQuery] = useState("");
+  const [yearFrom, setYearFrom] = useState("");
+  const [yearTo, setYearTo] = useState("");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const body: Record<string, unknown> = { query: String(form.get("query") ?? "").trim() };
-    for (const field of ["year_from", "year_to"]) {
-      const value = String(form.get(field) ?? "").trim();
-      if (value) {
-        body[field] = Number(value);
+    await runSearch(query, yearFrom, yearTo);
+  }
+
+  // A keyword from a search plan (specs/016) fills the form and runs the same search.
+  async function searchFor(words: string, from: number | null, to: number | null) {
+    setQuery(words);
+    setYearFrom(from === null ? "" : String(from));
+    setYearTo(to === null ? "" : String(to));
+    await runSearch(words, from === null ? "" : String(from), to === null ? "" : String(to));
+  }
+
+  async function runSearch(words: string, from: string, to: string) {
+    const body: Record<string, unknown> = { query: words.trim() };
+    for (const [field, value] of [["year_from", from], ["year_to", to]]) {
+      if (value.trim()) {
+        body[field] = Number(value.trim());
       }
     }
     setSearching(true);
@@ -300,19 +314,41 @@ export function LiteratureSearch({
   return (
     <section className="panel" data-testid="literature-search">
       <h2>检索文献</h2>
+      <SearchPlans projectId={projectId} busy={searching} onSearch={searchFor} />
       <form className="stack" onSubmit={(event) => void submit(event)}>
         <label>
           关键词
-          <input name="query" required maxLength={300} disabled={searching} />
+          <input
+            name="query"
+            required
+            maxLength={300}
+            disabled={searching}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
         </label>
         <div className="row">
           <label style={{ width: 110 }}>
             起始年份
-            <input name="year_from" type="number" min={1500} disabled={searching} />
+            <input
+              name="year_from"
+              type="number"
+              min={1500}
+              disabled={searching}
+              value={yearFrom}
+              onChange={(event) => setYearFrom(event.target.value)}
+            />
           </label>
           <label style={{ width: 110 }}>
             截止年份
-            <input name="year_to" type="number" min={1500} disabled={searching} />
+            <input
+              name="year_to"
+              type="number"
+              min={1500}
+              disabled={searching}
+              value={yearTo}
+              onChange={(event) => setYearTo(event.target.value)}
+            />
           </label>
           <button className="primary" disabled={searching}>
             {searching ? "检索中…" : "检索"}

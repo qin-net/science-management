@@ -17,4 +17,7 @@ export const EVENT_LABELS: Record<string, string> = {
   "meeting.created": "新建组会",
   "meeting.updated": "修改组会",
   "meeting.deleted": "删除组会",
+  "glossary.created": "添加术语",
+  "glossary.updated": "修改术语",
+  "glossary.deleted": "删除术语",
 };

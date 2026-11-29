@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import defusedxml.ElementTree as ET
 import pgserver
 import psycopg
 
@@ -45,7 +46,9 @@ JSON = {"Content-Type": "application/json"}
 EMPTY = {
     "arxiv": Reply(body=ARXIV_EMPTY),
     "openalex": Reply(body='{"meta": {"count": 0}, "results": []}', headers=JSON),
-    "crossref": Reply(body='{"message": {"total-results": 0, "items": []}}', headers=JSON),
+    "crossref": Reply(
+        body='{"message": {"total-results": 0, "items": []}}', headers=JSON
+    ),
 }
 # Seconds a "slow" source stays silent: longer than SEARCH_SOURCE_TIMEOUT_SECONDS (2) so it times
 # out, and the one retry makes the source take about four seconds in all.
@@ -104,6 +107,15 @@ def _markup(reply: Reply, source: str) -> Reply:
 HOSTILE = "<img src=x onerror=window.__pwned=1>"
 
 
+def echo_glossary(body: dict) -> ModelReply:
+    """Translate block 1 as the glossary targets it was sent, so the browser can see them."""
+    content = body["messages"][0]["content"]
+    root = ET.fromstring(f"<root>{content}</root>")
+    targets = [term.get("target") for term in root.iter("term")]
+    words = "术语：" + "、".join(targets) if targets else "没有术语"
+    return message_reply(text=json.dumps({"translations": [{"n": 1, "text": words}]}))
+
+
 def apply_model_mode(model: FakeModel, mode: str) -> None:
     """Make the fake language model behave a certain way for the browser tests."""
     if mode == "ok":
@@ -129,7 +141,106 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
     elif mode in ("translate", "translate_hostile"):
         # Every request in the browser tests translates one block, so block 1 is the only one.
         words = f"{HOSTILE}译文" if mode == "translate_hostile" else "标记文本（译文）"
-        model.default = message_reply(text=json.dumps({"translations": [{"n": 1, "text": words}]}))
+        model.default = message_reply(
+            text=json.dumps({"translations": [{"n": 1, "text": words}]})
+        )
+    elif mode == "translate_glossary":
+        model.responder = echo_glossary
+    elif mode in ("motivation", "motivation_hostile"):
+        mark = HOSTILE if mode == "motivation_hostile" else ""
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "author_statements": [
+                        {"text": f"{mark}Authors name a gap.", "block_numbers": [1]},
+                        {
+                            "text": "Authors said something unfindable.",
+                            "block_numbers": [999],
+                        },
+                    ],
+                    "interpretations": [
+                        {"text": f"{mark}Reading with a basis.", "block_numbers": [1]},
+                        {"text": "Reading without a basis.", "block_numbers": []},
+                    ],
+                }
+            )
+        )
+    elif mode in ("drafts", "drafts_hostile"):
+        mark = HOSTILE if mode == "drafts_hostile" else ""
+        base = {
+            "description": "",
+            "priority": "high",
+            "after_tasks": [],
+            "after_drafts": [],
+        }
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "drafts": [
+                        base
+                        | {
+                            "title": f"{mark}Draft with a source",
+                            "description": "Described by the model.",
+                            "rationale": f"{mark}Needed for the goal.",
+                            "block_numbers": [1],
+                            "after_tasks": [1],
+                        },
+                        base
+                        | {
+                            "title": "Draft without a source",
+                            "priority": "low",
+                            "rationale": "Comes after the first.",
+                            "block_numbers": [],
+                            "after_drafts": [0],
+                        },
+                        base
+                        | {"title": "", "rationale": "dropped", "block_numbers": []},
+                    ]
+                }
+            )
+        )
+    elif mode in ("plan", "plan_hostile"):
+        mark = HOSTILE if mode == "plan_hostile" else ""
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "topic": f"{mark}Leaf disease on phones",
+                    "field": "Computer vision",
+                    "year_from": 2021,
+                    "year_to": 0,
+                    "keywords": [
+                        {"language": "en", "text": f"{mark}lightweight leaf disease"},
+                        {"language": "zh", "text": "叶片病害识别"},
+                        {"language": "en", "text": "LIGHTWEIGHT leaf disease"},
+                    ],
+                }
+            )
+        )
+    elif mode in ("memory", "memory_hostile"):
+        mark = HOSTILE if mode == "memory_hostile" else ""
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "memories": [
+                        {
+                            "kind": "direction",
+                            "text": f"{mark}Leaf disease on phones",
+                            "basis": [1],
+                        },
+                        {
+                            "kind": "preference",
+                            "text": "Recent English papers",
+                            "basis": [1],
+                        },
+                        {"kind": "direction", "text": "Without a basis", "basis": []},
+                    ]
+                }
+            )
+        )
+    elif mode == "motivation_empty":
+        model.default = message_reply(
+            text=json.dumps({"author_statements": [], "interpretations": []})
+        )
     else:
         raise ValueError(f"unknown model mode {mode}")
 
@@ -144,7 +255,9 @@ END $$ LANGUAGE plpgsql
 DROP_HOLD = "DROP TRIGGER IF EXISTS e2e_hold ON jobs"
 
 
-def start_control(upstream: FakeUpstream, model: FakeModel, database_url: str) -> ThreadingHTTPServer:
+def start_control(
+    upstream: FakeUpstream, model: FakeModel, database_url: str
+) -> ThreadingHTTPServer:
     """A tiny HTTP control surface so Playwright can steer the fake sources between tests.
 
     GET /reset                      forget handlers, requests seen, cache, cooldowns, call counts
@@ -152,6 +265,7 @@ def start_control(upstream: FakeUpstream, model: FakeModel, database_url: str) -
     GET /model?mode=Y               change what the fake language model answers (apply_model_mode)
     GET /model-seen                 how many requests the fake language model received
     GET /seen?source=X              how many requests that source received since the last reset
+    GET /last-query?source=X        the query string of the last request that source received
     GET /hold-jobs                  new parse jobs wait an hour before a worker may take them
     GET /release-jobs               undo /hold-jobs and let waiting jobs run
     GET /alter-anchors              make every annotation remember a different text (see below)
@@ -193,7 +307,9 @@ def start_control(upstream: FakeUpstream, model: FakeModel, database_url: str) -
                 elif parts.path == "/release-jobs":
                     with psycopg.connect(dsn, autocommit=True) as conn:
                         conn.execute(DROP_HOLD)
-                        conn.execute("UPDATE jobs SET next_run_at = now() WHERE status = 'queued'")
+                        conn.execute(
+                            "UPDATE jobs SET next_run_at = now() WHERE status = 'queued'"
+                        )
                 elif parts.path == "/alter-anchors":
                     # The pdfium parser is deterministic, so re-parsing the same file cannot
                     # change a page. This gives the stored quote a hash no block has, which is
@@ -210,6 +326,9 @@ def start_control(upstream: FakeUpstream, model: FakeModel, database_url: str) -
                     payload = {"count": len(model.calls)}
                 elif parts.path == "/seen":
                     payload = {"count": upstream.count(query["source"])}
+                elif parts.path == "/last-query":
+                    seen = upstream.seen[query["source"]]
+                    payload = {"query": seen[-1].query if seen else None}
                 else:
                     status, payload = 404, {"ok": False}
             except Exception as exc:  # report to the test instead of hanging it
@@ -236,7 +355,9 @@ def write_fixtures() -> None:
         "rotate-180.pdf": pdf_samples.transformed_pdf(rotate=180),
         "rotate-270.pdf": pdf_samples.transformed_pdf(rotate=270),
         "crop.pdf": pdf_samples.transformed_pdf(crop=(30, 300, 330, 590)),
-        "crop-rotate-90.pdf": pdf_samples.transformed_pdf(rotate=90, crop=(30, 300, 330, 590)),
+        "crop-rotate-90.pdf": pdf_samples.transformed_pdf(
+            rotate=90, crop=(30, 300, 330, 590)
+        ),
         "hostile.pdf": pdf_samples.text_pdf(HOSTILE),
         "scanned.pdf": pdf_samples.scanned_pdf(),
         "encrypted.pdf": pdf_samples.encrypted_pdf(),
@@ -304,7 +425,10 @@ def main(argv: list[str]) -> int:
     control = start_control(upstream, model, database_url)
     npm = shutil.which("npm") or "npm"
     subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, env=env, check=True
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=BACKEND,
+        env=env,
+        check=True,
     )
     # Rewrites are compiled into the build, so API_ORIGIN has to be set here.
     subprocess.run([npm, "run", "build"], cwd=WEB, env=env, check=True)
@@ -327,11 +451,15 @@ def main(argv: list[str]) -> int:
         )
         processes.append(api)
         processes.append(
-            subprocess.Popen([sys.executable, "-m", "researchos.worker"], cwd=BACKEND, env=env)
+            subprocess.Popen(
+                [sys.executable, "-m", "researchos.worker"], cwd=BACKEND, env=env
+            )
         )
         wait_for(f"http://127.0.0.1:{API_PORT}/health/ready", api)
         web = subprocess.Popen(
-            [npm, "exec", "--", "next", "start", "--port", str(WEB_PORT)], cwd=WEB, env=env
+            [npm, "exec", "--", "next", "start", "--port", str(WEB_PORT)],
+            cwd=WEB,
+            env=env,
         )
         processes.append(web)
         wait_for(f"http://127.0.0.1:{WEB_PORT}/login", web)
@@ -341,7 +469,9 @@ def main(argv: list[str]) -> int:
             "E2E_BASE_URL": f"http://127.0.0.1:{WEB_PORT}",
             "E2E_FIXTURES": str(FIXTURES),
             "E2E_CONTROL": f"http://127.0.0.1:{CONTROL_PORT}",
-            "E2E_REAL_PAPER": str(pdf_samples.REAL_PAPER) if pdf_samples.REAL_PAPER.exists() else "",
+            "E2E_REAL_PAPER": str(pdf_samples.REAL_PAPER)
+            if pdf_samples.REAL_PAPER.exists()
+            else "",
         }
         return subprocess.run(
             [npm, "exec", "--", "playwright", "test", *argv], cwd=WEB, env=test_env

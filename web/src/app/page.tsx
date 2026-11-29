@@ -12,6 +12,7 @@ import {
   RecentEvents,
   Totals,
 } from "@/components/Overview";
+import { Memories } from "@/components/Memories";
 import { ErrorNotice, formatTime, Header, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 import type { Overview, Project, Workspace } from "@/lib/types";
@@ -63,6 +64,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
           <Basis today={overview.data.today} />
         </>
       )}
+      <Memories workspaceId={workspace.id} />
       {canWrite && (
         <section className="panel">
           <h2>新建研究项目</h2>
