@@ -24,6 +24,14 @@
 | [015-p0-task-drafts.md](./015-p0-task-drafts.md) | P0.5 续：AI 任务草案 |
 | [016-p0-natural-language-search.md](./016-p0-natural-language-search.md) | P0.3 续：自然语言检索 |
 | [017-p0-user-memory.md](./017-p0-user-memory.md) | P0.12：用户记忆 |
+| [018-p0-paper-figures.md](./018-p0-paper-figures.md) | P0 阅读器：原文图表、图注与页码 |
+| [019-p1-agent-foundation.md](./019-p1-agent-foundation.md) | P1.1：Agent 运行、证据和产物底座 |
+| [020-p1-literature-analysis.md](./020-p1-literature-analysis.md) | P1.2 首版：可推进、可恢复的项目内文献分析 |
+| [021-p1-literature-matrix.md](./021-p1-literature-matrix.md) | P1.3 第一切片：固定维度文献对照矩阵 |
+| [022-p1-research-questions.md](./022-p1-research-questions.md) | P1.3：研究问题与可证伪假设 |
+| [023-p1-research-plans.md](./023-p1-research-plans.md) | P1.3：版本化研究方案 |
+| [024-p1-writing-workspace.md](./024-p1-writing-workspace.md) | P1.4：可追溯写作工作区（验收中） |
+| [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报（集成验收待跑） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词
