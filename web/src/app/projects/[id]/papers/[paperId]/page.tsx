@@ -3,6 +3,7 @@
 import { useParams, useSearchParams } from "next/navigation";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 
+import { FiguresPanel } from "@/components/FiguresPanel";
 import { Notes } from "@/components/Notes";
 import { PdfView } from "@/components/PdfView";
 import { MotivationPanel } from "@/components/MotivationPanel";
@@ -712,6 +713,14 @@ export default function ReaderPage() {
                 重新解析
               </button>
             )}
+            <FiguresPanel
+              key={parseKey}
+              base={`${base}/versions/${version.id}`}
+              onPage={(next) => {
+                setSelected(null);
+                setPage(next);
+              }}
+            />
             <h2>文献信息</h2>
             <MetadataForm
               paper={paper.data}

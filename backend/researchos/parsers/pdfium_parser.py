@@ -153,7 +153,8 @@ def _captions(located: list[tuple[str, Box]]) -> list[dict]:
 def _graphics(page, page_box, rotation) -> list[Box]:
     boxes = []
     for obj in page.get_objects(filter=GRAPHIC_TYPES, max_depth=0):
-        box = display_bbox(*obj.get_bounds(), page_box, rotation)
+        left, bottom, right, top = obj.get_bounds()
+        box = display_bbox(left, bottom, right, top, page_box, rotation)
         width, height = box[2] - box[0], box[3] - box[1]
         if min(width, height) >= MIN_GRAPHIC_SIDE and width * height <= MAX_GRAPHIC_AREA:
             boxes.append(box)

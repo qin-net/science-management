@@ -166,6 +166,23 @@ class BlockOut(Out):
     content_hash: str
 
 
+class FigureOut(BaseModel):
+    id: uuid.UUID
+    kind: Literal["figure", "table"]
+    label: str
+    page_no: int
+    caption: str
+    caption_bbox: list[float] | None
+    bbox: list[float] | None
+    has_image: bool
+
+
+class FiguresOut(BaseModel):
+    parsed: bool
+    extracted: bool
+    items: list[FigureOut]
+
+
 class BlocksPage(BaseModel):
     items: list[BlockOut]
     total: int

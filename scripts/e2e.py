@@ -350,6 +350,7 @@ def write_fixtures() -> None:
     FIXTURES.mkdir(parents=True, exist_ok=True)
     samples = {
         "multipage.pdf": pdf_samples.text_pdf(pages=3),
+        "figures.pdf": pdf_samples.figure_pdf(),
         "rotate-0.pdf": pdf_samples.transformed_pdf(),
         "rotate-90.pdf": pdf_samples.transformed_pdf(rotate=90),
         "rotate-180.pdf": pdf_samples.transformed_pdf(rotate=180),
@@ -457,7 +458,7 @@ def main(argv: list[str]) -> int:
         )
         wait_for(f"http://127.0.0.1:{API_PORT}/health/ready", api)
         web = subprocess.Popen(
-            [npm, "exec", "--", "next", "start", "--port", str(WEB_PORT)],
+            [npm, "exec", "--", "next", "start", "--hostname", "127.0.0.1", "--port", str(WEB_PORT)],
             cwd=WEB,
             env=env,
         )

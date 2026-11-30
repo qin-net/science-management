@@ -38,6 +38,20 @@ def text_pdf(
     return bytes(pdf.output())
 
 
+def figure_pdf() -> bytes:
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=14)
+    pdf.add_page()
+    pdf.text(60, 100, "Figure test cover")
+    pdf.text(60, 120, uuid.uuid4().hex)
+    pdf.add_page()
+    pdf.image(Image.new("RGB", (160, 100), (28, 72, 150)), x=60, y=100, w=160, h=100)
+    pdf.text(60, 225, "Figure 1: Blue rectangle.")
+    pdf.add_page()
+    pdf.text(60, 150, "Table 1: Results without a graphic.")
+    return bytes(pdf.output())
+
+
 def single_page_pdf(marker: str = "Marker text") -> bytes:
     pdf = FPDF(unit="pt", format=PAGE_SIZE)
     pdf.set_font("helvetica", size=14)

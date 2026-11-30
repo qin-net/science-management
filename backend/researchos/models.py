@@ -1,4 +1,4 @@
-"""SQLAlchemy models for the P0 slice. See specs/001-p0-workspace-paper-import.md."""
+"""SQLAlchemy models for ResearchOS. See specs/ for lifecycle and permissions."""
 
 import uuid
 from datetime import UTC, date, datetime
@@ -164,6 +164,7 @@ class PaperVersion(Base):
     storage_key: Mapped[str] = mapped_column(String(255))
     page_count: Mapped[int | None] = mapped_column(Integer)
     pdf_metadata: Mapped[dict] = mapped_column(JSONB, default=dict)
+    figures: Mapped[list[dict] | None] = mapped_column(JSONB(none_as_null=True))
     # The last successful parse. A failed re-parse leaves it, and its blocks, in place.
     current_parse_job_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("jobs.id", use_alter=True, name="fk_versions_current_parse_job")

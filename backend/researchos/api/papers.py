@@ -34,6 +34,8 @@ from researchos.models import (
 from researchos.schemas import (
     BlockOut,
     BlocksPage,
+    FigureOut,
+    FiguresOut,
     JobOut,
     PaperOut,
     PaperPatch,
@@ -525,6 +527,7 @@ def delete_paper(
     db.commit()
     for key in keys:
         storage.delete(key)
+        storage.delete_tree(storage.version_dir(key))
 
 
 @router.get("/papers/{paper_id}/versions", response_model=list[VersionOut])
@@ -566,6 +569,44 @@ def get_file(
             "Cache-Control": "private, no-store",
         },
     )
+
+
+@router.get("/papers/{paper_id}/versions/{version_id}/figures", response_model=FiguresOut)
+def get_figures(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> FiguresOut:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    return FiguresOut(
+        parsed=version.current_parse_job_id is not None,
+        extracted=version.figures is not None,
+        items=[FigureOut(has_image=bool(item["file"]), **item) for item in version.figures or []],
+    )
+
+
+@router.get("/papers/{paper_id}/versions/{version_id}/figures/{figure_id}/image")
+def get_figure_image(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    figure_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    for item in version.figures or []:
+        if item["id"] == str(figure_id) and item["file"]:
+            return FileResponse(
+                storage.open_file(item["file"]),
+                media_type="image/png",
+                headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+            )
+    raise not_found("figure image")
 
 
 @router.get("/papers/{paper_id}/versions/{version_id}/blocks", response_model=BlocksPage)

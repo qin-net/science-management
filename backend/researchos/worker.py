@@ -12,13 +12,14 @@ import hashlib
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import subprocess
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -97,6 +98,36 @@ def validate_result(result: ParseResult) -> None:
         x0, y0, x1, y1 = block.bbox
         if not (0 <= x0 <= x1 <= 1 and 0 <= y0 <= y1 <= 1):
             raise ParseError("parser_bad_output", f"bbox out of range on page {block.page_no}")
+
+
+def validate_figures(result: ParseResult, crops: Path) -> None:
+    if result.figures is None:
+        return
+    if len(result.figures) > 300:
+        raise ParseError("parser_bad_output", "too many figures")
+    for figure in result.figures:
+        if (
+            not 1 <= figure.page_no <= result.page_count
+            or figure.kind not in ("figure", "table")
+            or not figure.caption.strip()
+            or not figure.label.strip()
+        ):
+            raise ParseError("parser_bad_output", "invalid figure metadata")
+        for box in (figure.bbox, figure.caption_bbox):
+            if box is not None and (
+                len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)
+            ):
+                raise ParseError("parser_bad_output", "invalid figure bounds")
+        if figure.image is None:
+            continue
+        if figure.bbox is None or not re.fullmatch(rf"p{figure.page_no}-[0-9]+\.png", figure.image):
+            raise ParseError("parser_bad_output", "invalid figure image name or bounds")
+        image = crops / figure.image
+        if crops.is_symlink() or image.is_symlink() or not image.is_file():
+            raise ParseError("parser_bad_output", "figure image is missing")
+        with image.open("rb") as file:
+            if file.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise ParseError("parser_bad_output", "figure image is not a PNG")
 
 
 class Worker:
@@ -245,19 +276,21 @@ class Worker:
             if proc.poll() is None:
                 _kill_group(proc)
 
-    def _parse(self, claim: Claim) -> ParseResult:
+    def _parse(self, claim: Claim, scratch: Path | None = None) -> ParseResult:
+        if scratch is None:
+            with tempfile.TemporaryDirectory(dir=storage.temp_dir()) as path:
+                return self._parse(claim, Path(path))
         pdf = storage.open_pdf(claim.storage_key)
-        with tempfile.TemporaryDirectory(dir=storage.temp_dir()) as scratch:
-            output = Path(scratch) / "result.json"
-            code = self._run_parser(claim, pdf, output)
-            try:
-                payload = json.loads(output.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise ParseError(
-                    "parser_crashed",
-                    f"parser exited with code {code} and no readable output",
-                    retryable=True,
-                ) from exc
+        output = scratch / "result.json"
+        code = self._run_parser(claim, pdf, output)
+        try:
+            payload = json.loads(output.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ParseError(
+                "parser_crashed",
+                f"parser exited with code {code} and no readable output",
+                retryable=True,
+            ) from exc
         if "error" in payload:
             error = payload["error"]
             raise ParseError(error["code"], error["message"], error.get("retryable", False))
@@ -266,11 +299,15 @@ class Worker:
         except (KeyError, TypeError) as exc:
             raise ParseError("parser_bad_output", "parser output has the wrong shape") from exc
         validate_result(result)
+        validate_figures(result, scratch / "figures")
         return result
 
     def execute(self, claim: Claim) -> None:
         try:
-            result = self._parse(claim)
+            with tempfile.TemporaryDirectory(dir=storage.temp_dir()) as scratch:
+                path = Path(scratch)
+                result = self._parse(claim, path)
+                self._record_success(claim, result, path / "figures")
         except ParseError as exc:
             self._record_failure(claim, exc.code, exc.message, exc.retryable)
         except ApiError as exc:
@@ -293,8 +330,6 @@ class Worker:
                 extra={"job_id": str(claim.job_id), "worker_id": self.worker_id},
             )
             self._record_failure(claim, "worker_error", "the worker hit an internal error", True)
-        else:
-            self._record_success(claim, result)
 
     def run_once(self) -> bool:
         self.beat()
@@ -379,7 +414,7 @@ class Worker:
                 job.next_run_at = utcnow()
                 db.commit()
 
-    def _record_success(self, claim: Claim, result: ParseResult) -> None:
+    def _record_success(self, claim: Claim, result: ParseResult, crops: Path | None = None) -> None:
         with self.sessions() as db:
             job = self._owned(db, claim)
             if job is None:
@@ -414,6 +449,22 @@ class Worker:
                     }
                 )
             db.execute(insert(PaperBlock), rows)
+            figures = []
+            for figure in result.figures or []:
+                item = asdict(figure)
+                item["id"] = str(uuid.uuid4())
+                item["caption"] = scrub(figure.caption)
+                item["label"] = scrub(figure.label)
+                image = item.pop("image")
+                item["file"] = None
+                if image is not None:
+                    if crops is None:
+                        raise ParseError("parser_bad_output", "figure crop directory is missing")
+                    key = f"{storage.figure_dir(version.storage_key, job.id)}/{item['id']}.png"
+                    storage.put_file(key, crops / image)
+                    item["file"] = key
+                figures.append(item)
+            version.figures = figures if result.figures is not None else None
             version.page_count = result.page_count
             version.pdf_metadata = {scrub(k): scrub(v) for k, v in result.pdf_metadata.items()}
             version.current_parse_job_id = job.id

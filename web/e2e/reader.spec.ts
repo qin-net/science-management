@@ -255,3 +255,22 @@ test("an expired session goes back to login", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("heading", { name: "登录 ResearchOS" })).toBeVisible();
 });
+
+test("READ-04 shows original crops and captions and opens the source page", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await upload(page, fixture("figures.pdf"));
+  await openOnlyPaper(page, "succeeded");
+
+  const panel = page.getByRole("region", { name: "原文图表" });
+  const image = panel.getByRole("img", { name: "Figure 1 原图" });
+  await image.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(panel.getByText("Figure 1: Blue rectangle.")).toBeVisible();
+  await expect(panel.getByText("Table 1: Results without a graphic.")).toBeVisible();
+  await expect(panel.getByText("仅识别到图表说明，未生成裁图。")).toBeVisible();
+  await panel.getByRole("button", { name: "查看原页（第 2 页）" }).click();
+  await waitForRender(page, 2);
+});

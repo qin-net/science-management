@@ -438,3 +438,16 @@ export type MemoryInferResult = {
   projects_sent: number;
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
+
+export type PaperFigure = {
+  id: string;
+  kind: "figure" | "table";
+  label: string;
+  page_no: number;
+  caption: string;
+  caption_bbox: number[] | null;
+  bbox: number[] | null;
+  has_image: boolean;
+};
+
+export type PaperFigures = { parsed: boolean; extracted: boolean; items: PaperFigure[] };
