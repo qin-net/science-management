@@ -9,6 +9,8 @@ const MESSAGES: Record<string, string> = {
   forbidden: "你的角色无权执行此操作",
   not_found: "内容不存在，或你无权访问",
   csrf_rejected: "请求来源未被允许，请检查 ALLOWED_ORIGINS",
+  weekly_report_not_saved: "该范围没有这个周报版本",
+  invalid_report_period: "请选择 1970 至 2099 年间的 1 至 7 个连续自然日",
   version_conflict: "内容已被他人修改，请刷新后再试",
   project_archived: "项目已归档，只读",
   file_too_large: "文件超过上传上限",

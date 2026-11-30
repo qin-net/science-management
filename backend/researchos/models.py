@@ -729,3 +729,57 @@ class ResearchPlanVersion(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
     content: Mapped[dict] = mapped_column(JSONB, deferred=True)
+
+
+class Manuscript(Base):
+    __tablename__ = "manuscripts"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("research_questions.id", ondelete="CASCADE"), unique=True
+    )
+    latest_version: Mapped[int] = mapped_column(Integer)
+
+
+class ManuscriptVersion(Base):
+    __tablename__ = "manuscript_versions"
+    __table_args__ = (
+        UniqueConstraint("manuscript_id", "version_no", name="uq_manuscript_version"),
+        CheckConstraint("version_no >= 1", name="ck_manuscript_version_no"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    manuscript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscripts.id", ondelete="CASCADE")
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    content: Mapped[dict] = mapped_column(JSONB, deferred=True)
+
+
+class WeeklyReportVersion(Base):
+    __tablename__ = "weekly_report_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "start_date",
+            "end_date",
+            "timezone",
+            "version",
+            name="uq_weekly_report_period_version",
+        ),
+        CheckConstraint("version >= 1", name="ck_weekly_report_version"),
+        CheckConstraint("end_date - start_date between 0 and 6", name="ck_weekly_report_period"),
+        CheckConstraint("timezone in ('UTC','Asia/Shanghai')", name="ck_weekly_report_timezone"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    timezone: Mapped[str] = mapped_column(String(16))
+    version: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    content: Mapped[dict] = mapped_column(JSONB)

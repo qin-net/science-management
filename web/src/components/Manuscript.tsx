@@ -1,0 +1,170 @@
+"use client";
+
+import { type FormEvent, useState } from "react";
+
+import { ErrorNotice, Loading } from "@/components/ui";
+import { api, ApiFailure, sendJson } from "@/lib/api";
+import type { BlocksPage, PapersPage } from "@/lib/types";
+import { useResource } from "@/lib/useResource";
+
+type Anchor = { key: string; block_id: string };
+type Citation = Anchor & {
+  paper_id: string; paper_title: string | null; version_id: string; page_no: number;
+  status: "current" | "superseded_version" | "superseded_parse" | "missing";
+};
+type Version = { version_no: number; title: string; outline: string; draft: string; plan_version: number | null; citations: Citation[] };
+type Listing = { latest: Version | null; versions: { version_no: number }[]; has_more: boolean };
+type Diff = { lines: string[]; truncated: boolean };
+const LIMIT = 10;
+const BLOCK_LIMIT = 100;
+const LABEL = { superseded_version: "PDF 已换版", superseded_parse: "PDF 已重新解析", missing: "来源已不可用" };
+
+function Content({ version, projectId }: { version: Version; projectId: string }) {
+  return <article className="stack">
+    <h4>{version.title} · 第 {version.version_no} 版</h4>
+    {version.plan_version && <p>研究方案版本：{version.plan_version}</p>}
+    <div><strong>大纲</strong><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{version.outline || "未填写"}</p></div>
+    <div><strong>草稿</strong><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{version.draft || "未填写"}</p></div>
+    <div><strong>原文引用</strong>
+      {version.citations.length ? <ul>{version.citations.map((item) => (
+        <li key={item.key}><code>{item.key}</code> · {item.paper_title ?? "未命名文献"} · 第 {item.page_no} 页 · {item.status === "current" ? (
+          <a target="_blank" rel="noreferrer" href={`/api/v1/projects/${projectId}/papers/${item.paper_id}/versions/${item.version_id}/file#page=${item.page_no}`}>打开原 PDF</a>
+        ) : LABEL[item.status]}</li>
+      ))}</ul> : <p>未附证据。</p>}
+    </div>
+  </article>;
+}
+
+function AddSource({ projectId, add }: { projectId: string; add: (cite: Anchor) => void }) {
+  const papers = useResource(() => api<PapersPage>(`/projects/${projectId}/papers?limit=200`), projectId);
+  const [paperId, setPaperId] = useState("");
+  const [page, setPage] = useState(1);
+  const [offset, setOffset] = useState(0);
+  const [blockId, setBlockId] = useState("");
+  const [key, setKey] = useState("");
+  const paper = papers.data?.items.find((item) => item.id === paperId);
+  const version = paper?.current_version;
+  const blocks = useResource(
+    () => version && page > 0 ? api<BlocksPage>(`/projects/${projectId}/papers/${paperId}/versions/${version.id}/blocks?page=${page}&offset=${offset}&limit=${BLOCK_LIMIT}`) : Promise.resolve(null),
+    `${paperId}:${version?.id}:${page}:${offset}`,
+  );
+  return <fieldset className="stack">
+    <legend>添加原文引用</legend>
+    <label>引用文献<select value={paperId} onChange={(e) => { setPaperId(e.target.value); setPage(1); setOffset(0); setBlockId(""); }}>
+      <option value="">选择已解析文献</option>
+      {papers.data?.items.filter((paper) => paper.current_version?.current_parse_job_id).map((paper) => <option value={paper.id} key={paper.id}>{paper.title ?? "未命名文献"}</option>)}
+    </select></label>
+    {papers.error && <ErrorNotice error={papers.error} onRetry={papers.reload} />}
+    {paper && <>
+      <label>引用页码<input type="number" min={1} max={version?.page_count ?? undefined} value={page || ""} onChange={(e) => { setPage(e.target.valueAsNumber || 0); setOffset(0); setBlockId(""); }} /></label>
+      <label>引用原文<select value={blockId} onChange={(e) => setBlockId(e.target.value)}>
+        <option value="">选择片段</option>
+        {blocks.data?.items.map((block) => <option key={block.id} value={block.id}>{block.text.slice(0, 160)}</option>)}
+      </select></label>
+      {blocks.error && <ErrorNotice error={blocks.error} onRetry={blocks.reload} />}
+      {offset > 0 && <button type="button" onClick={() => { setOffset(offset - BLOCK_LIMIT); setBlockId(""); }}>上一批原文片段</button>}
+      {(blocks.data?.total ?? 0) > offset + BLOCK_LIMIT && <button type="button" onClick={() => { setOffset(offset + BLOCK_LIMIT); setBlockId(""); }}>下一批原文片段</button>}
+    </>}
+    <label>引用键<input value={key} onChange={(e) => setKey(e.target.value)} maxLength={32} /></label>
+    <button type="button" disabled={!blocks.data?.items.some(({ id }) => id === blockId) || !/^[a-zA-Z0-9_-]{1,32}$/.test(key)}
+      onClick={() => { add({ key, block_id: blockId }); setKey(""); }}>绑定引用键</button>
+  </fieldset>;
+}
+
+function Editor({ base, projectId, version, close, saved }: {
+  base: string; projectId: string; version: Version | null; close: () => void; saved: () => Promise<void>;
+}) {
+  const [title, setTitle] = useState(version?.title ?? "");
+  const [outline, setOutline] = useState(version?.outline ?? "");
+  const [draft, setDraft] = useState(version?.draft ?? "");
+  const [plan, setPlan] = useState(version?.plan_version ?? null);
+  const [citations, setCitations] = useState<Anchor[]>(version?.citations.filter((item) => item.status === "current").map(({ key, block_id }) => ({ key, block_id })) ?? []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await sendJson(base, "PUT", { title, outline, draft, plan_version: plan, citations, expected_version: version?.version_no ?? 0 });
+      await saved();
+    } catch (err) {
+      setError(err as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form className="stack" aria-label="编辑稿件" onSubmit={submit}>
+    <label>稿件标题<input required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+    <label>关联研究方案版本（可选）<input type="number" min={1} value={plan ?? ""} onChange={(e) => setPlan(e.target.valueAsNumber || null)} /></label>
+    <label>大纲<textarea maxLength={8000} value={outline} onChange={(e) => setOutline(e.target.value)} /></label>
+    <label>草稿<textarea maxLength={16000} value={draft} onChange={(e) => setDraft(e.target.value)} /></label>
+    <p>在大纲或草稿中用 <code>[[cite:引用键]]</code> 标记出处。旧出处失效时，重新绑定或删除标记后才能保存。</p>
+    <AddSource projectId={projectId} add={(item) => setCitations((old) => [...old.filter((c) => c.key !== item.key), item])} />
+    <ul>{citations.map((item) => <li key={item.key}><code>{`[[cite:${item.key}]]`}</code> <button type="button" onClick={() => setCitations((old) => old.filter((c) => c.key !== item.key))}>移除绑定</button></li>)}</ul>
+    {error && <ErrorNotice error={error} />}
+    {error?.status === 422 && <p>请检查引用标记与绑定是否一一对应，并确认有大纲或草稿内容。</p>}
+    <div className="row">
+      <button type="submit" disabled={busy || !title.trim() || (!outline.trim() && !draft.trim()) || citations.length > 10}>保存稿件新版本</button>
+      <button type="button" disabled={busy} onClick={close}>取消稿件编辑</button>
+    </div>
+  </form>;
+}
+
+function History({ base, number, projectId }: { base: string; number: number; projectId: string }) {
+  const item = useResource(() => api<Version>(`${base}/versions/${number}`), `${base}:${number}`);
+  return <>{item.loading && <Loading />}{item.error && <ErrorNotice error={item.error} onRetry={item.reload} />}{item.data && <Content version={item.data} projectId={projectId} />}</>;
+}
+
+function Compare({ base, before, after }: { base: string; before: number; after: number }) {
+  const diff = useResource(() => api<Diff>(`${base}/compare?before=${before}&after=${after}`), `${base}:${before}:${after}`);
+  return <section aria-label="稿件修改差异">
+    {diff.loading && <Loading />}
+    {diff.error && <ErrorNotice error={diff.error} onRetry={diff.reload} />}
+    {diff.data && (diff.data.lines.length ? <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{diff.data.lines.join("\n")}</pre> : <p>大纲与草稿没有变化。</p>)}
+    {diff.data?.truncated && <p>只显示前 500 行差异。</p>}
+  </section>;
+}
+
+export function Manuscript({ projectId, questionId, canWrite }: { projectId: string; questionId: string; canWrite: boolean }) {
+  const base = `/projects/${projectId}/research-questions/${questionId}/manuscript`;
+  const [offset, setOffset] = useState(0);
+  const items = useResource(() => api<Listing>(`${base}?offset=${offset}`), `${base}:${offset}`);
+  const [editing, setEditing] = useState<{ version: Version | null } | null>(null);
+  const [number, setNumber] = useState<number | null>(null);
+  const [compareWith, setCompareWith] = useState<number | null>(null);
+  const latest = items.data?.latest;
+  const current = number ?? latest?.version_no;
+  return <section aria-label="写作工作区" className="stack">
+    <h4>写作工作区</h4>
+    {items.loading && <Loading />}
+    {items.error && <ErrorNotice error={items.error} onRetry={items.reload} />}
+    {editing ? <Editor base={base} projectId={projectId} version={editing.version} close={() => setEditing(null)} saved={async () => {
+      setEditing(null); setNumber(null); setCompareWith(null);
+      if (offset) setOffset(0); else await items.reload();
+    }} /> : items.data && <>
+      {!latest && <p>还没有稿件。</p>}
+      {latest && <>
+        <label>打开稿件版本<select value={number ?? "latest"} onChange={(e) => { setNumber(e.target.value === "latest" ? null : Number(e.target.value)); setCompareWith(null); }}>
+          <option value="latest">当前（第 {latest.version_no} 版）</option>
+          {items.data.versions.filter((item) => item.version_no !== latest.version_no).map(({ version_no }) => <option key={version_no} value={version_no}>第 {version_no} 版</option>)}
+          {number && !items.data.versions.some((item) => item.version_no === number) && <option value={number}>第 {number} 版</option>}
+        </select></label>
+        {number ? <History key={number} base={base} number={number} projectId={projectId} /> : <Content version={latest} projectId={projectId} />}
+        {latest.version_no > 1 && <label>与另一版本比较<select value={compareWith ?? ""} onChange={(e) => setCompareWith(Number(e.target.value) || null)}>
+          <option value="">选择版本</option>
+          {[...new Set([latest.version_no, ...items.data.versions.map((item) => item.version_no), ...(compareWith ? [compareWith] : [])])].filter((v) => v !== current).map((v) => <option value={v} key={v}>第 {v} 版</option>)}
+        </select></label>}
+        {compareWith && current && compareWith !== current && <Compare key={`${compareWith}:${current}`} base={base} before={compareWith} after={current} />}
+      </>}
+      <div className="row">
+        {canWrite && <button type="button" onClick={() => setEditing({ version: latest ?? null })}>{latest ? "修订当前稿件" : "新建稿件"}</button>}
+        <button type="button" onClick={() => void items.reload()}>刷新稿件</button>
+        {offset > 0 && <button type="button" onClick={() => setOffset(offset - LIMIT)}>上一批稿件版本</button>}
+        {items.data.has_more && <button type="button" onClick={() => setOffset(offset + LIMIT)}>下一批稿件版本</button>}
+      </div>
+    </>}
+  </section>;
+}

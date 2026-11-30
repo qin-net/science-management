@@ -16,6 +16,7 @@ from researchos.api import (
     health,
     literature,
     literature_matrix,
+    manuscripts,
     meetings,
     memories,
     motivation,
@@ -29,6 +30,7 @@ from researchos.api import (
     task_drafts,
     tasks,
     translations,
+    weekly_reports,
     workspaces,
 )
 from researchos.config import get_settings
@@ -87,6 +89,8 @@ def create_app() -> FastAPI:
         projects,
         research_questions,
         research_plans,
+        manuscripts,
+        weekly_reports,
         papers,
         literature,
         literature_matrix,

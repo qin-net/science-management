@@ -1,0 +1,46 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
+import { expect, test } from "@playwright/test";
+
+test("S025 previews real project activity and opens and downloads an immutable report version", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "没有账号？去注册" }).click();
+  await page.getByLabel("显示名称").fill("Weekly report tester");
+  await page.getByLabel("邮箱").fill(`weekly-${randomUUID()}@example.com`);
+  await page.getByLabel(/密码/).fill("correct horse battery");
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await page.getByLabel("项目名称").fill("Weekly report fixture");
+  await page.getByRole("button", { name: "创建项目" }).click();
+  await page.getByRole("link", { name: "Weekly report fixture" }).first().click();
+  const project = new URL(page.url()).pathname;
+  const report = page.getByRole("region", { name: "项目周报" });
+  const created = await page.request.post(`/api/v1${project}/tasks`, { data: { title: "Run control experiment" } });
+  expect(created.status()).toBe(201);
+  await report.getByRole("button", { name: "加载周报范围" }).click();
+  await report.getByRole("button", { name: "预览实时事件" }).click();
+  const preview = report.getByRole("region", { name: "实时事件预览" });
+  await expect(preview.getByText("创建任务：1")).toBeVisible();
+  await report.getByRole("button", { name: "新建周报" }).click();
+  await report.getByRole("textbox", { name: "结果", exact: true }).fill("Baseline established");
+  await report.getByRole("button", { name: "保存周报新版本" }).click();
+  await expect(report.getByRole("heading", { name: "周报第 1 版" })).toBeVisible();
+  await report.getByRole("button", { name: "编辑当前周报" }).click();
+  await report.getByRole("textbox", { name: "结果", exact: true }).fill("Baseline replicated");
+  await report.getByRole("button", { name: "保存周报新版本" }).click();
+  await expect(report.getByRole("heading", { name: "周报第 2 版" })).toBeVisible();
+  await page.reload();
+  await report.getByRole("button", { name: "加载周报范围" }).click();
+  await expect(report.getByText("Baseline replicated")).toBeVisible();
+  await report.getByRole("spinbutton", { name: "历史版号" }).fill("1");
+  await report.getByRole("button", { name: "打开历史周报" }).click();
+  await expect(report.getByText("Baseline established")).toBeVisible();
+  await expect(report.getByRole("button", { name: "编辑当前周报" })).toHaveCount(0);
+  const downloaded = page.waitForEvent("download");
+  await report.getByRole("link", { name: "下载周报第 1 版" }).click();
+  const file = await (await downloaded).path();
+  const text = await readFile(file!, "utf8");
+  expect(text).toContain("Baseline established");
+  expect(text).toContain("创建任务");
+  expect(text).not.toContain("Baseline replicated");
+});

@@ -1,0 +1,179 @@
+"use client";
+
+import { type FormEvent, useState } from "react";
+
+import { ErrorNotice, Loading } from "@/components/ui";
+import { api, ApiFailure, sendJson } from "@/lib/api";
+import { useResource } from "@/lib/useResource";
+
+type Zone = "UTC" | "Asia/Shanghai";
+type Period = { start: string; end: string; timezone: Zone };
+type Snapshot = {
+  sources: { id: string; event_type: string; created_at: string }[];
+  counts: Record<string, number>;
+  truncated: boolean;
+};
+const SECTIONS = [
+  ["results", "结果"], ["problems", "问题"], ["next_steps", "下周计划"], ["discussion", "待讨论事项"],
+] as const;
+type Sections = Record<(typeof SECTIONS)[number][0], string>;
+type Report = Snapshot & { version: number; sections: Sections };
+const EMPTY = { results: "", problems: "", next_steps: "", discussion: "" };
+const LABEL: Record<string, string> = {
+  "paper.imported": "导入文献", "paper.parsed": "解析文献", "task.created": "创建任务",
+  "task.updated": "更新任务", "note.created": "创建笔记", "note.updated": "更新笔记",
+  "meeting.created": "登记组会", "meeting.updated": "更新组会",
+};
+const label = (kind: string) => LABEL[kind] ?? kind;
+
+function dates(): Period {
+  const now = new Date();
+  const formatter = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+  const end = formatter.format(now);
+  const start = formatter.format(new Date(now.getTime() - 6 * 86400000));
+  return { start, end, timezone: "Asia/Shanghai" };
+}
+
+function Sources({ snapshot, zone }: { snapshot: Snapshot; zone: Zone }) {
+  const display = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: zone, dateStyle: "short", timeStyle: "medium", hour12: false,
+  });
+  return (
+    <div className="stack">
+      <p>纳入 {snapshot.sources.length} 条系统事件。</p>
+      {snapshot.truncated && <p>来源列表已截断，以下计数不是区间总量。</p>}
+      {snapshot.sources.length === 0 ? <p>该范围未发现符合条件的项目事件。</p> : <>
+        <ul>{Object.entries(snapshot.counts).map(([kind, count]) => <li key={kind}>{label(kind)}：{count}</li>)}</ul>
+        <details>
+          <summary>查看事件来源</summary>
+          <ul>{snapshot.sources.map((item) => <li key={item.id}>
+            {display.format(new Date(item.created_at))} · {label(item.event_type)} · <code>{item.id}</code>
+          </li>)}</ul>
+        </details>
+      </>}
+    </div>
+  );
+}
+
+function ReportView({ report, zone, download }: { report: Report; zone: Zone; download: string }) {
+  return <article className="stack">
+    <h3>周报第 {report.version} 版</h3>
+    <Sources snapshot={report} zone={zone} />
+    <h4>人工填写</h4>
+    {SECTIONS.map(([key, title]) => <div key={key}>
+      <strong>{title}</strong>
+      <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{report.sections[key] || "未填写"}</p>
+    </div>)}
+    <a href={download}>下载周报第 {report.version} 版</a>
+  </article>;
+}
+
+function Editor({ url, initial, saved, cancel }: {
+  url: string; initial: Report | null; saved: (report: Report) => void; cancel: () => void;
+}) {
+  const [sections, setSections] = useState<Sections>(initial?.sections ?? EMPTY);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      saved(await sendJson<Report>(url, "PUT", { ...sections, expected_version: initial?.version ?? 0 }));
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <form className="stack" aria-label="编辑周报" onSubmit={submit}>
+    <p>保存为新版本，并重新采样该日期范围的项目事件。</p>
+    {SECTIONS.map(([key, title]) => <label key={key}>{title}
+      <textarea value={sections[key]} maxLength={2000} onChange={(e) => setSections({ ...sections, [key]: e.target.value })} />
+    </label>)}
+    {error && <ErrorNotice error={error} />}
+    {error?.status === 409 && <p>已有人保存新版本。请复制未保存内容，再关闭编辑并刷新。</p>}
+    <div className="row">
+      <button type="submit" disabled={busy}>保存周报新版本</button>
+      <button type="button" disabled={busy} onClick={cancel}>取消周报编辑</button>
+    </div>
+  </form>;
+}
+
+function LoadedPeriod({ base, period, canWrite }: { base: string; period: Period; canWrite: boolean }) {
+  const query = new URLSearchParams(period).toString();
+  const latestUrl = `${base}?${query}`;
+  const latest = useResource(async () => {
+    try {
+      return await api<Report>(latestUrl);
+    } catch (err) {
+      if (err instanceof ApiFailure && err.status === 404 && err.code === "weekly_report_not_saved") return null;
+      throw err;
+    }
+  }, latestUrl);
+  const [revision, setRevision] = useState<Report | null>(null);
+  const [history, setHistory] = useState("");
+  const [historical, setHistorical] = useState<Report | null>(null);
+  const [editor, setEditor] = useState<{ snapshot: Report | null } | null>(null);
+  const [preview, setPreview] = useState<Snapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+  const current = revision ?? latest.data;
+  const shown = historical ?? current;
+
+  async function lookup(action: "preview" | "history") {
+    setBusy(true);
+    setError(null);
+    try {
+      if (action === "preview") setPreview((await api<{ snapshot: Snapshot }>(`${base}/preview?${query}`)).snapshot);
+      else setHistorical(await api<Report>(`${latestUrl}&version=${encodeURIComponent(history)}`));
+    } catch (err) {
+      setError(err as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="stack">
+    <p>范围：{period.start} 至 {period.end}（{period.timezone}，含首尾）</p>
+    {latest.loading && <Loading />}
+    {latest.error && <ErrorNotice error={latest.error} onRetry={latest.reload} />}
+    {error && <ErrorNotice error={error} />}
+    {editor ? <Editor url={latestUrl} initial={editor.snapshot} cancel={() => setEditor(null)} saved={(report) => {
+      setRevision(report); setEditor(null); setHistorical(null); setPreview(null); setError(null);
+    }} /> : <>
+      {!latest.loading && !latest.error && !shown && <p>该范围还没有已保存的周报。</p>}
+      {shown && <ReportView report={shown} zone={period.timezone} download={`/api/v1${base}/file?${query}&version=${shown.version}`} />}
+      <div className="row">
+        <button type="button" disabled={busy} onClick={() => { setRevision(null); setHistorical(null); setError(null); void latest.reload(); }}>刷新已保存版</button>
+        {canWrite && !latest.loading && !latest.error && !historical && <button type="button" onClick={() => setEditor({ snapshot: current })}>{current ? "编辑当前周报" : "新建周报"}</button>}
+        {canWrite && <button type="button" disabled={busy} onClick={() => void lookup("preview")}>预览实时事件</button>}
+      </div>
+      {current && current.version > 1 && <form className="row" onSubmit={(e) => { e.preventDefault(); void lookup("history"); }}>
+        <label>历史版号<input type="number" required min={1} max={current.version} value={history} onChange={(e) => setHistory(e.target.value)} /></label>
+        <button type="submit" disabled={busy}>打开历史周报</button>
+        {historical && <button type="button" onClick={() => setHistorical(null)}>返回当前版</button>}
+      </form>}
+    </>}
+    {preview && <section aria-label="实时事件预览"><h3>实时预览（未保存）</h3><Sources snapshot={preview} zone={period.timezone} /></section>}
+  </div>;
+}
+
+export function WeeklyReport({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
+  const [input, setInput] = useState<Period>(dates);
+  const [period, setPeriod] = useState<Period | null>(null);
+  const base = `/projects/${projectId}/weekly-report`;
+  return <section className="panel stack" aria-label="项目周报">
+    <h2>项目周报</h2>
+    <form className="row" onSubmit={(e) => { e.preventDefault(); setPeriod(input); }}>
+      <label>起始日期<input type="date" required min="1970-01-01" max="2099-12-31" value={input.start} onChange={(e) => setInput({ ...input, start: e.target.value })} /></label>
+      <label>结束日期<input type="date" required min={input.start || "1970-01-01"} max="2099-12-31" value={input.end} onChange={(e) => setInput({ ...input, end: e.target.value })} /></label>
+      <label>日期时区<select value={input.timezone} onChange={(e) => setInput({ ...input, timezone: e.target.value as Zone })}>
+        <option value="Asia/Shanghai">北京时间</option><option value="UTC">UTC</option>
+      </select></label>
+      <button type="submit">加载周报范围</button>
+    </form>
+    {!period && <p>请选择 1 至 7 个连续自然日。</p>}
+    {period && <LoadedPeriod key={new URLSearchParams(period).toString()} base={base} period={period} canWrite={canWrite} />}
+  </section>;
+}

@@ -49,5 +49,5 @@ ignore_missing_imports = true
 exclude = ["docling_runner\\.py$"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "contract_tests"]
 pythonpath = ["."]

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
+import { Manuscript } from "@/components/Manuscript";
 import { ResearchPlan } from "@/components/ResearchPlan";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
@@ -116,6 +117,7 @@ function HypothesisForm({ base, record, done }: { base: string; record?: Hypothe
 export function ResearchQuestions({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
   const url = `/projects/${projectId}/research-questions`;
   const [offset, setOffset] = useState(0);
+  const [writingId, setWritingId] = useState<string | null>(null);
   const [planId, setPlanId] = useState<string | null>(null);
   const data = useResource(() => api<Page>(`${url}?offset=${offset}`), `${projectId}:${offset}`);
   type Editor = { kind: "question"; record?: ResearchQuestion } | { kind: "hypothesis"; question: ResearchQuestion; record?: Hypothesis };
@@ -154,6 +156,11 @@ export function ResearchQuestions({ projectId, canWrite }: { projectId: string; 
                 {planId === row.id ? "收起研究方案" : "查看研究方案"}
               </button>
               {planId === row.id && <ResearchPlan projectId={projectId} questionId={row.id} canWrite={canWrite} hypotheses={row.hypotheses} paperIds={row.paper_ids} />}
+              <button type="button" aria-expanded={writingId === row.id}
+                onClick={() => setWritingId(writingId === row.id ? null : row.id)}>
+                {writingId === row.id ? "收起写作工作区" : "打开写作工作区"}
+              </button>
+              {writingId === row.id && <Manuscript projectId={projectId} questionId={row.id} canWrite={canWrite} />}
               {row.hypotheses.map((item) => <div className="list-item" key={item.id}>
                 <p>{item.statement} · {H_STATUS[item.status]}</p>
                 <p>可证伪条件：{item.falsification}</p>

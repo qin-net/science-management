@@ -13,6 +13,7 @@ import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
 import { Meetings } from "@/components/Meetings";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
+import { WeeklyReport } from "@/components/WeeklyReport";
 import { Tasks } from "@/components/Tasks";
 import {
   ErrorNotice,
@@ -529,6 +530,11 @@ export default function ProjectPage() {
                 {workspace && <Members workspace={workspace} />}
               </div>
             </div>
+            <WeeklyReport
+              key={`weekly:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
             <LiteratureMatrix
               key={project.data.id}
               projectId={project.data.id}

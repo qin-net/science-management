@@ -1,0 +1,46 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+import { expect, test } from "@playwright/test";
+
+test("S024 links a source, compares draft versions and retains the historical text", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "没有账号？去注册" }).click();
+  await page.getByLabel("显示名称").fill("Writing tester");
+  await page.getByLabel("邮箱").fill(`writing-${randomUUID()}@example.com`);
+  await page.getByLabel(/密码/).fill("correct horse battery");
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await page.getByLabel("项目名称").fill("Writing fixture");
+  await page.getByRole("button", { name: "创建项目" }).click();
+  await page.getByRole("link", { name: "Writing fixture" }).first().click();
+  await page.getByTestId("upload-input").setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "multipage.pdf"));
+  await expect(page.getByTestId("paper-row").getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
+  const questions = page.getByRole("region", { name: "研究问题" });
+  await questions.getByRole("button", { name: "新建研究问题" }).click();
+  await questions.getByLabel("问题", { exact: true }).fill("What can we cite?");
+  await questions.getByRole("button", { name: "保存研究问题" }).click();
+  await questions.getByRole("button", { name: "打开写作工作区" }).click();
+  const writing = page.getByRole("region", { name: "写作工作区" });
+  await writing.getByRole("button", { name: "新建稿件" }).click();
+  await writing.getByLabel("稿件标题").fill("Methods");
+  await writing.getByLabel("大纲", { exact: true }).fill("Introduction and methods");
+  await writing.getByRole("textbox", { name: "草稿", exact: true }).fill("Original paragraph [[cite:marker]]");
+  await writing.getByLabel("引用文献").selectOption({ index: 1 });
+  await writing.getByLabel("引用页码").fill("2");
+  await writing.getByLabel("引用原文").selectOption({ label: "Marker text 2" });
+  await writing.getByLabel("引用键", { exact: true }).fill("marker");
+  await writing.getByRole("button", { name: "绑定引用键" }).click();
+  await writing.getByRole("button", { name: "保存稿件新版本" }).click();
+  await expect(writing.getByRole("link", { name: "打开原 PDF" })).toHaveAttribute("href", /\/file#page=2$/);
+  await writing.getByRole("button", { name: "修订当前稿件" }).click();
+  await writing.getByRole("textbox", { name: "草稿", exact: true }).fill("Revised paragraph [[cite:marker]]");
+  await writing.getByRole("button", { name: "保存稿件新版本" }).click();
+  await writing.getByLabel("与另一版本比较").selectOption("1");
+  const diff = writing.getByRole("region", { name: "稿件修改差异" });
+  await expect(diff).toContainText("-Original paragraph");
+  await expect(diff).toContainText("+Revised paragraph");
+  await page.reload();
+  await questions.getByRole("button", { name: "打开写作工作区" }).click();
+  await writing.getByLabel("打开稿件版本").selectOption("1");
+  await expect(writing.getByText("Original paragraph [[cite:marker]]")).toBeVisible();
+});
