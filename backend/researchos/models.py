@@ -644,3 +644,88 @@ class AnalysisCheckpoint(Base):
     call_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("model_calls.id"))
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str | None] = mapped_column(String(64))
+
+
+class LiteratureMatrixCell(Base):
+    __tablename__ = "literature_matrix_cells"
+    __table_args__ = (
+        CheckConstraint(
+            "dimension in ('question','method','dataset','innovation','limitations')",
+            name="ck_matrix_cell_dimension",
+        ),
+        CheckConstraint("version >= 1", name="ck_matrix_cell_version"),
+    )
+
+    paper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True
+    )
+    dimension: Mapped[str] = mapped_column(String(16), primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer)
+    source: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class ResearchQuestion(Base):
+    __tablename__ = "research_questions"
+    __table_args__ = (
+        CheckConstraint("status in ('open','closed')", name="ck_research_question_status"),
+        Index("ix_research_questions_project_created", "project_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    question: Mapped[str] = mapped_column(Text)
+    scope: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))
+    paper_ids: Mapped[list[str]] = mapped_column(JSONB)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ResearchHypothesis(Base):
+    __tablename__ = "research_hypotheses"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('draft','pending','dropped')", name="ck_research_hypothesis_status"
+        ),
+        Index("ix_research_hypotheses_question_created", "question_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("research_questions.id", ondelete="CASCADE")
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    statement: Mapped[str] = mapped_column(Text)
+    falsification: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ResearchPlan(Base):
+    __tablename__ = "research_plans"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("research_questions.id", ondelete="CASCADE"), unique=True
+    )
+    latest_version: Mapped[int] = mapped_column(Integer)
+
+
+class ResearchPlanVersion(Base):
+    __tablename__ = "research_plan_versions"
+    __table_args__ = (
+        UniqueConstraint("plan_id", "version_no", name="uq_research_plan_version"),
+        CheckConstraint("version_no >= 1", name="ck_research_plan_version_no"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("research_plans.id", ondelete="CASCADE"))
+    version_no: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    content: Mapped[dict] = mapped_column(JSONB, deferred=True)

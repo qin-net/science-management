@@ -6,11 +6,13 @@ import { type ChangeEvent, type FormEvent, useState } from "react";
 
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
+import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
 import { Notes } from "@/components/Notes";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
 import { Meetings } from "@/components/Meetings";
+import { ResearchQuestions } from "@/components/ResearchQuestions";
 import { Tasks } from "@/components/Tasks";
 import {
   ErrorNotice,
@@ -519,9 +521,19 @@ export default function ProjectPage() {
                     </>
                   )}
                 </section>
+                <ResearchQuestions
+                  key={project.data.id}
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
                 {workspace && <Members workspace={workspace} />}
               </div>
             </div>
+            <LiteratureMatrix
+              key={project.data.id}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
           </>
         )}
       </main>

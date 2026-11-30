@@ -1,0 +1,43 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+import { expect, test } from "@playwright/test";
+
+test("S023 saves multiple plan versions and opens their exact original PDF", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "没有账号？去注册" }).click();
+  await page.getByLabel("显示名称").fill("Plan tester");
+  await page.getByLabel("邮箱").fill(`plan-${randomUUID()}@example.com`);
+  await page.getByLabel(/密码/).fill("correct horse battery");
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await page.getByLabel("项目名称").fill("Plan fixture");
+  await page.getByRole("button", { name: "创建项目" }).click();
+  await page.getByRole("link", { name: "Plan fixture" }).first().click();
+  await page.getByTestId("upload-input").setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "multipage.pdf"));
+  await expect(page.getByTestId("paper-row").getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
+  const questions = page.getByRole("region", { name: "研究问题" });
+  await questions.getByRole("button", { name: "新建研究问题" }).click();
+  await questions.getByLabel("问题", { exact: true }).fill("How to validate this result?");
+  await questions.getByRole("button", { name: "保存研究问题" }).click();
+  await questions.getByRole("button", { name: "查看研究方案" }).click();
+  const plan = page.getByRole("region", { name: "研究方案" });
+  await plan.getByRole("button", { name: "新建研究方案" }).click();
+  await plan.getByLabel("方案标题").fill("Replication plan");
+  await plan.getByLabel("研究方法").fill("Initial baseline");
+  await plan.getByLabel("验证标准").fill("Equivalent inputs");
+  await plan.getByLabel(/方案采用的文献/).selectOption({ index: 0 });
+  await plan.getByRole("button", { name: "保存方案新版本" }).click();
+  await expect(plan.getByText("Initial baseline")).toBeVisible();
+  await plan.getByRole("button", { name: "修订当前方案" }).click();
+  await plan.getByLabel("研究方法").fill("Revised baseline");
+  await plan.getByRole("button", { name: "保存方案新版本" }).click();
+  await expect(plan.getByText("Revised baseline")).toBeVisible();
+  await page.reload();
+  await questions.getByRole("button", { name: "查看研究方案" }).click();
+  await plan.getByLabel("查看方案版本").selectOption("1");
+  await expect(plan.getByText("Initial baseline")).toBeVisible();
+  const source = plan.getByRole("link", { name: /打开原 PDF/ });
+  const href = await source.getAttribute("href");
+  expect(href).toMatch(/\/versions\/[0-9a-f-]+\/file$/);
+  expect((await page.request.get(href!)).headers()["content-type"]).toContain("application/pdf");
+});
