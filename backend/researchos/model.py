@@ -111,10 +111,17 @@ def require_configured(settings: Settings) -> None:
 
 
 def charge(
-    db: Session, settings: Settings, *, user_id: uuid.UUID, workspace_id, project_id, kind: str
+    db: Session,
+    settings: Settings,
+    *,
+    user_id: uuid.UUID,
+    workspace_id,
+    project_id,
+    kind: str,
+    commit: bool = True,
 ) -> ModelCall:
     """Count this call against the user's allowance and record that it started, or refuse it.
-    Commits, so no transaction stays open while the model is called."""
+    Commits by default. An execution reserving a checkpoint must commit before sending."""
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:u))"), {"u": f"model:{user_id}"})
     row = db.execute(
         text(
@@ -149,7 +156,10 @@ def charge(
         status="started",
     )
     db.add(call)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return call
 
 

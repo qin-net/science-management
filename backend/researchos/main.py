@@ -9,6 +9,7 @@ from starlette.datastructures import MutableHeaders
 
 from researchos import __version__
 from researchos.api import (
+    agent_executions,
     ask,
     auth,
     glossary,
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
         glossary,
         translations,
         memories,
+        agent_executions,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
     app.include_router(health.router)

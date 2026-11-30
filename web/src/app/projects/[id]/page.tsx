@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { type ChangeEvent, type FormEvent, useState } from "react";
 
+import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
 import { Notes } from "@/components/Notes";
@@ -477,6 +478,11 @@ export default function ProjectPage() {
                   project={project.data}
                   canWrite={canWrite}
                   onPapersChanged={() => setNotesRefresh((value) => value + 1)}
+                />
+                <AnalysisPanel
+                  key={project.data.id}
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
                 />
                 <Meetings
                   projectId={project.data.id}

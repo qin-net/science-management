@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the API, worker and web app together. Ctrl-C stops all three; the embedded database
+# Starts the API, workers and web app together. Ctrl-C stops them; the embedded database
 # keeps running so a restart is quick (stop it with: bash scripts/stop_db.sh).
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -21,11 +21,13 @@ trap stop_all INT TERM EXIT
 pids+=($!)
 (cd "$ROOT/backend" && exec uv run python -m researchos.worker) &
 pids+=($!)
+(cd "$ROOT/backend" && exec uv run python -m researchos.analysis_worker) &
+pids+=($!)
 (cd "$ROOT/web" && exec npm run dev) &
 pids+=($!)
 
 echo "web: http://localhost:3000   api: http://127.0.0.1:8000   health: /health/ready"
-# Exit as soon as one process dies, so a crash is not hidden behind the two still running.
+# Exit as soon as one process dies, so a crash is not hidden behind the others.
 # Polled because macOS ships bash 3.2, which has no `wait -n`.
 while true; do
   for pid in "${pids[@]}"; do

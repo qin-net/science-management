@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -546,3 +547,100 @@ class SearchCall(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
     sources: Mapped[list] = mapped_column(JSONB, default=list)
+
+
+class AgentExecution(Base):
+    __tablename__ = "agent_executions"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('queued','running','succeeded','failed','cancelled')",
+            name="ck_agent_execution_status",
+        ),
+        CheckConstraint("step_budget between 1 and 100", name="ck_agent_execution_step_budget"),
+        Index("ix_agent_executions_project_created", "project_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    workflow: Mapped[str] = mapped_column(String(100))
+    workflow_version: Mapped[str] = mapped_column(String(64))
+    agent_role: Mapped[str] = mapped_column(String(64))
+    input_sha256: Mapped[str] = mapped_column(String(64))
+    step_budget: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    created_at: Mapped[datetime] = timestamp()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ResearchEvidence(Base):
+    """Provenance snapshot; source IDs remain meaningful when the live rows are deleted."""
+
+    __tablename__ = "research_evidence"
+    __table_args__ = (
+        UniqueConstraint("execution_id", "block_id", name="uq_research_evidence_execution_block"),
+        CheckConstraint("page_no >= 1", name="ck_research_evidence_page"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    execution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_executions.id"))
+    paper_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    paper_version_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    parse_job_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    block_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    page_no: Mapped[int] = mapped_column(Integer)
+    bbox: Mapped[list[float] | None] = mapped_column(JSONB(none_as_null=True))
+    content_hash: Mapped[str] = mapped_column(String(71))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class ArtifactVersion(Base):
+    __tablename__ = "artifact_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "execution_id", "artifact_id", "version_no", name="uq_artifact_execution_version"
+        ),
+        CheckConstraint("version_no >= 1", name="ck_artifact_version_no"),
+        CheckConstraint(
+            "media_type in ('text/plain','text/markdown')", name="ck_artifact_media_type"
+        ),
+        CheckConstraint(
+            "octet_length(content) between 1 and 131072", name="ck_artifact_content_size"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    execution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_executions.id"))
+    artifact_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    version_no: Mapped[int] = mapped_column(Integer)
+    media_type: Mapped[str] = mapped_column(String(32))
+    sha256: Mapped[str] = mapped_column(String(64))
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = timestamp()
+
+
+class AnalysisCheckpoint(Base):
+    """A bounded literature analysis can be resumed between committed model turns."""
+
+    __tablename__ = "analysis_checkpoints"
+    __table_args__ = (
+        CheckConstraint("step between 0 and 3", name="ck_analysis_checkpoint_step"),
+        CheckConstraint(
+            "(call_id IS NULL) = (deadline IS NULL)", name="ck_analysis_checkpoint_reservation"
+        ),
+    )
+
+    execution_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_executions.id"), primary_key=True
+    )
+    automatic: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    question: Mapped[str | None] = mapped_column(String(1000))
+    query: Mapped[str | None] = mapped_column(String(1000))
+    step: Mapped[int] = mapped_column(Integer, default=0)
+    block_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    events: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    call_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("model_calls.id"))
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(String(64))

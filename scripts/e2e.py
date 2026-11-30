@@ -237,6 +237,20 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                 }
             )
         )
+    elif mode in ("analysis", "analysis_slow"):
+        def analysis_reply(body: dict) -> ModelReply:
+            if mode == "analysis_slow":
+                time.sleep(4)
+            content = body["messages"][0]["content"]
+            if "<search_allowed>true</search_allowed>" in content:
+                payload = {"action": "search", "query": "marker", "claims": []}
+            else:
+                payload = {"action": "report", "query": "", "claims": [
+                    {"text": "A finding from the uploaded paper.", "sources": [1]},
+                ]}
+            return message_reply(text=json.dumps(payload))
+
+        model.responder = analysis_reply
     elif mode == "motivation_empty":
         model.default = message_reply(
             text=json.dumps({"author_statements": [], "interpretations": []})
@@ -456,6 +470,9 @@ def main(argv: list[str]) -> int:
                 [sys.executable, "-m", "researchos.worker"], cwd=BACKEND, env=env
             )
         )
+        processes.append(subprocess.Popen(
+            [sys.executable, "-m", "researchos.analysis_worker"], cwd=BACKEND, env=env
+        ))
         wait_for(f"http://127.0.0.1:{API_PORT}/health/ready", api)
         web = subprocess.Popen(
             [npm, "exec", "--", "next", "start", "--hostname", "127.0.0.1", "--port", str(WEB_PORT)],
