@@ -128,7 +128,9 @@ function Compare({ base, before, after }: { base: string; before: number; after:
   </section>;
 }
 
-export function Manuscript({ projectId, questionId, canWrite }: { projectId: string; questionId: string; canWrite: boolean }) {
+export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
+  projectId: string; questionId: string; canWrite: boolean; onSaved?: () => Promise<void>;
+}) {
   const base = `/projects/${projectId}/research-questions/${questionId}/manuscript`;
   const [offset, setOffset] = useState(0);
   const items = useResource(() => api<Listing>(`${base}?offset=${offset}`), `${base}:${offset}`);
@@ -144,6 +146,7 @@ export function Manuscript({ projectId, questionId, canWrite }: { projectId: str
     {editing ? <Editor base={base} projectId={projectId} version={editing.version} close={() => setEditing(null)} saved={async () => {
       setEditing(null); setNumber(null); setCompareWith(null);
       if (offset) setOffset(0); else await items.reload();
+      await onSaved?.();
     }} /> : items.data && <>
       {!latest && <p>还没有稿件。</p>}
       {latest && <>

@@ -269,7 +269,7 @@ export function ExperimentRuns({ projectId, canWrite }: { projectId: string; can
     }
   }
 
-  return <section className="panel stack" aria-label="实验运行记录">
+  return <section className="panel stack" id="project-experiments" aria-label="实验运行记录">
     <h2>实验运行记录</h2>
     <p>仅登记外部已经运行的实验；平台不执行代码，也不验证结果是否可复现。</p>
     <details><summary>数据集与环境版本目录</summary>

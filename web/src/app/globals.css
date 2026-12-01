@@ -491,3 +491,19 @@ button.note-quote.jump {
   color: var(--muted);
   font-size: 11px;
 }
+
+.project-material-links {
+  gap: 8px 20px;
+  padding-block: 4px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.project-material-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.project-material-columns h3,
+.project-material-columns p {
+  margin-block: 0;
+}

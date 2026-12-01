@@ -229,7 +229,7 @@ export function WeeklyReport({ projectId, canWrite }: { projectId: string; canWr
   const [input, setInput] = useState<Period>(dates);
   const [period, setPeriod] = useState<Period | null>(null);
   const base = `/projects/${projectId}/weekly-report`;
-  return <section className="panel stack" aria-label="项目周报">
+  return <section className="panel stack" id="project-reports" aria-label="项目周报">
     <h2>项目周报</h2>
     <form className="row" onSubmit={(e) => { e.preventDefault(); setPeriod(input); }}>
       <label>起始日期<input type="date" required min="1970-01-01" max="2099-12-31" value={input.start} onChange={(e) => setInput({ ...input, start: e.target.value })} /></label>

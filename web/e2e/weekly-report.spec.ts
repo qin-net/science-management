@@ -80,6 +80,16 @@ test("S025 previews real project activity and opens and downloads an immutable r
     path.resolve(process.cwd(), "../scripts/check_delivery_bundle.py"),
     (await fileFromServer.path())!, project.split("/").at(-1)!, saved.id, "complete",
   ]);
+  const materials = page.getByRole("region", { name: "项目资料" });
+  await materials.getByRole("button", { name: "刷新项目资料" }).click();
+  const deliveries = materials.getByRole("region", { name: "归档成果索引" });
+  await expect(deliveries.getByRole("heading")).toHaveText("归档成果 · 1");
+  const fromIndex = page.waitForEvent("download");
+  await deliveries.getByRole("link", { name: /下载成果包.*第 1 版/ }).click();
+  const indexedFile = await fromIndex;
+  expect(indexedFile.suggestedFilename()).toBe(fileFromServer.suggestedFilename());
+  expect(await readFile((await indexedFile.path())!)).toEqual(await readFile((await fileFromServer.path())!));
+
   await page.route("**/weekly-report/file?*version=1", (route) => route.fulfill({ status: 503 }));
   await checkBundle(true);
   await expect(report.getByRole("alert")).toContainText("已下载不完整的成果包");

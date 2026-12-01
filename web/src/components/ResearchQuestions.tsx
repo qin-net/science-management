@@ -132,7 +132,7 @@ export function ResearchQuestions({ projectId, canWrite }: { projectId: string; 
   }
 
   return (
-    <section className="panel stack" aria-label="研究问题">
+    <section className="panel stack" id="project-questions" aria-label="研究问题">
       <h2>研究问题</h2>
       {editor?.kind === "question" ? <QuestionForm base={url} projectId={projectId} record={editor.record} done={done} /> :
         editor?.kind === "hypothesis" ? <>

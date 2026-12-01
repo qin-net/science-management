@@ -45,6 +45,7 @@
 | [036-p2-experiment-metrics.md](./036-p2-experiment-metrics.md) | P2.3：外部实验指标与两次对比 |
 | [037-p1-literature-agent-two-tools.md](./037-p1-literature-agent-two-tools.md) | P1.2：文献 Agent 的本地 PDF 与公开搜索 |
 | [038-p1-analysis-history.md](./038-p1-analysis-history.md) | P1.2：项目页分析历史分页与状态反馈 |
+| [039-p0-project-materials.md](./039-p0-project-materials.md) | P0：项目资料关联视图 |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词
