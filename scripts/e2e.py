@@ -368,6 +368,7 @@ def write_fixtures() -> None:
     FIXTURES.mkdir(parents=True, exist_ok=True)
     samples = {
         "multipage.pdf": pdf_samples.text_pdf(pages=3),
+        "unicode-range.pdf": pdf_samples.unicode_annotation_pdf(),
         "figures.pdf": pdf_samples.figure_pdf(),
         "rotate-0.pdf": pdf_samples.transformed_pdf(),
         "rotate-90.pdf": pdf_samples.transformed_pdf(rotate=90),

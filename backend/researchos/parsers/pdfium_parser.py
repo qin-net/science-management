@@ -62,8 +62,7 @@ Box = list[float]
 def _char(code: int) -> str:
     if not code:
         return ""
-    # A lone UTF-16 surrogate cannot be encoded as UTF-8, so it would fail the whole parse.
-    if 0xD800 <= code <= 0xDFFF or code > MAX_CODE_POINT:
+    if code > MAX_CODE_POINT:
         return REPLACEMENT
     return chr(code)
 
@@ -74,7 +73,9 @@ def _page_lines(textpage) -> list[Line]:
     boxes: list[tuple[float, float, float, float]] = []
 
     def flush() -> None:
-        text = "".join(chars).strip()
+        # PDFium may report a supplementary character as two adjacent UTF-16 units.
+        units = "".join(chars).encode("utf-16-le", errors="surrogatepass")
+        text = units.decode("utf-16-le", errors="replace").strip()
         if text and boxes:
             lines.append(
                 (

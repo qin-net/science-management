@@ -8,7 +8,7 @@ import pypdfium2 as pdfium
 from fpdf import FPDF
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import RectangleObject
+from pypdf.generic import DecodedStreamObject, NameObject, RectangleObject
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_PAPER = REPO_ROOT / "samples" / "pdfs" / "1706.03762.pdf"
@@ -114,3 +114,19 @@ def ink_box(data: bytes, page_index: int = 0) -> list[float]:
     left, top, right, bottom = image.point(lambda v: 255 if v < 200 else 0).getbbox()
     document.close()
     return [left / width, top / height, right / width, bottom / height]
+
+def unicode_annotation_pdf() -> bytes:
+    """A known text-layer mapping for a mathematical symbol followed by a CJK character."""
+    pdf = PdfWriter(clone_from=io.BytesIO(single_page_pdf("AxyB")))
+    font = next(iter(pdf.pages[0]["/Resources"]["/Font"].values())).get_object()
+    cmap = DecodedStreamObject()
+    cmap.set_data(
+        b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap "
+        b"/CMapName /Test def /CMapType 2 def 1 begincodespacerange <00> <ff> endcodespacerange "
+        b"4 beginbfchar <41> <0041> <78> <D835DC65> <79> <53F6> <42> <0042> endbfchar "
+        b"endcmap CMapName currentdict /CMap defineresource pop end end"
+    )
+    font[NameObject("/ToUnicode")] = pdf._add_object(cmap)
+    out = io.BytesIO()
+    pdf.write(out)
+    return out.getvalue()

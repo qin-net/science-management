@@ -19,6 +19,7 @@ import {
   JobError,
   Loading,
 } from "@/components/ui";
+import { codePointRange, markedText } from "@/lib/annotationRange";
 import { api, ApiFailure, sendJson, uploadPdf } from "@/lib/api";
 import type {
   Block,
@@ -80,31 +81,7 @@ function offsetsIn(block: Block, range: Range): [number, number] | null {
   if (a === null || b === null) {
     return null;
   }
-  const start = Math.min(a, b);
-  const end = Math.max(a, b);
-  // The element's text is exactly block.text, so these are the offsets the server checks.
-  return end > start && end <= block.text.length ? [start, end] : null;
-}
-
-/** Splits the block's text around its annotation ranges; every character is still plain text. */
-function marked(block: Block, ranges: { start: number; end: number }[]) {
-  const sorted = [...ranges].sort((a, b) => a.start - b.start);
-  const parts: { text: string; marked: boolean }[] = [];
-  let at = 0;
-  for (const { start, end } of sorted) {
-    if (start < at || end > block.text.length) {
-      continue;
-    }
-    if (start > at) {
-      parts.push({ text: block.text.slice(at, start), marked: false });
-    }
-    parts.push({ text: block.text.slice(start, end), marked: true });
-    at = end;
-  }
-  if (at < block.text.length) {
-    parts.push({ text: block.text.slice(at), marked: false });
-  }
-  return parts;
+  return codePointRange(block.text, a, b);
 }
 
 function BlockList({
@@ -162,8 +139,8 @@ function BlockList({
                     onRange(offsets ? { block, start: offsets[0], end: offsets[1] } : null);
                   }}
                 >
-                  {marked(
-                    block,
+                  {markedText(
+                    block.text,
                     annotations.filter((item) => item.blockId === block.id),
                   ).map((part, index) =>
                     part.marked ? (
