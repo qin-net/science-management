@@ -524,3 +524,16 @@ button.note-quote.jump {
   text-align: start;
   overflow-wrap: anywhere;
 }
+
+.search-filters {
+  min-inline-size: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.search-filters .row label,
+.search-filters input[type="checkbox"] {
+  width: auto;
+}
+.search-filters p {
+  margin: 0;
+}

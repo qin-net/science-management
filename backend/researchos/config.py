@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     crossref_base_url: str = "https://api.crossref.org"
     search_source_timeout_seconds: float = Field(default=10.0, gt=0)
     search_max_wait_seconds: float = Field(default=8.0, ge=0)
+    search_embedding_model_dir: str = ""
+    search_embedding_budget_seconds: float = Field(default=12, gt=0, le=30)
     search_cache_ttl_seconds: int = Field(default=21600, ge=0)
     search_user_per_minute: int = Field(default=10, gt=0)
     arxiv_min_interval_seconds: float = Field(default=3.0, ge=0)

@@ -59,3 +59,20 @@ presenton:
   license: Apache-2.0             # LICENSE file on main
   verified: []
   not_verified: [run (needs Docker, none on this machine), PPTX editability, Chinese text, overflow]
+
+literature-semantic-ranking:
+  status: optional-local-ranker
+  packages:
+    onnxruntime: {version: "1.32.0", license: MIT}
+    tokenizers: {version: "0.23.3", license: Apache-2.0}
+    numpy: {version: "2.5.5", license: "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"}
+  models:
+    intfloat/multilingual-e5-small:
+      revision: 614241f622f53c4eeff9890bdc4f31cfecc418b3
+      license: MIT
+      weights: onnx/model_qint8_avx512_vnni.onnx
+      weights_sha256: dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88
+      tokenizer_sha256: 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39
+  verified:
+    - Ubuntu CPU with AVX2, bilingual ranking fixtures, fallback and Chromium
+  evidence: specs/040-p0-literature-ranking.md

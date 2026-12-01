@@ -69,7 +69,7 @@ def search_papers(
     settings = get_settings()
     require_writable_project(db, user, project_id)
     service.charge_user(db, user.id, params["sources"], settings.search_user_per_minute)
-    return service.search(db, settings, project_id, params)
+    return service.search(db, settings, project_id, params, semantic=True)
 
 
 def _record_fields(record: Record) -> dict:

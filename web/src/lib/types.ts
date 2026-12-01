@@ -133,6 +133,7 @@ export type SourceReport = {
 };
 
 export type SearchResult = {
+  relevance: number | null;
   title: string | null;
   authors: string[];
   year: number | null;
@@ -154,7 +155,8 @@ export type SearchResult = {
 
 export type SearchResponse = {
   outcome: "results" | "no_match" | "partial" | "all_failed";
-  ranking: string;
+  ranking: "reciprocal_rank_fusion" | "multilingual_e5_cosine";
+  ranking_status: "semantic" | "disabled" | "busy" | "unavailable" | "budget_exceeded" | "no_text";
   sources: Partial<Record<SourceName, SourceReport>>;
   results: SearchResult[];
 };

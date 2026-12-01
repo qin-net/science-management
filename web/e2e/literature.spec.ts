@@ -67,7 +67,12 @@ test("J1: all three sources are listed with status and time, results are merged 
     await expect(status(page, source)).toHaveAttribute("data-status", "ok");
     await expect(status(page, source).getByTestId("source-duration")).toContainText("ms");
   }
-  await expect(page.getByTestId("ranking-note")).toHaveText("按各来源名次融合，不是相关性评分。");
+  if (process.env.SEARCH_EMBEDDING_MODEL_DIR) {
+    await expect(page.getByTestId("ranking-note")).toContainText("按语义相关性排序");
+    await expect(transformer(page).getByTestId("result-relevance")).toContainText("语义相关性");
+  } else {
+    await expect(page.getByTestId("ranking-note")).toHaveText("语义模型未配置，已按各来源名次融合。");
+  }
   expect(await page.getByTestId("search-result").count()).toBeGreaterThan(3);
 
   // The arXiv record has no DOI and no venue: both are shown as unknown, not blank.
@@ -78,6 +83,18 @@ test("J1: all three sources are listed with status and time, results are merged 
   expect(text).not.toContain("undefined");
   expect(text).not.toContain("null");
   expect(text).not.toContain("NaN");
+
+  const before = await page.getByTestId("search-result").count();
+  const openalexRequests = (await control(page, "/seen?source=openalex")).count;
+  const filters = page.getByRole("group", { name: "筛选本次结果" });
+  await filters.getByLabel("有 DOI").check();
+  await filters.getByLabel("被引计数来源").selectOption("openalex");
+  await expect(transformer(page)).toHaveCount(0);
+  await filters.getByLabel("最低被引次数").fill("999999999");
+  await expect(page.getByText("本次结果中没有同时符合这些条件的文献。")).toBeVisible();
+  await filters.getByRole("button", { name: "清除筛选" }).click();
+  await expect(page.getByTestId("search-result")).toHaveCount(before);
+  expect((await control(page, "/seen?source=openalex")).count).toBe(openalexRequests);
 });
 
 test("J2: failing sources say why while the working source still shows results", async ({
