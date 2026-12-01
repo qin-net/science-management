@@ -109,7 +109,7 @@ export function EvidenceList({ evidence, projectId }: { evidence: Evidence[]; pr
           </blockquote>
           <Link
             data-testid="ask-evidence-link"
-            href={`/projects/${projectId}/papers/${item.paper_id}?block=${item.block_id}`}
+            href={`/projects/${projectId}/papers/${item.paper_id}?block=${item.block_id}&version=${item.version_id}`}
           >
             在阅读器中定位
           </Link>

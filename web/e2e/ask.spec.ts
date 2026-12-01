@@ -108,3 +108,44 @@ test("Y4: the panel says who receives the question", async ({ page }) => {
   const seen = (await control(page, "/model-seen")).count;
   expect(seen).toBe(0); // nothing is sent until someone asks
 });
+
+test("Y5: a cited answer opens its original PDF version after a replacement upload", async ({ page }) => {
+  await control(page, "/model?mode=ok");
+  await projectWithPaper(page, "multipage.pdf");
+  await ask(page);
+  const segment = page.getByTestId("ask-segment").first();
+  await segment.getByText(/有依据/).click();
+  const link = segment.getByTestId("ask-evidence-link").first();
+  const href = await link.getAttribute("href");
+  expect(href).toMatch(/&version=[0-9a-f-]+/);
+
+  const editor = await page.context().newPage();
+  const paperPath = new URL(href!, page.url()).pathname;
+  await editor.goto(paperPath);
+  await editor.getByLabel("上传新版本").setInputFiles(fixture("figures.pdf"));
+  await expect(editor.getByRole("button", { name: /v2.*当前/ })).toBeDisabled();
+  await expect(editor.getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
+  await editor.close();
+
+  await link.click();
+  await expect(page.getByRole("button", { name: "v1", exact: true })).toBeDisabled();
+  await expect(page.locator('[data-testid="block"].selected')).toContainText("Marker text");
+  await page.getByRole("button", { name: /v2.*当前/ }).click();
+  await expect(page.getByRole("button", { name: /v2.*当前/ })).toBeDisabled();
+  await expect(page.getByText("这个版本的解析结果中找不到引用的原文块。")).toHaveCount(0);
+});
+
+test("Y6: missing versions and missing evidence blocks identify the broken destination", async ({ page }) => {
+  await projectWithPaper(page, "multipage.pdf");
+  const reader = page.getByTestId("paper-row").getByRole("link");
+  const url = new URL((await reader.getAttribute("href"))!, page.url());
+  url.searchParams.set("block", randomUUID());
+  url.searchParams.set("version", randomUUID());
+  await page.goto(url.href);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("找不到出处记录中的 PDF 版本。");
+  await expect(page.getByTestId("page-indicator")).toHaveCount(0);
+  url.searchParams.delete("version");
+  await page.goto(url.href);
+  await expect(page.getByRole("alert").filter({ hasText: "找不到引用的原文块" })).toBeVisible();
+  await expect(page.locator('[data-testid="block"].selected')).toHaveCount(0);
+});

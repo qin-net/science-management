@@ -248,6 +248,9 @@ function Blocks({
           {warning}
         </div>
       ))}
+      {focusId && blocks.data?.parsed && !blocks.data.items.some((item) => item.id === focusId) && (
+        <div className="notice warn" role="alert">这个版本的解析结果中找不到引用的原文块。</div>
+      )}
       {selected && selected.bbox === null && (
         <div className="notice info small" data-testid="page-level-note">
           这个文本块只有页级定位，无法在页面上标出准确位置。
@@ -498,7 +501,21 @@ function NoPdfView({
 
 export default function ReaderPage() {
   const { id: projectId, paperId } = useParams<{ id: string; paperId: string }>();
-  const focusId = useSearchParams().get("block");
+  const query = useSearchParams();
+  const focusId = query.get("block");
+  const linkedVersionId = query.get("version");
+  return (
+    <Reader key={JSON.stringify([projectId, paperId, linkedVersionId, focusId])}
+      projectId={projectId} paperId={paperId} linkedVersionId={linkedVersionId} focusId={focusId} />
+  );
+}
+
+function Reader({ projectId, paperId, linkedVersionId, focusId }: {
+  projectId: string;
+  paperId: string;
+  linkedVersionId: string | null;
+  focusId: string | null;
+}) {
   const base = `/projects/${projectId}/papers/${paperId}`;
   const paper = useResource(() => api<Paper>(base), base, (data) => isActive(data.parse_job));
   const project = useResource(() => api<Project>(`/projects/${projectId}`), projectId);
@@ -523,7 +540,10 @@ export default function ReaderPage() {
   const readOnly = !role || role === "viewer" || project.data?.status !== "active";
   // The current version carries live job state; an older pick is only a read-only view.
   const current = paper.data?.current_version ?? null;
-  const version = chosenVersion && chosenVersion.id !== current?.id ? chosenVersion : current;
+  const requestedId = chosenVersion?.id ?? linkedVersionId;
+  const version = !requestedId || requestedId === current?.id
+    ? current
+    : chosenVersion ?? versions.data?.find((item) => item.id === requestedId);
   const job = paper.data?.parse_job ?? null;
   const parseKey = `${version?.id}:${version?.current_parse_job_id}`;
   const blocks = useResource(
@@ -578,6 +598,7 @@ export default function ReaderPage() {
 
   function switchVersion(next: Version) {
     setChosenVersion(next);
+    setRange(null);
     setSelected(null);
     setPage(1);
   }
@@ -609,7 +630,20 @@ export default function ReaderPage() {
     );
   }
 
-  if (paper.data && !paper.data.current_version && !paper.loading) {
+  if (paper.data && linkedVersionId && !version && (versions.data || versions.error)) {
+    return (
+      <>
+        <Header><a href={base}>返回文献</a></Header>
+        <main className="page">
+          {versions.error
+            ? <ErrorNotice error={versions.error} onRetry={versions.reload} />
+            : <div className="empty" role="alert">找不到出处记录中的 PDF 版本。</div>}
+        </main>
+      </>
+    );
+  }
+
+  if (paper.data && !paper.data.current_version && !linkedVersionId && !paper.loading) {
     return (
       <NoPdfView
         paper={paper.data}
@@ -643,7 +677,7 @@ export default function ReaderPage() {
               paper={paper.data}
               version={version}
               selected={selected}
-              focusId={focusId}
+              focusId={chosenVersion ? null : focusId}
               notes={notes.data?.items ?? []}
               onSelect={pick}
               onRange={setRange}
@@ -770,6 +804,7 @@ export default function ReaderPage() {
               disabled={readOnly}
               onSelect={switchVersion}
               onUploaded={async () => {
+                if (linkedVersionId || focusId) window.history.replaceState(null, "", window.location.pathname);
                 setChosenVersion(null);
                 setSelected(null);
                 setPage(1);
