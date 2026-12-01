@@ -142,3 +142,19 @@ test("X3: a viewer can export, and markup or braces in a title stay plain text i
   expect(dialogs).toBe(0);
   await viewer.context.close();
 });
+
+test("Z5: editing the stored key in the reader changes the downloaded BibTeX", async ({ page }) => {
+  await signUp(page);
+  const projectUrl = await createProject(page);
+  await uploadSample(page);
+  await page.getByTestId("paper-row").getByRole("link").click();
+  await page.getByLabel(/^标题/).fill("Versioned references");
+  await page.getByLabel("BibTeX 引用键").fill("Lab-2026_A");
+  const saved = page.waitForResponse(response => response.request().method() === "PATCH");
+  await page.getByRole("button", { name: "保存信息" }).click();
+  expect((await saved).status()).toBe(200);
+  await page.reload();
+  await expect(page.getByLabel("BibTeX 引用键")).toHaveValue("Lab-2026_A");
+  await page.goto(projectUrl);
+  expect((await downloaded(page, "export-bibtex")).text).toContain("@misc{Lab-2026_A,");
+});

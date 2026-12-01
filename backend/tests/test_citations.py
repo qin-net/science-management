@@ -3,12 +3,18 @@ independent parsers (bibtexparser, rispy), not with the code that wrote them."""
 
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
+from threading import Barrier
 
 import bibtexparser
 import rispy
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import text
 
 from researchos.db import get_engine
+from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
 from tests.pdf_samples import text_pdf
 
@@ -369,9 +375,92 @@ def test_e6_a_suffix_never_lands_on_another_papers_own_key(owner: Account):
     project = owner.new_project()["id"]
     new_paper(owner, project, title="Deep Learning", authors=["Yann LeCun"], year=2015)
     new_paper(owner, project, title="Deep Nets", authors=["Yann LeCun"], year=2015)
-    # Newest first, so this one is keyed before the two above and takes "lecun2015deepa" itself.
+    # The earlier collision already owns the new paper\'s preferred key.
     new_paper(owner, project, title="Deepa Rao", authors=["Yann LeCun"], year=2015)
     _, entries = bib(owner, project)
     keys = [e.key for e in entries]
     assert len(keys) == len(set(keys)) == 3
-    assert keys[0] == "lecun2015deepa"
+    assert keys == ["lecun2015deepaa", "lecun2015deepa", "lecun2015deep"]
+
+
+def test_e13_saved_keys_survive_subsets_edits_and_other_paper_deletion(owner: Account):
+    project = owner.new_project()["id"]
+    first, second = [new_paper(owner, project, title="Shared prefix") for _ in range(2)]
+    _, entries = bib(owner, project)
+    assert [entry.key for entry in entries] == ["anonndshareda", "anonndshared"]
+    url = f"/api/v1/projects/{project}/papers"
+    assert owner.client.patch(f"{url}/{second}", json={"title": "New title"}).status_code == 200
+    assert bib(owner, project, paper_id=second)[1][0].key == "anonndshareda"
+    worker = Worker()
+    assert worker.run_once() and worker.run_once()
+    assert owner.client.delete(f"{url}/{first}").status_code == 204
+    assert bib(owner, project)[1][0].key == "anonndshareda"
+
+
+def test_e14_key_changes_check_previous_value_and_roll_back_metadata(owner: Account):
+    project = owner.new_project()["id"]
+    first = new_paper(owner, project, title="Alpha")
+    second = new_paper(owner, project, title="Beta")
+    base = f"/api/v1/projects/{project}/papers"
+    body = {"citation_key": "Lab-2026_A", "expected_citation_key": "anonndalpha"}
+    assert owner.client.patch(f"{base}/{first}", json=body).status_code == 200
+    assert bib(owner, project, paper_id=first)[1][0].key == "Lab-2026_A"
+    assert owner.client.patch(f"{base}/{first}", json=body).status_code == 409
+    duplicate = owner.client.patch(
+        f"{base}/{second}",
+        json={**body, "expected_citation_key": "anonndbeta", "title": "Rollback"},
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["code"] == "duplicate_citation_key"
+    for bad in ("", "bad,key", "@escape", "a" * 97):
+        assert (
+            owner.client.patch(
+                f"{base}/{second}",
+                json={"citation_key": bad, "expected_citation_key": "anonndbeta"},
+            ).status_code
+            == 422
+        )
+    record = owner.client.get(f"{base}/{second}").json()
+    assert (record["title"], record["citation_key"]) == ("Beta", "anonndbeta")
+
+
+def test_e15_migration_restores_keys_in_the_original_project_export_order(owner: Account):
+    project = owner.new_project()["id"]
+    first, second = [new_paper(owner, project, title="Legacy key") for _ in range(2)]
+    missing = new_paper(owner, project, title=None)
+    migration = import_module("migrations.versions.0030_citation_keys")
+    # DDL is transactional in PostgreSQL. Closing the connection rolls back this rehearsal.
+    with get_engine().connect() as conn, Operations.context(MigrationContext.configure(conn)):
+        migration.downgrade()
+        migration.upgrade()
+        rows = conn.execute(
+            text("SELECT id, citation_key FROM papers WHERE project_id = :p"), {"p": project}
+        )
+        assert {str(row.id): row.citation_key for row in rows} == {
+            second: "anonndlegacy",
+            first: "anonndlegacya",
+            missing: None,
+        }
+
+
+def test_e16_concurrent_initial_titles_receive_distinct_keys(owner: Account):
+    project = owner.new_project()["id"]
+    first, second = [new_paper(owner, project, title=None) for _ in range(2)]
+    member = add_member(owner, "member")
+    barrier = Barrier(2)
+
+    def set_title(account, paper_id):
+        barrier.wait(timeout=5)
+        return account.client.patch(
+            f"/api/v1/projects/{project}/papers/{paper_id}", json={"title": "Simultaneous"}
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(set_title, owner, first)
+        b = pool.submit(set_title, member, second)
+        results = [a.result(timeout=15), b.result(timeout=15)]
+    assert [r.status_code for r in results] == [200, 200]
+    assert {r.json()["citation_key"] for r in results} == {
+        "anonndsimultaneous",
+        "anonndsimultaneousa",
+    }

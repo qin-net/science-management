@@ -285,6 +285,7 @@ function MetadataForm({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const year = String(form.get("year") ?? "").trim();
+    const key = String(form.get("citation_key") ?? "").trim();
     setError(null);
     try {
       await sendJson(base, "PATCH", {
@@ -293,6 +294,10 @@ function MetadataForm({
         year: year ? Number(year) : null,
         doi: form.get("doi"),
         arxiv_id: form.get("arxiv_id"),
+        ...(key !== (paper.citation_key ?? "") ? {
+          citation_key: key,
+          expected_citation_key: paper.citation_key,
+        } : {}),
       });
       await onSaved();
     } catch (failure) {
@@ -322,6 +327,12 @@ function MetadataForm({
       <label>
         年份
         <input name="year" type="number" defaultValue={paper.year ?? ""} disabled={disabled} />
+      </label>
+      <label>
+        BibTeX 引用键
+        <input name="citation_key" key={paper.citation_key ?? ""} defaultValue={paper.citation_key ?? ""}
+          maxLength={96} pattern={"[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,95}"} required={!!paper.citation_key}
+          disabled={disabled} />
       </label>
       <label>
         DOI

@@ -113,6 +113,7 @@ class Paper(Base):
             unique=True,
             postgresql_where=text("doi IS NOT NULL"),
         ),
+        Index("uq_papers_project_citation_key", "project_id", "citation_key", unique=True),
         Index(
             "uq_papers_project_arxiv",
             "project_id",
@@ -132,6 +133,7 @@ class Paper(Base):
     arxiv_id: Mapped[str | None] = mapped_column(String(64))
     abstract: Mapped[str | None] = mapped_column(Text)
     venue: Mapped[str | None] = mapped_column(Text)
+    citation_key: Mapped[str | None] = mapped_column(String(96))
     # {"open_access_url", "landing_url"} from the source that supplied the record.
     source_links: Mapped[dict | None] = mapped_column(JSONB)
     # Per-field origin: user, pdf_metadata, arxiv, openalex or crossref. A missing key means

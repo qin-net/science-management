@@ -53,6 +53,7 @@ export type Version = {
 };
 
 export type Paper = {
+  citation_key: string | null;
   id: string;
   project_id: string;
   workspace_id: string;

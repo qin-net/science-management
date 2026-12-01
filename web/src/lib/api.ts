@@ -20,6 +20,7 @@ const MESSAGES: Record<string, string> = {
   file_too_large: "文件超过上传上限",
   not_a_pdf: "这不是有效的 PDF 文件",
   duplicate_file: "项目里已有相同文件",
+  duplicate_citation_key: "本项目已有文献使用该引用键",
   duplicate_doi: "项目里已有相同 DOI 的文献",
   invalid_doi: "DOI 格式不正确，应形如 10.1234/abc",
   invalid_arxiv_id: "arXiv ID 格式不正确，应形如 1706.03762",

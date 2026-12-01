@@ -122,6 +122,8 @@ class VersionOut(Out):
 
 
 class PaperPatch(Strict):
+    citation_key: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$")
+    expected_citation_key: str | None = Field(default=None, max_length=96)
     title: str | None = Field(default=None, max_length=2000)
     authors: list[str] | None = Field(default=None, max_length=500)
     year: int | None = Field(default=None, ge=1000, le=3000)
@@ -130,6 +132,7 @@ class PaperPatch(Strict):
 
 
 class PaperOut(BaseModel):
+    citation_key: str | None
     id: uuid.UUID
     workspace_id: uuid.UUID
     project_id: uuid.UUID
