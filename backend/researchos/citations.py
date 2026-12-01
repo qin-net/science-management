@@ -83,18 +83,23 @@ def _letters(n: int) -> str:
     return out
 
 
+def _suffixed(base: str, n: int) -> str:
+    suffix = _letters(n)
+    return base[: 96 - len(suffix)] + suffix
+
+
 def unique_keys(papers: Sequence[Citable]) -> list[str]:
     """Same data, same keys: repeats get a, b, c... in export order, and no key is used twice."""
     used: set[str] = set()
     repeats: dict[str, int] = {}
     keys = []
     for paper in papers:
-        base = cite_key(paper)[:80]
+        base = cite_key(paper)[:96]
         n = repeats.get(base, 0)
-        key = base + _letters(n)
+        key = _suffixed(base, n)
         while key in used:
             n += 1
-            key = base + _letters(n)
+            key = _suffixed(base, n)
         repeats[base] = n + 1
         used.add(key)
         keys.append(key)
@@ -105,7 +110,7 @@ def assign_key(db: Session, paper: Paper, requested: str | None = None) -> None:
     """Reserve one project-local key in the same transaction as its metadata."""
     if requested is None and (paper.citation_key or not (paper.title or "").strip()):
         return
-    base = requested or cite_key(paper)[:80]
+    base = requested or cite_key(paper)[:96]
     with db.no_autoflush:
         db.execute(
             select(Project.id).where(Project.id == paper.project_id).with_for_update(key_share=True)
@@ -113,7 +118,7 @@ def assign_key(db: Session, paper: Paper, requested: str | None = None) -> None:
         used = set(
             db.scalars(
                 select(Paper.citation_key).where(
-                    Paper.project_id == paper.project_id, Paper.citation_key.startswith(base)
+                    Paper.project_id == paper.project_id, Paper.citation_key.startswith(base[:80])
                 )
             )
         )
@@ -123,7 +128,7 @@ def assign_key(db: Session, paper: Paper, requested: str | None = None) -> None:
     suffix = 0
     while requested is None and key in used:
         suffix += 1
-        key = base + _letters(suffix)
+        key = _suffixed(base, suffix)
     paper.citation_key = key
 
 

@@ -148,6 +148,7 @@ test("Z5: editing the stored key in the reader changes the downloaded BibTeX", a
   const projectUrl = await createProject(page);
   await uploadSample(page);
   await page.getByTestId("paper-row").getByRole("link").click();
+  await expect(page.getByTestId("page-indicator")).toBeVisible();
   await page.getByLabel(/^标题/).fill("Versioned references");
   await page.getByLabel("BibTeX 引用键").fill("Lab-2026_A");
   const saved = page.waitForResponse(response => response.request().method() === "PATCH");

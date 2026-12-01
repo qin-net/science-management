@@ -422,6 +422,16 @@ def test_e14_key_changes_check_previous_value_and_roll_back_metadata(owner: Acco
         )
     record = owner.client.get(f"{base}/{second}").json()
     assert (record["title"], record["citation_key"]) == ("Beta", "anonndbeta")
+    proposal = {"citation_key": "Unused", "expected_citation_key": "anonndbeta"}
+    viewer = add_member(owner, "viewer")
+    assert viewer.client.patch(f"{base}/{second}", json=proposal).status_code == 403
+    project_url = f"/api/v1/projects/{project}"
+    version = owner.client.get(project_url).json()["version"]
+    assert owner.client.patch(
+        project_url, json={"expected_version": version, "status": "archived"}
+    ).status_code == 200
+    assert owner.client.patch(f"{base}/{second}", json=proposal).status_code == 409
+    assert owner.client.get(f"{base}/{second}").json()["citation_key"] == "anonndbeta"
 
 
 def test_e15_migration_restores_keys_in_the_original_project_export_order(owner: Account):
@@ -464,3 +474,17 @@ def test_e16_concurrent_initial_titles_receive_distinct_keys(owner: Account):
         "anonndsimultaneous",
         "anonndsimultaneousa",
     }
+
+
+def test_long_legacy_keys_fit_without_truncating_valid_keys(owner: Account):
+    project = owner.new_project()["id"]
+    title = "x" * 88
+    for name in (title, title, "z" * 100, "z" * 100):
+        new_paper(owner, project, title=name)
+    keys = [record.key for record in bib(owner, project)[1]]
+    assert keys == [
+        "anonnd" + "z" * 89 + "a",
+        "anonnd" + "z" * 90,
+        "anonnd" + title + "a",
+        "anonnd" + title,
+    ]
