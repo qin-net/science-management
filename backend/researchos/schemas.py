@@ -552,9 +552,8 @@ class Overview(BaseModel):
     next_meeting: OverviewMeeting | None
 
 
-class AskRequest(Strict):
+class CitedQuestion(Strict):
     question: str
-    paper_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
 
     @field_validator("question")
     @classmethod
@@ -563,6 +562,10 @@ class AskRequest(Strict):
         if not v:
             raise ValueError("the question is empty")
         return v
+
+
+class AskRequest(CitedQuestion):
+    paper_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
 
 
 class EvidenceOut(BaseModel):

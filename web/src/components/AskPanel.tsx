@@ -13,9 +13,21 @@ const UNAVAILABLE_REASONS: Record<string, string> = {
   no_text: "没有解析出文本",
 };
 
+type ReaderScope = {
+  paperId: string;
+  versionId: string;
+  versionNo: number;
+  unavailable: string | null;
+  onLocate: (evidence: Evidence) => boolean;
+};
+
 /** Every string from the model or the papers is rendered as text, never as markup. */
-export function AskPanel({ projectId, papers }: { projectId: string; papers: Paper[] }) {
-  const readable = papers.filter((paper) => paper.current_version?.current_parse_job_id);
+export function AskPanel({ projectId, papers, reader }: {
+  projectId: string;
+  papers?: Paper[];
+  reader?: ReaderScope;
+}) {
+  const readable = papers?.filter((paper) => paper.current_version?.current_parse_job_id) ?? [];
   const [chosen, setChosen] = useState<string[]>([]);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
@@ -34,12 +46,18 @@ export function AskPanel({ projectId, papers }: { projectId: string; papers: Pap
     setError(null);
     setAnswer(null);
     try {
-      setAnswer(
-        await sendJson<Answer>(`/projects/${projectId}/ask`, "POST", {
-          question,
-          paper_ids: chosen.length > 0 ? chosen : undefined,
-        }),
-      );
+      const base = `/projects/${projectId}`;
+      const answer = reader
+        ? await sendJson<Answer>(
+            `${base}/papers/${reader.paperId}/versions/${reader.versionId}/ask`,
+            "POST",
+            { question },
+          )
+        : await sendJson<Answer>(`${base}/ask`, "POST", {
+            question,
+            paper_ids: chosen.length > 0 ? chosen : undefined,
+          });
+      setAnswer(answer);
     } catch (failure) {
       setError(failure as ApiFailure);
     } finally {
@@ -48,14 +66,16 @@ export function AskPanel({ projectId, papers }: { projectId: string; papers: Pap
   }
 
   return (
-    <section className="panel" data-testid="ask-panel">
-      <h2>向文献提问</h2>
+    <section className={reader ? "stack" : "panel"} data-testid="ask-panel"
+      aria-label={reader ? "阅读助手" : "向文献提问"}>
+      <h2>{reader ? `阅读助手 · v${reader.versionNo}` : "向文献提问"}</h2>
       <p className="muted small" data-testid="ask-privacy">
-        提问时，你的问题和所选文献的全部解析文本会发送给 Anthropic 的模型服务。回答由模型生成，
+        提问时，你的问题和{reader ? "正在阅读的 PDF 版本" : "所选文献"}的全部解析文本会发送给 Anthropic 的模型服务。回答由模型生成，
         可能出错；每段回答下方的原文来自文献本身，请自己核对。
       </p>
+      {reader?.unavailable && <div className="notice info small" role="status">{reader.unavailable}</div>}
       <form className="stack" onSubmit={submit}>
-        {readable.length > 0 && (
+        {!reader && readable.length > 0 && (
           <fieldset className="stack" style={{ border: "none", padding: 0, margin: 0 }}>
             <legend className="muted small">范围（不选则使用全部已解析的文献）</legend>
             {readable.map((paper) => (
@@ -77,11 +97,12 @@ export function AskPanel({ projectId, papers }: { projectId: string; papers: Pap
             data-testid="ask-question"
             value={question}
             maxLength={2000}
+            disabled={Boolean(reader?.unavailable)}
             onChange={(event) => setQuestion(event.target.value)}
           />
         </label>
         <div className="row">
-          <button className="primary" data-testid="ask-submit" disabled={busy || !question.trim()}>
+          <button className="primary" data-testid="ask-submit" disabled={busy || !question.trim() || Boolean(reader?.unavailable)}>
             {busy ? "等待回答…" : "提问"}
           </button>
         </div>
@@ -91,12 +112,14 @@ export function AskPanel({ projectId, papers }: { projectId: string; papers: Pap
           <ErrorNotice error={error} />
         </div>
       )}
-      {answer && <AnswerView answer={answer} projectId={projectId} />}
+      {answer && <AnswerView answer={answer} projectId={projectId} onLocate={reader?.onLocate} />}
     </section>
   );
 }
 
-export function EvidenceList({ evidence, projectId }: { evidence: Evidence[]; projectId: string }) {
+export function EvidenceList({ evidence, projectId, onLocate }: {
+  evidence: Evidence[]; projectId: string; onLocate?: ReaderScope["onLocate"];
+}) {
   return (
     <ul className="list">
       {evidence.map((item) => (
@@ -109,6 +132,9 @@ export function EvidenceList({ evidence, projectId }: { evidence: Evidence[]; pr
           </blockquote>
           <Link
             data-testid="ask-evidence-link"
+            onNavigate={(event) => {
+              if (onLocate?.(item)) event.preventDefault();
+            }}
             href={`/projects/${projectId}/papers/${item.paper_id}?block=${item.block_id}&version=${item.version_id}`}
           >
             在阅读器中定位
@@ -119,7 +145,9 @@ export function EvidenceList({ evidence, projectId }: { evidence: Evidence[]; pr
   );
 }
 
-export function AnswerView({ answer, projectId }: { answer: Answer; projectId: string }) {
+export function AnswerView({ answer, projectId, onLocate }: {
+  answer: Answer; projectId: string; onLocate?: ReaderScope["onLocate"];
+}) {
   return (
     <div className="stack" data-testid="ask-answer">
       {!answer.answerable && (
@@ -133,7 +161,7 @@ export function AnswerView({ answer, projectId }: { answer: Answer; projectId: s
           {segment.supported ? (
             <details data-testid="ask-evidence">
               <summary>有依据（{segment.evidence.length} 处原文）</summary>
-              <EvidenceList evidence={segment.evidence} projectId={projectId} />
+              <EvidenceList evidence={segment.evidence} projectId={projectId} onLocate={onLocate} />
             </details>
           ) : (
             <span className="badge queued" data-testid="ask-unsupported">

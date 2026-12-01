@@ -149,3 +149,30 @@ test("Y6: missing versions and missing evidence blocks identify the broken desti
   await expect(page.getByRole("alert").filter({ hasText: "找不到引用的原文块" })).toBeVisible();
   await expect(page.locator('[data-testid="block"].selected')).toHaveCount(0);
 });
+
+test("Y7: the reading assistant asks the open PDF version and keeps its answer during navigation", async ({ page }) => {
+  await control(page, "/model?mode=ok");
+  await projectWithPaper(page, "multipage.pdf");
+  await page.getByTestId("paper-row").getByRole("link").click();
+  const assistant = page.getByRole("region", { name: "阅读助手" });
+  await expect(assistant.getByRole("heading")).toHaveText("阅读助手 · v1");
+  await page.getByLabel("上传新版本").setInputFiles(fixture("figures.pdf"));
+  await expect(assistant.getByRole("heading")).toHaveText("阅读助手 · v2");
+  await expect(page.getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
+  await page.getByRole("button", { name: "v1", exact: true }).click();
+  await expect(assistant.getByRole("heading")).toHaveText("阅读助手 · v1");
+
+  await assistant.getByTestId("ask-question").fill("What is studied in this version?");
+  await assistant.getByTestId("ask-submit").click();
+  const segment = assistant.getByTestId("ask-segment").first();
+  await segment.getByText(/有依据/).click();
+  await expect(segment.getByTestId("ask-evidence-text")).toContainText("Marker text");
+  const href = page.url();
+  await segment.getByTestId("ask-evidence-link").click();
+  await expect(page.locator('[data-testid="block"].selected')).toContainText("Marker text");
+  await expect(assistant.getByTestId("ask-answer")).toBeVisible();
+  expect(page.url()).toBe(href);
+  await page.getByRole("button", { name: /v2.*当前/ }).click();
+  await expect(assistant.getByRole("heading")).toHaveText("阅读助手 · v2");
+  await expect(assistant.getByTestId("ask-answer")).toHaveCount(0);
+});

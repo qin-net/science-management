@@ -3,6 +3,7 @@
 import { useParams, useSearchParams } from "next/navigation";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 
+import { AskPanel } from "@/components/AskPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
 import { Notes } from "@/components/Notes";
 import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
@@ -780,6 +781,23 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
                 onLanguage={setLanguage}
                 onTranslated={translations.reload}
               />
+            )}
+            {role && role !== "viewer" && (
+              <AskPanel key={parseKey} projectId={projectId} reader={{
+                paperId,
+                versionId: version.id,
+                versionNo: version.version_no,
+                unavailable: blocks.loading ? "正在读取此版本的解析文本。"
+                  : blocks.data?.items.length ? null : "此版本暂无可用于问答的解析文本。",
+                onLocate: (evidence) => {
+                  if (evidence.paper_id !== paperId || evidence.version_id !== version.id) return false;
+                  const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                  if (!target) return false;
+                  setRange(null);
+                  pick(target);
+                  return true;
+                },
+              }} />
             )}
             <SummaryPanel
               projectId={projectId}
