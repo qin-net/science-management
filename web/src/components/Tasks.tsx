@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
 import { TaskDrafts } from "@/components/TaskDrafts";
 import { ErrorNotice, Loading } from "@/components/ui";
@@ -9,6 +9,7 @@ import { api, ApiFailure, sendJson } from "@/lib/api";
 import type { Member, PapersPage, Task, TaskPriority, TaskStatus, TasksPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
+const PAGE_SIZE = 50;
 const STATUSES: TaskStatus[] = ["todo", "doing", "blocked", "done", "cancelled"];
 export const STATUS_LABELS: Record<TaskStatus, string> = {
   todo: "待办",
@@ -178,16 +179,22 @@ export function FieldInputs({
   );
 }
 
+type CardDrag = { id: string; move: (status: TaskStatus) => Promise<void> };
+
 function TaskCard({
   task,
   projectId,
   choices,
   onChanged,
+  onDrag,
+  canWrite,
 }: {
   task: Task;
   projectId: string;
   choices: Choices;
   onChanged: () => Promise<void>;
+  onDrag: (drag: CardDrag | null) => void;
+  canWrite: boolean;
 }) {
   const [mode, setMode] = useState<"view" | "edit" | "block">("view");
   const [draft, setDraft] = useState<Fields>(fieldsOf(task));
@@ -257,7 +264,19 @@ function TaskCard({
   }
 
   return (
-    <li className="list-item task" data-testid="task" data-status={task.status}>
+    <li
+      className="list-item task"
+      data-testid="task"
+      data-status={task.status}
+      draggable={canWrite && task.editable && mode === "view" && !busy}
+      onDragStart={(event) => {
+        if (event.target !== event.currentTarget || !event.currentTarget.draggable) return;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("application/x-researchos-task", task.id);
+        onDrag({ id: task.id, move: changeStatus });
+      }}
+      onDragEnd={() => onDrag(null)}
+    >
       {mode === "edit" ? (
         <form className="stack" onSubmit={(event) => void saveEdit(event)}>
           <FieldInputs value={draft} onChange={setDraft} choices={choices} task={task} disabled={busy} />
@@ -401,14 +420,16 @@ export function Tasks({
   refresh?: number;
 }) {
   const [assignee, setAssignee] = useState("");
+  const [offset, setOffset] = useState(0);
+  const draggedCard = useRef<CardDrag | null>(null);
   const members = useResource(() => api<Member[]>(`/workspaces/${workspaceId}/members`), workspaceId);
   const papers = useResource(
     () => api<PapersPage>(`/projects/${projectId}/papers?limit=200`),
     `${projectId}:${refresh}`,
   );
   const page = useResource(
-    () => api<TasksPage>(`/projects/${projectId}/tasks?limit=200${assignee ? `&assignee=${assignee}` : ""}`),
-    `${projectId}:${assignee}:${refresh}`,
+    () => api<TasksPage>(`/projects/${projectId}/tasks?limit=${PAGE_SIZE}&offset=${offset}${assignee ? `&assignee=${assignee}` : ""}`),
+    `${projectId}:${assignee}:${offset}:${refresh}`,
   );
   const [draft, setDraft] = useState<Fields>(EMPTY);
   const [error, setError] = useState<ApiFailure | null>(null);
@@ -421,6 +442,11 @@ export function Tasks({
       title: paper.title ?? "（标题未知）",
     })),
   };
+
+  async function afterCreate() {
+    if (offset > 0) setOffset(0);
+    else await page.reload();
+  }
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -436,7 +462,7 @@ export function Tasks({
         paper_id: draft.paper_id || null,
       });
       setDraft(EMPTY);
-      await page.reload();
+      await afterCreate();
     } catch (failure) {
       setError(failure as ApiFailure);
     } finally {
@@ -454,7 +480,10 @@ export function Tasks({
           <select
             data-testid="tasks-filter"
             value={assignee}
-            onChange={(event) => setAssignee(event.target.value)}
+            onChange={(event) => {
+              setAssignee(event.target.value);
+              setOffset(0);
+            }}
           >
             <option value="">全部</option>
             <option value="none">未分配</option>
@@ -481,7 +510,7 @@ export function Tasks({
           </div>
         </form>
       )}
-      {canWrite && <TaskDrafts projectId={projectId} choices={choices} onAccepted={page.reload} />}
+      {canWrite && <TaskDrafts projectId={projectId} choices={choices} onAccepted={afterCreate} />}
       {error && <ErrorNotice error={error} />}
       {page.loading && <Loading />}
       {page.error && <ErrorNotice error={page.error} onRetry={page.reload} />}
@@ -490,7 +519,25 @@ export function Tasks({
           {STATUSES.map((status) => {
             const items = page.data?.items.filter((task) => task.status === status) ?? [];
             return (
-              <div className="column stack" key={status} data-testid="task-column" data-status={status}>
+              <div
+                className="column stack"
+                key={status}
+                data-testid="task-column"
+                data-status={status}
+                onDragOver={(event) => {
+                  if (canWrite && draggedCard.current && event.dataTransfer.types.includes("application/x-researchos-task")) {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                  }
+                }}
+                onDrop={(event) => {
+                  const drag = draggedCard.current;
+                  if (!canWrite || !drag || event.dataTransfer.getData("application/x-researchos-task") !== drag.id) return;
+                  event.preventDefault();
+                  draggedCard.current = null;
+                  void drag.move(status);
+                }}
+              >
                 <h3>
                   {STATUS_LABELS[status]}{" "}
                   <span className="muted" data-testid="task-count">
@@ -505,6 +552,8 @@ export function Tasks({
                       projectId={projectId}
                       choices={choices}
                       onChanged={page.reload}
+                      canWrite={canWrite}
+                      onDrag={(drag) => { draggedCard.current = drag; }}
                     />
                   ))}
                 </ul>
@@ -513,8 +562,14 @@ export function Tasks({
           })}
         </div>
       )}
-      {page.data && page.data.total > page.data.items.length && (
-        <span className="muted small">只显示最近的 {page.data.items.length} 个任务。</span>
+      {page.data && (offset > 0 || page.data.total > PAGE_SIZE) && (
+        <nav className="row" aria-label="看板分页">
+          {offset > 0 && <button type="button" onClick={() => setOffset(offset - PAGE_SIZE)}>上一页任务</button>}
+          <span className="muted small">第 {1 + offset / PAGE_SIZE} 页，共 {page.data.total} 个符合条件的任务</span>
+          {offset + PAGE_SIZE < page.data.total && (
+            <button type="button" onClick={() => setOffset(offset + PAGE_SIZE)}>下一页任务</button>
+          )}
+        </nav>
       )}
       {page.data && page.data.counts.todo + page.data.counts.doing + page.data.counts.blocked +
         page.data.counts.done + page.data.counts.cancelled === 0 && (

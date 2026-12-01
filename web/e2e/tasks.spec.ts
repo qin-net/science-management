@@ -125,6 +125,7 @@ test("M3: a viewer sees the board but has no form, status menu, edit or delete",
   await expect(board(viewer.page).getByTestId("task-status")).toHaveCount(0);
   await expect(board(viewer.page).getByTestId("task-edit")).toHaveCount(0);
   await expect(board(viewer.page).getByTestId("task-delete")).toHaveCount(0);
+  await expect(column(viewer.page, "todo").getByTestId("task")).toHaveAttribute("draggable", "false");
   await viewer.context.close();
 });
 
@@ -254,4 +255,75 @@ test("M8: deleting a paper keeps its tasks and drops the link", async ({ page })
   await page.reload();
   await expect(board(page).getByTestId("task-title")).toHaveText("精读这篇");
   await expect(board(page).getByTestId("task-paper")).toHaveCount(0);
+});
+
+test("M9: dragging commits a move, and blocking can be cancelled before saving", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await addTask(page, "Drag me");
+  const card = (status: string) => column(page, status).getByTestId("task");
+  const drop = async (from: string, to: string) => {
+    const target = column(page, to).getByRole("heading");
+    await target.scrollIntoViewIfNeeded();
+    await card(from).getByTestId("task-title").dragTo(target, { steps: 12 });
+  };
+  await expect(card("todo")).toHaveAttribute("draggable", "true");
+  await drop("todo", "doing");
+  await expect(card("doing")).toContainText("Drag me");
+  await expect(column(page, "todo").getByTestId("task-count")).toHaveText("0");
+  await page.reload();
+  await expect(column(page, "doing").getByTestId("task-count")).toHaveText("1");
+  await drop("doing", "blocked");
+  await expect(card("doing").getByRole("button", { name: "标为受阻" })).toBeDisabled();
+  await card("doing").getByRole("button", { name: "取消" }).click();
+  await expect(card("blocked")).toHaveCount(0);
+  await drop("doing", "blocked");
+  await card("doing").getByLabel("受阻原因").fill("Missing data");
+  await card("doing").getByRole("button", { name: "标为受阻" }).click();
+  await expect(card("blocked").getByTestId("task-blocked-reason")).toContainText("Missing data");
+  await drop("blocked", "done");
+  await expect(card("done").getByTestId("task-title")).toHaveText("Drag me");
+  await expect(card("done").getByTestId("task-blocked-reason")).toHaveCount(0);
+});
+
+test("M10: dropping a stale card reports the conflict and preserves the saved status", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await addTask(page, "Two tabs");
+  const stale = await page.context().newPage();
+  await stale.goto(page.url());
+  const source = column(stale, "todo").getByTestId("task-title");
+  await expect(source).toHaveText("Two tabs");
+  await column(page, "todo").getByTestId("task-status").selectOption("done");
+  await expect(column(page, "done").getByTestId("task-count")).toHaveText("1");
+  await source.dragTo(column(stale, "doing").getByRole("heading"));
+  await expect(board(stale).getByRole("alert")).toContainText("内容已被他人修改");
+  await stale.reload();
+  await expect(column(stale, "done").getByTestId("task-title")).toHaveText("Two tabs");
+});
+
+test("M11: paging reaches older tasks and resetting the filter returns to the first page", async ({ page }) => {
+  await signUp(page);
+  const project = new URL(await createProject(page)).pathname;
+  for (let n = 0; n <= 50; n++) {
+    const response = await page.request.post(`/api/v1${project}/tasks`, { data: { title: `Task ${n}` } });
+    expect(response.ok()).toBeTruthy();
+  }
+  await page.reload();
+  const todo = column(page, "todo");
+  await expect(todo.getByTestId("task")).toHaveCount(50);
+  await page.getByRole("button", { name: "下一页任务" }).click();
+  await expect(todo.getByTestId("task-title")).toHaveText("Task 0");
+  await expect(todo.getByTestId("task-count")).toHaveText("51");
+  await page.getByTestId("tasks-filter").selectOption("none");
+  await expect(todo.getByTestId("task")).toHaveCount(50);
+  await expect(page.getByRole("button", { name: "上一页任务" })).toHaveCount(0);
+  await page.getByRole("button", { name: "下一页任务" }).click();
+  await expect(todo.getByTestId("task-title")).toHaveText("Task 0");
+  page.once("dialog", dialog => dialog.accept());
+  await todo.getByTestId("task-delete").click();
+  await expect(todo.getByTestId("task")).toHaveCount(0);
+  await page.getByRole("button", { name: "上一页任务" }).click();
+  await expect(todo.getByTestId("task")).toHaveCount(50);
+  await expect(todo.getByTestId("task-count")).toHaveText("50");
 });

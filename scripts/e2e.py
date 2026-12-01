@@ -11,6 +11,7 @@ Run from the repo root: backend/.venv/bin/python scripts/e2e.py [playwright argu
 import json
 import os
 import shutil
+import socket
 import threading
 import subprocess
 import sys
@@ -404,6 +405,10 @@ def wait_for(url: str, process: subprocess.Popen) -> None:
 
 
 def main(argv: list[str]) -> int:
+    for port in (API_PORT, WEB_PORT, CONTROL_PORT):
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                raise RuntimeError(f"E2E port {port} already has a listener")
     write_fixtures()
     PGDATA.mkdir(parents=True, exist_ok=True)
     server = pgserver.get_server(PGDATA)
@@ -480,7 +485,8 @@ def main(argv: list[str]) -> int:
         ))
         wait_for(f"http://127.0.0.1:{API_PORT}/health/ready", api)
         web = subprocess.Popen(
-            [npm, "exec", "--", "next", "start", "--hostname", "127.0.0.1", "--port", str(WEB_PORT)],
+            [shutil.which("node") or "node", str(WEB / "node_modules/next/dist/bin/next"),
+             "start", "--hostname", "127.0.0.1", "--port", str(WEB_PORT)],
             cwd=WEB,
             env=env,
         )

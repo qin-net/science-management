@@ -420,7 +420,16 @@ button.note-quote.jump {
   grid-template-columns: repeat(5, minmax(200px, 1fr));
   gap: 10px;
   overflow-x: auto;
-  align-items: start;
+  align-items: stretch;
+}
+
+.board > .column {
+  align-content: start;
+  min-height: 5rem;
+}
+
+.task[draggable="true"] .note-body:first-child {
+  cursor: grab;
 }
 
 .column h3 {
