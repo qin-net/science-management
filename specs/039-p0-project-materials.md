@@ -35,3 +35,4 @@ PROJ-01 要求从单个项目查看目标、背景、假设、文献、实验、
 - `uv run --directory backend pytest -q tests/test_project_materials.py` 通过（1 个集成用例含空态、两类独立分页、只读与归档权限、跨项目隔离、旧稿件版本与未归档周报排除）。
 - `backend/.venv/bin/python scripts/e2e.py manuscripts.spec.ts weekly-report.spec.ts research-questions.spec.ts experiment-runs.spec.ts meetings.spec.ts --workers=1`，9 passed。浏览器从空项目访问目标与背景，从资料索引打开已有稿件并保存第 3 版，从索引下载归档 ZIP 与原入口下载结果逐字节比对。
 - 增加 503 场景后单独复跑 `manuscripts.spec.ts`，1 passed。页面报告错误，接口恢复后用户刷新可重新打开资料。
+- `bash scripts/check.sh` 退出 0。后端 543 passed、12 skipped、1 warning。Ruff、mypy、需求映射 152/152、迁移漂移、前端类型检查和生产构建通过。
