@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import type { ReaderOutline } from "@/components/PdfOutline";
 import type { Block } from "@/lib/types";
 
 type PdfDocument = import("pdfjs-dist").PDFDocumentProxy;
@@ -29,11 +30,13 @@ export function PdfView({
   page,
   highlight,
   onPageChange,
+  onOutline,
 }: {
   url: string;
   page: number;
   highlight: Block | null;
   onPageChange: (page: number) => void;
+  onOutline: (outline: ReaderOutline | null) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [document, setDocument] = useState<PdfDocument | null>(null);
@@ -44,6 +47,7 @@ export function PdfView({
     let current = true;
     let loading: LoadingTask | null = null;
     setDocument(null);
+    onOutline(null);
     setFailed(null);
     setRenderedPage(null);
     openDocument(url)
@@ -54,9 +58,12 @@ export function PdfView({
         }
         loading = task;
         const loaded = await task.promise;
-        if (current) {
-          setDocument(loaded);
-        }
+        if (!current) return;
+        setDocument(loaded);
+        void loaded.getOutline().then(
+          (items) => { if (current) onOutline({ url, document: loaded, items: items ?? [] }); },
+          () => { if (current) onOutline({ url, document: loaded, items: [], failed: true }); },
+        );
       })
       .catch((error: unknown) => {
         if (current) {
@@ -67,7 +74,7 @@ export function PdfView({
       current = false;
       void loading?.destroy();
     };
-  }, [url]);
+  }, [url, onOutline]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

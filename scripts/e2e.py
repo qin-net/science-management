@@ -371,6 +371,7 @@ def write_fixtures() -> None:
         "multipage.pdf": pdf_samples.text_pdf(pages=3),
         "unicode-range.pdf": pdf_samples.unicode_annotation_pdf(),
         "figures.pdf": pdf_samples.figure_pdf(),
+        "outline.pdf": pdf_samples.outline_pdf(),
         "rotate-0.pdf": pdf_samples.transformed_pdf(),
         "rotate-90.pdf": pdf_samples.transformed_pdf(rotate=90),
         "rotate-180.pdf": pdf_samples.transformed_pdf(rotate=180),

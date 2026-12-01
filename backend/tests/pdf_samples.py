@@ -8,7 +8,13 @@ import pypdfium2 as pdfium
 from fpdf import FPDF
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import DecodedStreamObject, NameObject, RectangleObject
+from pypdf.generic import (
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+    RectangleObject,
+    TextStringObject,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_PAPER = REPO_ROOT / "samples" / "pdfs" / "1706.03762.pdf"
@@ -36,6 +42,23 @@ def text_pdf(
     pdf.set_font("helvetica", size=6)
     pdf.text(60, 100, uuid.uuid4().hex)
     return bytes(pdf.output())
+
+
+def outline_pdf() -> bytes:
+    reader = PdfReader(io.BytesIO(text_pdf(pages=3)))
+    writer = PdfWriter()
+    writer.append_pages_from_reader(reader)
+    intro = writer.add_outline_item("Introduction", 0)
+    methods = writer.add_outline_item("Methods", 1, parent=intro)
+    broken = writer.add_outline_item("Missing appendix", 2)
+    writer.add_named_destination("methods-page", 1)
+    for bookmark, target in ((methods, "methods-page"), (broken, "missing-page")):
+        bookmark.get_object()[NameObject("/A")] = DictionaryObject(
+            {NameObject("/S"): NameObject("/GoTo"), NameObject("/D"): TextStringObject(target)}
+        )
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
 
 
 def figure_pdf() -> bytes:
@@ -114,6 +137,7 @@ def ink_box(data: bytes, page_index: int = 0) -> list[float]:
     left, top, right, bottom = image.point(lambda v: 255 if v < 200 else 0).getbbox()
     document.close()
     return [left / width, top / height, right / width, bottom / height]
+
 
 def unicode_annotation_pdf() -> bytes:
     """A known text-layer mapping for a mathematical symbol followed by a CJK character."""

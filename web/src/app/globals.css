@@ -507,3 +507,20 @@ button.note-quote.jump {
 .project-material-columns p {
   margin-block: 0;
 }
+
+.pdf-outline summary {
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+.pdf-outline nav ul {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: 4px 0;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--line);
+}
+.pdf-outline button {
+  text-align: start;
+  overflow-wrap: anywhere;
+}

@@ -5,6 +5,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "
 
 import { FiguresPanel } from "@/components/FiguresPanel";
 import { Notes } from "@/components/Notes";
+import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
 import { PdfView } from "@/components/PdfView";
 import { MotivationPanel } from "@/components/MotivationPanel";
 import { SummaryPanel } from "@/components/SummaryPanel";
@@ -533,6 +534,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
   const workspaces = useResource(() => api<Workspace[]>("/workspaces"), "workspaces");
   const [chosenVersion, setChosenVersion] = useState<Version | null>(null);
   const [page, setPage] = useState(1);
+  const [outline, setOutline] = useState<ReaderOutline | null>(null);
   const [selected, setSelected] = useState<Block | null>(null);
   const [range, setRange] = useState<BlockSelection | null>(null);
   const [actionError, setActionError] = useState<ApiFailure | null>(null);
@@ -556,6 +558,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
     ? current
     : chosenVersion ?? versions.data?.find((item) => item.id === requestedId);
   const job = paper.data?.parse_job ?? null;
+  const pdfUrl = version ? `/api/v1${base}/versions/${version.id}/file` : "";
   const parseKey = `${version?.id}:${version?.current_parse_job_id}`;
   const blocks = useResource(
     () =>
@@ -609,6 +612,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
 
   function switchVersion(next: Version) {
     setChosenVersion(next);
+    setOutline(null);
     setRange(null);
     setSelected(null);
     setPage(1);
@@ -682,6 +686,13 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
       ) : (
         <div className="reader">
           <aside className="reader-pane left">
+            {outline && outline.url === pdfUrl && (
+              <PdfOutline key={pdfUrl} outline={outline} onPage={(target) => {
+                setSelected(null);
+                setRange(null);
+                setPage(target);
+              }} />
+            )}
             <Blocks
               blocks={blocks}
               translations={translated}
@@ -696,7 +707,9 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
           </aside>
           <main className="reader-pane center">
             <PdfView
-              url={`/api/v1${base}/versions/${version.id}/file`}
+              key={version.id}
+              url={pdfUrl}
+              onOutline={setOutline}
               page={page}
               highlight={selected}
               onPageChange={setPage}
