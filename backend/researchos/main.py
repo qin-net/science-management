@@ -12,6 +12,10 @@ from researchos.api import (
     agent_executions,
     ask,
     auth,
+    delivery_archives,
+    experiment_artifacts,
+    experiment_inputs,
+    experiment_runs,
     glossary,
     health,
     literature,
@@ -24,6 +28,7 @@ from researchos.api import (
     overview,
     papers,
     projects,
+    radar,
     research_plans,
     research_questions,
     search_plans,
@@ -87,10 +92,15 @@ def create_app() -> FastAPI:
         auth,
         workspaces,
         projects,
+        radar,
         research_questions,
         research_plans,
         manuscripts,
         weekly_reports,
+        delivery_archives,
+        experiment_runs,
+        experiment_inputs,
+        experiment_artifacts,
         papers,
         literature,
         literature_matrix,
@@ -108,6 +118,7 @@ def create_app() -> FastAPI:
         agent_executions,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
+    app.include_router(radar.home_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
     app.include_router(health.router)
     return app
 

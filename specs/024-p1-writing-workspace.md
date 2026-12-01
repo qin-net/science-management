@@ -28,8 +28,14 @@
 
 ## 7. 验收证据
 
-后端已验收，完整浏览器验收待重跑。
+后端及人工写作切片的浏览器验收已通过，见下方日期记录。
 
 2026-11-29：稿件、研究方案和底座定向测试 17 通过（含 `alembic check`）；覆盖两版、并发冲突、引用键范围、权限、来源换版/重解析/删除和差异截断。Ruff、mypy、前端类型检查通过。首轮浏览器验收到保存原文引用和打开修订表单；第二次填写非空草稿时，测试定位器超时。已按无障碍 textbox 角色修正用例；重跑审批因上下文容量不足未执行。不能把端到端标为通过。
 
 无网络监听的契约测试补验：同一引用键可在正文中重复出现，但必须恰好绑定一次；缺失、重复绑定及未使用的键均拒绝。该结果不代替浏览器验收。
+
+2026-11-30：隔离 Chromium 写作用例通过，验证绑定原 PDF、修订第二版、逐行比较和刷新读回旧版；与周报合跑 2/2 通过。仍不包含自动写作和语义真实性校验。
+
+上述 2026-11-29 记录的浏览器重跑审批缺口已由本条关闭。
+
+2026-11-30 当前工作树复核：`env -u TEST_DATABASE_URL .venv/bin/pytest -q tests/test_weekly_reports.py tests/test_delivery_archives.py tests/test_radar.py tests/test_foundation.py::test_models_and_migrations_do_not_drift` 6 通过；`backend/.venv/bin/python scripts/e2e.py e2e/manuscripts.spec.ts e2e/weekly-report.spec.ts e2e/radar.spec.ts` Chromium 3/3 通过，其中写作用例再次验证绑定原 PDF、两版比较和刷新读回。

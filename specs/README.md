@@ -30,8 +30,21 @@
 | [021-p1-literature-matrix.md](./021-p1-literature-matrix.md) | P1.3 第一切片：固定维度文献对照矩阵 |
 | [022-p1-research-questions.md](./022-p1-research-questions.md) | P1.3：研究问题与可证伪假设 |
 | [023-p1-research-plans.md](./023-p1-research-plans.md) | P1.3：版本化研究方案 |
-| [024-p1-writing-workspace.md](./024-p1-writing-workspace.md) | P1.4：可追溯写作工作区（验收中） |
-| [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报（集成验收待跑） |
+| [024-p1-writing-workspace.md](./024-p1-writing-workspace.md) | P1.4：可追溯写作工作区（人工切片） |
+| [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报 |
+| [026-p1-meeting-pptx.md](./026-p1-meeting-pptx.md) | P1.5：离线组会 PPTX |
+| [027-p1-delivery-bundle.md](./027-p1-delivery-bundle.md) | P1.6：可核对的组会成果包 |
+| [028-p1-literature-radar.md](./028-p1-literature-radar.md) | P1.6：文献 Radar 手动快照 |
+| [029-p1-delivery-archive.md](./029-p1-delivery-archive.md) | P1.6：版本化组会成果包归档 |
+| [030-p1-radar-tracked-scopes.md](./030-p1-radar-tracked-scopes.md) | P1.6：Radar 可复用追踪范围 |
+| [031-p1-radar-home.md](./031-p1-radar-home.md) | P1.6：首页工作区 Radar 摘要 |
+| [032-p2-experiment-runs.md](./032-p2-experiment-runs.md) | P2.1：外部实验运行登记 |
+| [033-p2-experiment-input-versions.md](./033-p2-experiment-input-versions.md) | P2.1：数据集与环境版本目录 |
+| [034-p2-experiment-artifacts.md](./034-p2-experiment-artifacts.md) | P2.1：实验结果附件与 SHA-256 |
+| [035-p2-experiment-manifest.md](./035-p2-experiment-manifest.md) | P2.1：外部实验清单导出 |
+| [036-p2-experiment-metrics.md](./036-p2-experiment-metrics.md) | P2.3：外部实验指标与两次对比 |
+| [037-p1-literature-agent-two-tools.md](./037-p1-literature-agent-two-tools.md) | P1.2：文献 Agent 的本地 PDF 与公开搜索 |
+| [038-p1-analysis-history.md](./038-p1-analysis-history.md) | P1.2：项目页分析历史分页与状态反馈 |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词

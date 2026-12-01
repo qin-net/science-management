@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
@@ -13,6 +15,7 @@ test("S025 previews real project activity and opens and downloads an immutable r
   await page.getByLabel("项目名称").fill("Weekly report fixture");
   await page.getByRole("button", { name: "创建项目" }).click();
   await page.getByRole("link", { name: "Weekly report fixture" }).first().click();
+  await page.waitForURL(/\/projects\/[0-9a-f-]+$/);
   const project = new URL(page.url()).pathname;
   const report = page.getByRole("region", { name: "项目周报" });
   const created = await page.request.post(`/api/v1${project}/tasks`, { data: { title: "Run control experiment" } });
@@ -22,7 +25,7 @@ test("S025 previews real project activity and opens and downloads an immutable r
   const preview = report.getByRole("region", { name: "实时事件预览" });
   await expect(preview.getByText("创建任务：1")).toBeVisible();
   await report.getByRole("button", { name: "新建周报" }).click();
-  await report.getByRole("textbox", { name: "结果", exact: true }).fill("Baseline established");
+  await report.getByRole("textbox", { name: "结果", exact: true }).fill("已完成基线验证" + "长段落".repeat(275) + "末尾内容保留");
   await report.getByRole("button", { name: "保存周报新版本" }).click();
   await expect(report.getByRole("heading", { name: "周报第 1 版" })).toBeVisible();
   await report.getByRole("button", { name: "编辑当前周报" }).click();
@@ -34,13 +37,57 @@ test("S025 previews real project activity and opens and downloads an immutable r
   await expect(report.getByText("Baseline replicated")).toBeVisible();
   await report.getByRole("spinbutton", { name: "历史版号" }).fill("1");
   await report.getByRole("button", { name: "打开历史周报" }).click();
-  await expect(report.getByText("Baseline established")).toBeVisible();
+  await expect(report.getByText(/已完成基线验证/)).toBeVisible();
   await expect(report.getByRole("button", { name: "编辑当前周报" })).toHaveCount(0);
   const downloaded = page.waitForEvent("download");
   await report.getByRole("link", { name: "下载周报第 1 版" }).click();
   const file = await (await downloaded).path();
   const text = await readFile(file!, "utf8");
-  expect(text).toContain("Baseline established");
+  expect(text).toContain("已完成基线验证");
   expect(text).toContain("创建任务");
   expect(text).not.toContain("Baseline replicated");
+
+  const presentation = page.waitForEvent("download");
+  await report.getByRole("button", { name: "导出组会 PPTX" }).click();
+  const pptx = await presentation;
+  expect(pptx.suggestedFilename()).toMatch(/-v1\.pptx$/);
+  execFileSync(process.env.E2E_PYTHON ?? "python3", [
+    path.resolve(process.cwd(), "../scripts/check_meeting_pptx.py"),
+    (await pptx.path())!,
+  ]);
+  const savedHref = await report.getByRole("link", { name: "下载周报第 1 版" }).getAttribute("href");
+  if (!savedHref) throw new Error("missing historical download link");
+  const savedUrl = new URL(savedHref, page.url());
+  savedUrl.pathname = savedUrl.pathname.replace(/\/file$/, "");
+  const saved = await (await page.request.get(savedUrl.toString())).json();
+  async function checkBundle(partial: boolean) {
+    const wait = page.waitForEvent("download");
+    await report.getByRole("button", { name: "下载成果包 ZIP" }).click();
+    const archive = await wait;
+    expect(archive.suggestedFilename()).toMatch(partial ? /-v1-partial\.zip$/ : /-v1\.zip$/);
+    execFileSync(process.env.E2E_PYTHON ?? "python3", [
+      path.resolve(process.cwd(), "../scripts/check_delivery_bundle.py"),
+      (await archive.path())!, project.split("/").at(-1)!, saved.id, partial ? "partial" : "complete",
+    ]);
+  }
+  await checkBundle(false);
+  await report.getByRole("button", { name: "归档完整成果包" }).click();
+  const archived = page.waitForEvent("download");
+  await report.getByRole("link", { name: "下载已归档成果包" }).click();
+  const fileFromServer = await archived;
+  expect(fileFromServer.suggestedFilename()).toMatch(/-v1\.zip$/);
+  execFileSync(process.env.E2E_PYTHON ?? "python3", [
+    path.resolve(process.cwd(), "../scripts/check_delivery_bundle.py"),
+    (await fileFromServer.path())!, project.split("/").at(-1)!, saved.id, "complete",
+  ]);
+  await page.route("**/weekly-report/file?*version=1", (route) => route.fulfill({ status: 503 }));
+  await checkBundle(true);
+  await expect(report.getByRole("alert")).toContainText("已下载不完整的成果包");
+
+  // The export must not fall back to the report already displayed after an authorization error.
+  await page.route("**/weekly-report?*version=1", (route) => route.fulfill({ status: 404 }));
+  await report.getByRole("button", { name: "导出组会 PPTX" }).click();
+  await expect(report.getByRole("alert")).toContainText("已不可用");
+  await report.getByRole("button", { name: "下载成果包 ZIP" }).click();
+  await expect(report.getByRole("alert")).toContainText("已不可用");
 });

@@ -630,6 +630,11 @@ class AnalysisCheckpoint(Base):
         CheckConstraint(
             "(call_id IS NULL) = (deadline IS NULL)", name="ck_analysis_checkpoint_reservation"
         ),
+        CheckConstraint(
+            "(external_status IS NOT DISTINCT FROM 'pending') = (external_deadline IS NOT NULL) "
+            "AND (external_deadline IS NULL OR call_id IS NULL)",
+            name="ck_analysis_checkpoint_external_reservation",
+        ),
     )
 
     execution_id: Mapped[uuid.UUID] = mapped_column(
@@ -643,6 +648,10 @@ class AnalysisCheckpoint(Base):
     events: Mapped[list[dict]] = mapped_column(JSONB, default=list)
     call_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("model_calls.id"))
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    public_keywords: Mapped[str | None] = mapped_column(String(120))
+    external_status: Mapped[str | None] = mapped_column(String(32))
+    external_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    external_leads: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
     reason: Mapped[str | None] = mapped_column(String(64))
 
 
@@ -783,3 +792,96 @@ class WeeklyReportVersion(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
     content: Mapped[dict] = mapped_column(JSONB)
+
+
+class RadarSnapshot(Base):
+    __tablename__ = "radar_snapshots"
+    __table_args__ = (Index("ix_radar_snapshots_project_order", "project_id", "created_at", "id"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    scope_key: Mapped[str] = mapped_column(String(64))
+    complete: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = timestamp()
+    payload: Mapped[dict] = mapped_column(JSONB)
+
+
+class DeliveryArchive(Base):
+    __tablename__ = "delivery_archives"
+
+    report_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("weekly_report_versions.id"), primary_key=True
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
+class RadarWatch(Base):
+    __tablename__ = "radar_watches"
+    __table_args__ = (UniqueConstraint("project_id", "scope_key", name="uq_radar_watch_scope"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    scope_key: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = timestamp()
+    scope: Mapped[dict] = mapped_column(JSONB)
+
+
+class ExperimentRun(Base):
+    __tablename__ = "experiment_runs"
+    __table_args__ = (
+        Index("ix_experiment_runs_project_created", "project_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    dataset_input_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("experiment_input_versions.id")
+    )
+    environment_input_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("experiment_input_versions.id")
+    )
+    record: Mapped[dict] = mapped_column(JSONB)
+
+
+class ExperimentInputVersion(Base):
+    __tablename__ = "experiment_input_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "kind", "name", "version", name="uq_experiment_input_version"
+        ),
+        CheckConstraint("kind in ('dataset','environment')", name="ck_experiment_input_kind"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    kind: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(200))
+    version: Mapped[str] = mapped_column(String(100))
+    source: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+
+
+class ExperimentArtifact(Base):
+    __tablename__ = "experiment_artifacts"
+    __table_args__ = (
+        CheckConstraint("size_bytes between 1 and 1048576", name="ck_experiment_artifact_size"),
+        Index("ix_experiment_artifacts_run_created", "run_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("experiment_runs.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    filename: Mapped[str] = mapped_column(String(255))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)

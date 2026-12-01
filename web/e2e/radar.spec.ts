@@ -1,0 +1,44 @@
+import { randomUUID } from "node:crypto";
+
+import { expect, test } from "@playwright/test";
+
+test("S028 captures sources and displays a same-window baseline after reloading", async ({ page }) => {
+  const control = process.env.E2E_CONTROL ?? "";
+  expect((await page.request.get(`${control}/reset`)).ok()).toBeTruthy();
+  await page.goto("/login");
+  await page.getByRole("button", { name: "没有账号？去注册" }).click();
+  await page.getByLabel("显示名称").fill("Radar tester");
+  await page.getByLabel("邮箱").fill(`radar-${randomUUID()}@example.com`);
+  await page.getByLabel(/密码/).fill("correct horse battery");
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await page.getByLabel("项目名称").fill("Radar fixture");
+  await page.getByRole("button", { name: "创建项目" }).click();
+  await page.getByRole("link", { name: "Radar fixture" }).first().click();
+  const radar = page.getByRole("region", { name: "文献雷达" });
+  await radar.getByLabel("雷达关键词").fill("attention");
+  await radar.getByRole("checkbox", { name: "Crossref" }).uncheck();
+  await radar.getByRole("checkbox", { name: "OpenAlex" }).uncheck();
+  await radar.getByRole("button", { name: "保存追踪范围" }).click();
+  await expect(radar.getByText(/尚未采样/)).toBeVisible();
+  await radar.getByLabel("雷达关键词").fill("temporary value");
+  await radar.getByRole("button", { name: "加载追踪范围" }).click();
+  await expect(radar.getByLabel("雷达关键词")).toHaveValue("attention");
+  await radar.getByRole("button", { name: "采集检索快照" }).click();
+  await expect(radar.getByText("这是此范围的基线，暂无差异。")).toBeVisible();
+  await expect(radar.getByText(/arXiv · 成功/)).toBeVisible();
+  await radar.getByRole("button", { name: "采集检索快照" }).click();
+  await expect(radar.getByRole("heading", { name: "本窗口新增（0）" })).toBeVisible();
+  await page.reload();
+  await expect(radar.getByRole("heading", { name: "本窗口移出（0）" })).toBeVisible();
+  await expect(radar.getByText(/（缓存）/)).toBeVisible();
+  await expect(radar.getByText(/最近采样/)).toBeVisible();
+  await radar.getByRole("button", { name: "取消追踪" }).click();
+  await expect(radar.getByRole("button", { name: "取消追踪" })).toHaveCount(0);
+  await expect(radar.getByRole("heading", { name: "本窗口移出（0）" })).toBeVisible();
+  await page.goto("/");
+  const homeRadar = page.getByRole("region", { name: "学术热点雷达" });
+  await expect(homeRadar.getByText("窗口新增 0 · 移出 0")).toBeVisible();
+  await homeRadar.getByRole("link", { name: "Radar fixture ·「attention」" }).click();
+  await expect(page).toHaveURL(/#literature-radar$/);
+  await expect(radar).toBeVisible();
+});

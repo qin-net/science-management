@@ -9,8 +9,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "jszip": "3.10.2",
     "next": "16.4.3",
     "pdfjs-dist": "6.4.299",
+    "pptxgenjs": "4.0.1",
     "react": "^19",
     "react-dom": "^19"
   },

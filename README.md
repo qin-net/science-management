@@ -128,9 +128,13 @@ data/       本地数据库与上传文件（不入库）
 - 候选验证见 `specs/spikes/` 与 `third_party.lock.yaml`：只有 Docling 实际运行过，PaperQA2 和 Presenton 仅核对版本与许可证，PaperAgent 无许可证。
 - 本机没有 Docker，因此依赖 Docker 的候选（如 Presenton）未验证。
 
-## 项目内文献分析 Agent
+## 项目文献分析 Agent
 
 用 `scripts/dev.sh` 启动（会应用迁移并启动独立分析 Worker）。上传并解析 PDF 后，在项目页「项目文献分析」提交问题，等待后台推进，然后查看出处或下载报告。单独部署时运行 `python -m researchos.analysis_worker`。
+
+默认只查项目内 PDF。勾选「允许公开文献检索」并填写可公开关键词，才允许 Agent 额外查询一次 Crossref（API 对应独立的 `public_keywords` 字段；需要迁移 `0029`）。Crossref 只接收该字段作为检索词，结果单列为阅读线索，不用来支持报告结论。请勿把未公开内容填入关键词。
+
+分析历史每页 8 条，可翻页查看更早的后台运行；列表只显示时间和状态，不展示研究问题、公开关键词或 PDF 摘录。列表加载失败可重试，已经保存的运行不会丢失。
 
 手动 API 模式仍可使用已登录会话访问 `/api/v1/projects/{project_id}/agent-executions`：
 
@@ -145,5 +149,16 @@ data/       本地数据库与上传文件（不入库）
 1. 评估阶段 0 与 P0.1/P0.2 是否标完成（取消解析按钮的浏览器用例已补，剩余缺口见 specs/001 第 7 节）。
 2. HOME-03 剩余：任务依赖关系的保存与显示。
 3. 图表提取（READ-04）：验证 Docling 路径及表格区域；评估问答、总结等其他模型功能是否使用用户记忆。
-4. [P1.2](specs/020-p1-literature-analysis.md) 已有后台执行与进度页面；LangGraph 与真实模型质量验收另做。
-5. [P1.3 文献矩阵](specs/021-p1-literature-matrix.md) 支持人工对照和 PDF 出处；[研究问题和假设](specs/022-p1-research-questions.md) 支持范围、证伪条件和状态。[版本化研究方案](specs/023-p1-research-plans.md) 已保留每版问题、假设、文献快照；下一项是 P1.4 写作工作区。
+4. [P1.2](specs/020-p1-literature-analysis.md) 已有后台执行与进度页面，[Spec 037](specs/037-p1-literature-agent-two-tools.md) 已验收两工具最小切片；LangGraph 与真实模型质量验收另做。
+5. [P1.3 文献矩阵](specs/021-p1-literature-matrix.md) 支持人工对照和 PDF 出处；[研究问题和假设](specs/022-p1-research-questions.md) 支持范围、证伪条件和状态。[版本化研究方案](specs/023-p1-research-plans.md) 已保留每版问题、假设、文献快照；P1.4 人工写作见 [specs/024](specs/024-p1-writing-workspace.md)。
+6. 项目页「项目周报」加载并保存所选日期范围后，可从当前版或历史版点击「导出组会 PPTX」。文件在浏览器生成，幻灯片文字为原生文本，事件 ID 在备注里；本机 PowerPoint 中文样例已通过文字边界和可编辑性检查，其他环境及多主题未验收（[specs/026](specs/026-p1-meeting-pptx.md)）。
+7. 同一周报版本可点击「下载成果包 ZIP」，包含 TXT、PPTX 和 `manifest.json`；使用 HTTPS 或 localhost。缺件会在页面及清单中提示（[specs/027](specs/027-p1-delivery-bundle.md)）。也可归档完整 ZIP，之后从周报同一版本重新下载（需数据库迁移到 `0024` 或更新）。
+8. 项目页「文献雷达」可保存追踪范围、手动采样并比较同范围窗口，展示每源状态和缓存。部分失败不覆盖完整基线，移出不代表文献下架。需要迁移到 `0025`；自动订阅尚未接入。
+
+9. 项目页可登记外部实验运行，记录 Git SHA、数据版本、环境、种子和结果（`0026`，[specs/032](specs/032-p2-experiment-runs.md)）。这不执行实验，也不证明可复现。
+
+10. 实验登记还可关联项目内不可变的数据集与环境版本目录（`0027`，[specs/033](specs/033-p2-experiment-input-versions.md)）；旧手填记录保持兼容。未被实验运行引用的版本可删除并重新登记，已被引用的版本会被拒绝删除。
+
+11. 实验详情可上传和下载原始结果附件（每份 1 MiB、每实验最多 10 份），显示 SHA-256。附件不执行、不预览，需要迁移 `0028`（[specs/034](specs/034-p2-experiment-artifacts.md)）。
+12. 实验详情可下载 JSON 记录清单（[specs/035](specs/035-p2-experiment-manifest.md)），包括输入版本、参数、结果及附件哈希，不包含附件字节，也不代表已验证复现。
+13. 实验登记支持可选结构化指标，详情和清单可读取；在运行列表同页内选择两条实验可进行指标对比（[specs/036](specs/036-p2-experiment-metrics.md)）。支持同单位横条图和展开对照实际输入；差值不是复现结论。

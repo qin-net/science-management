@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event
 
+import pytest
 from sqlalchemy import select
 
 from researchos import analysis_worker, model
@@ -14,6 +15,7 @@ from researchos.models import AnalysisCheckpoint, ModelCall, PaperBlock, utcnow
 from researchos.worker import Worker
 from tests.conftest import add_member
 from tests.fake_model import message_reply
+from tests.fake_upstream import Reply, default_crossref
 from tests.pdf_samples import text_pdf
 
 
@@ -26,10 +28,10 @@ def project_base(owner, *, with_sources=True):
     return pid, f"/api/v1/projects/{pid}/agent-executions"
 
 
-def start(owner, base, budget=2, *, automatic=False):
+def start(owner, base, budget=2, *, automatic=False, **extra):
     res = owner.client.post(
         f"{base}/analysis",
-        json={"question": "alpha baseline", "step_budget": budget, "automatic": automatic},
+        json={"question": "alpha baseline", "step_budget": budget, "automatic": automatic, **extra},
     )
     assert res.status_code == 201, res.text
     assert res.json()["analysis"]["step"] == 0
@@ -271,3 +273,185 @@ def test_worker_stops_archived_project_without_sending(owner, model_api):
     assert analysis_worker.run_once()
     assert owner.client.get(automatic).json()["analysis"]["reason"] == "project_archived"
     assert not model_api.calls
+
+
+def test_two_tools_use_only_public_keywords_and_keep_pdf_evidence(owner, model_api, upstream):
+    _, base = project_base(owner)
+    model_api.queue_reply(reply("search", query="beta"))
+    model_api.queue_reply(reply("external_search"))
+    model_api.queue_reply(reply("report", claims=[{"text": "PDF finding.", "sources": [9]}]))
+    path = start(owner, base, budget=3, public_keywords=" public wave mechanics ")
+    assert advance(owner, path, 0)["execution"]["status"] == "running"
+    assert not upstream.seen["crossref"]
+    out = advance(owner, path, 1)["analysis"]
+    assert out["external_status"] == "results"
+    assert out["external_leads"] and set(out["external_leads"][0]) == {
+        "source",
+        "title",
+        "doi",
+        "year",
+    }
+    assert len(upstream.seen["crossref"]) == 1
+    request = upstream.seen["crossref"][0]
+    assert request.query["query.bibliographic"] == ["public wave mechanics"]
+    assert request.query["rows"] == ["5"]
+    assert all(secret not in request.request_line for secret in ("alpha", "beta", "finding"))
+    assert advance(owner, path, 2)["execution"]["status"] == "succeeded"
+    for call in model_api.calls:
+        assert "public wave mechanics" not in json.dumps(call.body)
+        assert out["external_leads"][0]["title"] not in json.dumps(call.body)
+    detail = owner.client.get(path).json()
+    assert len(detail["evidence"]) == len(detail["artifacts"]) == 1
+    assert detail["analysis"]["external_leads"] == out["external_leads"]
+    artifact = detail["artifacts"][0]["id"]
+    report = owner.client.get(f"{path}/artifacts/{artifact}/file").text
+    assert "PDF finding. [9]" in report
+    assert out["external_leads"][0]["title"] not in report
+
+
+def test_public_search_is_opt_in_and_model_cannot_supply_keywords(owner, model_api, upstream):
+    _, base = project_base(owner)
+    for payload in ("   ", "abc\x00def", "x" * 121):
+        assert (
+            owner.client.post(
+                f"{base}/analysis", json={"question": "question", "public_keywords": payload}
+            ).status_code
+            == 422
+        )
+    model_api.queue_reply(reply("external_search"))
+    local = start(owner, base)
+    assert advance(owner, local, 0)["analysis"]["reason"] == "invalid_external_decision"
+    model_api.queue_reply(reply("external_search", query="private query override"))
+    opted_in = start(owner, base, public_keywords="public keywords")
+    assert advance(owner, opted_in, 0)["analysis"]["reason"] == "invalid_external_decision"
+    assert not upstream.seen["crossref"]
+
+
+def test_public_only_results_are_never_pdf_evidence(owner, model_api, upstream):
+    _, base = project_base(owner, with_sources=False)
+    model_api.queue_reply(reply("external_search"))
+    path = start(owner, base, budget=1, public_keywords="finding new studies", automatic=True)
+    assert analysis_worker.run_once()
+    assert not analysis_worker.run_once()
+    detail = owner.client.get(path).json()
+    assert detail["analysis"]["reason"] == "insufficient_evidence"
+    assert detail["analysis"]["external_leads"]
+    assert not detail["evidence"] and not detail["artifacts"]
+    assert len(upstream.seen["crossref"]) == len(model_api.calls) == 1
+
+
+def test_public_failure_never_retries_and_does_not_block_pdf_report(owner, model_api, upstream):
+    _, base = project_base(owner)
+    upstream.handlers["crossref"] = lambda _: Reply(status=503)
+    model_api.queue_reply(reply("external_search"))
+    model_api.queue_reply(reply("report", claims=[{"text": "PDF finding.", "sources": [1]}]))
+    path = start(owner, base, public_keywords="failure fallback fixture")
+    assert advance(owner, path, 0)["analysis"]["external_status"] == "unavailable"
+    assert advance(owner, path, 1)["execution"]["status"] == "succeeded"
+    assert len(upstream.seen["crossref"]) == 1
+
+
+def test_cancel_and_concurrent_worker_fence_pending_public_request(owner, model_api, upstream):
+    _, base = project_base(owner, with_sources=False)
+    entered = Event()
+    release = Event()
+
+    def held(request):
+        entered.set()
+        assert release.wait(5)
+        return default_crossref(request)
+
+    upstream.handlers["crossref"] = held
+    model_api.queue_reply(reply("external_search"))
+    path = start(owner, base, public_keywords="public cancellation fixture", automatic=True)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(analysis_worker.run_once)
+        try:
+            assert entered.wait(5)
+            pending = owner.client.get(path).json()["analysis"]
+            assert pending["external_in_flight"] and pending["external_status"] == "pending"
+            assert not analysis_worker.run_once()
+            assert owner.client.post(f"{path}/cancel").status_code == 200
+        finally:
+            release.set()
+        assert future.result(timeout=5)
+    detail = owner.client.get(path).json()
+    assert detail["execution"]["status"] == "cancelled"
+    assert detail["analysis"]["external_status"] == "cancelled"
+    assert not detail["analysis"]["external_leads"]
+    assert len(upstream.seen["crossref"]) == 1
+
+
+def test_recovery_does_not_resend_expired_public_request(owner, model_api, upstream):
+    _, base = project_base(owner, with_sources=False)
+    path = start(owner, base, public_keywords="never send this again", automatic=True)
+    ident = uuid.UUID(path.rsplit("/", 1)[1])
+    with session_factory()() as db:
+        point = db.get_one(AnalysisCheckpoint, ident)
+        point.step = 1
+        point.public_keywords = None
+        point.external_status = "pending"
+        point.external_deadline = utcnow() - timedelta(seconds=1)
+        db.commit()
+    assert analysis_worker.run_once()
+    assert not analysis_worker.run_once()
+    assert owner.client.get(path).json()["analysis"]["external_status"] == "outcome_unknown"
+    assert not upstream.seen["crossref"] and not model_api.calls
+
+
+@pytest.mark.parametrize("change", ["archive", "expire"])
+def test_late_public_reply_is_discarded_after_archive_or_expiry(owner, model_api, upstream, change):
+    pid, base = project_base(owner, with_sources=False)
+    entered, release = Event(), Event()
+
+    def held(request):
+        entered.set()
+        assert release.wait(5)
+        return default_crossref(request)
+
+    upstream.handlers["crossref"] = held
+    model_api.queue_reply(reply("external_search"))
+    path = start(owner, base, public_keywords="public late reply fixture", automatic=True)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(analysis_worker.run_once)
+        try:
+            assert entered.wait(5)
+            if change == "archive":
+                assert (
+                    owner.client.patch(
+                        f"/api/v1/projects/{pid}",
+                        json={"expected_version": 1, "status": "archived"},
+                    ).status_code
+                    == 200
+                )
+            else:
+                with session_factory()() as db:
+                    point = db.get_one(AnalysisCheckpoint, uuid.UUID(path.rsplit("/", 1)[1]))
+                    point.external_deadline = utcnow() - timedelta(seconds=1)
+                    db.commit()
+                assert analysis_worker.run_once()
+        finally:
+            release.set()
+        assert future.result(timeout=5)
+    detail = owner.client.get(path).json()
+    assert detail["analysis"]["reason"] == (
+        "access_changed" if change == "archive" else "insufficient_evidence"
+    )
+    assert detail["analysis"]["external_status"] == "outcome_unknown"
+    assert not detail["analysis"]["external_leads"]
+    assert len(upstream.seen["crossref"]) == 1
+
+
+def test_public_search_uses_shared_search_quota(owner, model_api, upstream, settings):
+    from researchos.literature import service
+
+    _, base = project_base(owner, with_sources=False)
+    settings.set(search_user_per_minute=1)
+    with session_factory()() as db:
+        service.charge_user(db, uuid.UUID(owner.user["id"]), ["arxiv"], 1)
+    model_api.queue_reply(reply("external_search"))
+    path = start(owner, base, public_keywords="quota fixture")
+    status = advance(owner, path, 0)
+    assert status["analysis"]["external_status"] == "search_rate_limited"
+    assert status["analysis"]["reason"] == "insufficient_evidence"
+    assert not upstream.seen["crossref"]

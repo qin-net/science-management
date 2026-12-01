@@ -1,8 +1,8 @@
-"""A small, durable agent loop with one capability: reading project-local PDF blocks."""
+"""Durable literature analysis with scoped PDF evidence and optional public leads."""
 
 import re
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 
 from researchos import agent_records as records
 from researchos import model
-from researchos.config import get_settings
+from researchos.config import Settings, get_settings
 from researchos.errors import ApiError, not_found
+from researchos.literature import service as literature
 from researchos.models import (
     AgentExecution,
     AnalysisCheckpoint,
@@ -20,6 +21,7 @@ from researchos.models import (
     Paper,
     PaperBlock,
     PaperVersion,
+    Project,
     User,
     utcnow,
 )
@@ -36,6 +38,11 @@ SYSTEM = (
     "For report or insufficient, set query to empty; for insufficient set claims to empty. "
     "Never invent a source number or present unsupported claims."
 )
+EXTERNAL_SYSTEM = (
+    " If external_search_allowed is true, you may instead choose external_search with empty "
+    "query and claims. It uses separately authorized public keywords, not your text. "
+    "The public tool returns reading leads to the user, never evidence for your claims."
+)
 
 
 class Claim(BaseModel):
@@ -48,29 +55,42 @@ class Claim(BaseModel):
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    action: Literal["search", "report", "insufficient"]
+    action: Literal["search", "report", "insufficient", "external_search"]
     query: str = Field(max_length=180)
     claims: list[Claim] = Field(max_length=12)
 
 
+DECISION_PROPERTIES = {
+    "query": {"type": "string"},
+    "claims": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["text", "sources"],
+            "properties": {
+                "text": {"type": "string"},
+                "sources": {"type": "array", "items": {"type": "integer"}},
+            },
+        },
+    },
+}
 DECISION_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": ["action", "query", "claims"],
     "properties": {
+        **DECISION_PROPERTIES,
         "action": {"type": "string", "enum": ["search", "report", "insufficient"]},
-        "query": {"type": "string"},
-        "claims": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["text", "sources"],
-                "properties": {
-                    "text": {"type": "string"},
-                    "sources": {"type": "array", "items": {"type": "integer"}},
-                },
-            },
+    },
+}
+TOOL_SCHEMA = {
+    **DECISION_SCHEMA,
+    "properties": {
+        **DECISION_PROPERTIES,
+        "action": {
+            "type": "string",
+            "enum": ["search", "report", "insufficient", "external_search"],
         },
     },
 }
@@ -89,6 +109,10 @@ def end_run(run: AgentExecution, point: AnalysisCheckpoint, state: str, reason: 
     point.reason = reason
     point.question = point.query = None
     point.call_id = point.deadline = None
+    point.public_keywords = None
+    if point.external_deadline is not None:
+        point.external_status = "cancelled" if state == "cancelled" else "outcome_unknown"
+        point.external_deadline = None
     _event(point, state, reason=reason)
 
 
@@ -100,13 +124,14 @@ def start(
     step_budget: int,
     *,
     automatic: bool = False,
+    public_keywords: str | None = None,
 ) -> tuple[AgentExecution, AnalysisCheckpoint]:
     run = records.create_execution(
         db,
         user,
         project_id,
         workflow="literature_analysis",
-        workflow_version="local-v1",
+        workflow_version="two-tools-v1" if public_keywords is not None else "local-v1",
         agent_role="researcher",
         input_bytes=question.encode(),
         step_budget=step_budget,
@@ -119,6 +144,7 @@ def start(
         step=0,
         block_ids=[],
         automatic=automatic,
+        public_keywords=public_keywords,
     )
     _event(point, "queued")
     db.add(point)
@@ -139,6 +165,15 @@ def lock_run(
 def _owner(user: User, run: AgentExecution) -> None:
     if run.created_by != user.id:
         raise ApiError(403, "forbidden", "only the analysis creator may control it")
+
+
+def _recheck_access(db: Session, user: User, project_id: uuid.UUID) -> None:
+    db.refresh(user)
+    if not user.is_active:
+        raise ApiError(403, "forbidden", "account is not active")
+    # Refresh project status too: the identity map may predate the outbound request.
+    db.get(Project, project_id, populate_existing=True)
+    require_writable_project(db, user, project_id)
 
 
 def cancel(db: Session, user: User, project_id: uuid.UUID, execution_id: uuid.UUID):
@@ -276,6 +311,84 @@ def _apply(
     end_run(run, point, "succeeded", "report_published")
 
 
+def _finish_external(
+    run: AgentExecution, point: AnalysisCheckpoint, status: str, leads: list[dict]
+) -> None:
+    point.external_deadline = None
+    point.external_status = status
+    point.external_leads = leads
+    _event(point, "external_finished", status=status, leads=len(leads))
+    if not point.block_ids:
+        end_run(run, point, "succeeded", "insufficient_evidence")
+
+
+def _reserve_external(
+    db: Session,
+    settings: Settings,
+    user: User,
+    run: AgentExecution,
+    point: AnalysisCheckpoint,
+    decision: Decision,
+    allowed: bool,
+) -> tuple[str, datetime] | None:
+    keywords = point.public_keywords
+    if (
+        not allowed
+        or keywords is None
+        or point.external_status is not None
+        or decision.query
+        or decision.claims
+    ):
+        end_run(run, point, "failed", "invalid_external_decision")
+        return None
+    point.public_keywords = None
+    try:
+        literature.charge_user(
+            db, user.id, ["crossref"], settings.search_user_per_minute, commit=False
+        )
+    except ApiError as exc:
+        if exc.code != "search_rate_limited":
+            raise
+        _finish_external(run, point, exc.code, [])
+        return None
+    deadline = utcnow() + timedelta(
+        seconds=settings.search_max_wait_seconds + settings.search_source_timeout_seconds + 30
+    )
+    point.external_deadline = deadline
+    point.external_status = "pending"
+    _event(point, "external_reserved", source="crossref")
+    return keywords, deadline
+
+
+def _dispatch_external(
+    db: Session,
+    settings: Settings,
+    user: User,
+    project_id: uuid.UUID,
+    execution_id: uuid.UUID,
+    reservation: tuple[str, datetime],
+) -> tuple[AgentExecution, AnalysisCheckpoint]:
+    keywords, deadline = reservation
+    # The caller has committed the reservation; only it may dispatch, never a recovering worker.
+    status, leads = literature.search_public_leads(settings, keywords)
+    run, point = lock_run(db, project_id, execution_id)
+    if run.status == "running" and point.external_deadline == deadline:
+        try:
+            _recheck_access(db, user, project_id)
+        except ApiError:
+            end_run(run, point, "failed", "access_changed")
+        else:
+            ids = [uuid.UUID(ident) for ident in point.block_ids]
+            if _lookup(db, project_id, ids) is None:
+                end_run(run, point, "failed", "source_changed")
+            elif deadline <= utcnow():
+                _finish_external(run, point, "outcome_unknown", [])
+            else:
+                _finish_external(run, point, status, leads)
+    db.commit()
+    return run, point
+
+
 def advance(
     db: Session,
     user: User,
@@ -305,6 +418,12 @@ def advance(
         return run, point
     if expected_step != point.step:
         raise ApiError(409, "analysis_step_conflict", "reload the analysis before advancing")
+    if point.external_deadline is not None:
+        if point.external_deadline > utcnow():
+            raise ApiError(409, "analysis_in_progress", "a public search is already reserved")
+        _finish_external(run, point, "outcome_unknown", [])
+        db.commit()
+        return run, point
     if point.step >= run.step_budget:
         end_run(run, point, "failed", "step_limit")
         db.commit()
@@ -321,13 +440,21 @@ def advance(
     query = point.query or ""
     fresh = _search(db, project_id, query, ids)
     blocks = previous + fresh
-    if not blocks:
+    if not blocks and point.public_keywords is None:
         end_run(run, point, "succeeded", "no_readable_papers")
         db.commit()
         return run, point
     ids += [block.id for block in fresh]
     can_search = bool(fresh) and point.step + 1 < run.step_budget
+    can_external = point.public_keywords is not None and (
+        not blocks or point.step + 1 < run.step_budget
+    )
+    has_external = run.workflow_version == "two-tools-v1"
     prompt = _prompt(blocks, point.question or "", query, can_search)
+    if has_external:
+        prompt += (
+            f"\n<external_search_allowed>{str(can_external).lower()}</external_search_allowed>"
+        )
     if len(prompt) > settings.model_context_chars:
         end_run(run, point, "failed", "context_too_large")
         db.commit()
@@ -354,27 +481,32 @@ def advance(
     try:
         result = model.call(
             settings,
-            system=SYSTEM,
+            system=SYSTEM + EXTERNAL_SYSTEM if has_external else SYSTEM,
             user_message=prompt,
-            schema=DECISION_SCHEMA,
+            schema=TOOL_SCHEMA if has_external else DECISION_SCHEMA,
             parse=Decision,
         )
     except model.ModelFailure as exc:
         failure = exc
 
     run, point = lock_run(db, project_id, execution_id)
+    reservation = None
     if point.call_id == call.id and run.status == "running":
         point.call_id = point.deadline = None
         if failure is not None:
             end_run(run, point, "failed", failure.error.code)
         elif result is not None:
             try:
-                require_writable_project(db, user, project_id)
+                _recheck_access(db, user, project_id)
             except ApiError:
                 end_run(run, point, "failed", "access_changed")
             else:
                 if _lookup(db, project_id, ids) is None:
                     end_run(run, point, "failed", "source_changed")
+                elif result.answer.action == "external_search":
+                    reservation = _reserve_external(
+                        db, settings, user, run, point, result.answer, can_external
+                    )
                 else:
                     _apply(db, user, run, point, result.answer, ids, can_search)
     db.refresh(call)
@@ -382,4 +514,6 @@ def advance(
         model.finish(db, call, result=result, failure=failure)
     else:
         db.commit()
+    if reservation is not None:
+        return _dispatch_external(db, settings, user, project_id, execution_id, reservation)
     return run, point

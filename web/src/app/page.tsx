@@ -12,6 +12,7 @@ import {
   RecentEvents,
   Totals,
 } from "@/components/Overview";
+import { RadarSummary } from "@/components/RadarSummary";
 import { Memories } from "@/components/Memories";
 import { ErrorNotice, formatTime, Header, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
@@ -64,6 +65,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
           <Basis today={overview.data.today} />
         </>
       )}
+      <RadarSummary key={workspace.id} workspaceId={workspace.id} />
       <Memories workspaceId={workspace.id} />
       {canWrite && (
         <section className="panel">

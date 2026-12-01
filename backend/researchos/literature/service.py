@@ -30,9 +30,11 @@ FAILED = {
 }
 
 
-def charge_user(db: Session, user_id: uuid.UUID, sources: list[str], limit: int) -> None:
+def charge_user(
+    db: Session, user_id: uuid.UUID, sources: list[str], limit: int, *, commit: bool = True
+) -> None:
     """Count this call against the user's per-minute allowance, or refuse it. Runs before any
-    upstream request, and commits so that no transaction stays open during the network calls."""
+    upstream request. With commit=False the caller must commit before dispatching."""
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:u))"), {"u": str(user_id)})
     row = db.execute(
         text(
@@ -43,7 +45,8 @@ def charge_user(db: Session, user_id: uuid.UUID, sources: list[str], limit: int)
     ).one()
     if row.n >= limit:
         retry = max(1, int(60 - (row.db_now - row.oldest).total_seconds()) + 1)
-        db.rollback()
+        if commit:
+            db.rollback()
         raise ApiError(
             429,
             "search_rate_limited",
@@ -59,10 +62,11 @@ def charge_user(db: Session, user_id: uuid.UUID, sources: list[str], limit: int)
     )
     # Housekeeping: the ledger only needs the last minute.
     db.execute(text("DELETE FROM search_calls WHERE created_at < now() - interval '1 hour'"))
-    db.commit()
+    if commit:
+        db.commit()
 
 
-def _search_one(settings: Settings, source: str, q: dict) -> SourceOutcome:
+def _search_one(settings: Settings, source: str, q: dict, *, retry: bool = True) -> SourceOutcome:
     request = http.build_search(
         settings, source, q["query"], q["limit"], q["year_from"], q["year_to"]
     )
@@ -75,7 +79,30 @@ def _search_one(settings: Settings, source: str, q: dict) -> SourceOutcome:
         settings.search_cache_ttl_seconds,
         request,
         lambda body: http.parse_search(source, body),
+        retry=retry,
     )
+
+
+def search_public_leads(settings: Settings, keywords: str) -> tuple[str, list[dict]]:
+    """The Agent passes only explicitly public keywords; return no snippets or links."""
+    outcome = _search_one(
+        settings,
+        "crossref",
+        {"query": keywords, "limit": 5, "year_from": None, "year_to": None},
+        retry=False,
+    )
+    if outcome.status != "ok":
+        return outcome.status, []
+    leads = [
+        {
+            "source": "crossref",
+            "title": (row.title or "")[:300],
+            "doi": row.doi[:255] if row.doi else None,
+            "year": row.year,
+        }
+        for row in outcome.records[:5]
+    ]
+    return ("results" if leads else "no_match"), leads
 
 
 def run_search(settings: Settings, sources: list[str], q: dict) -> list[SourceOutcome]:

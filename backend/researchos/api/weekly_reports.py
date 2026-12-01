@@ -234,6 +234,11 @@ def download(
     db: Session = Depends(get_db),
 ) -> Response:
     report = _read(db, user, project_id, period, version)
+    return render_report_file(report)
+
+
+def render_report_file(report: Report) -> Response:
+    period = report.period
     lines = [
         f"项目周报 · {period.start} 至 {period.end}（{period.timezone}）· 第 {report.version} 版",
         "",

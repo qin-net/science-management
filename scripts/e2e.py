@@ -237,12 +237,16 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                 }
             )
         )
-    elif mode in ("analysis", "analysis_slow"):
+    elif mode in ("analysis", "analysis_slow", "analysis_external"):
         def analysis_reply(body: dict) -> ModelReply:
             if mode == "analysis_slow":
                 time.sleep(4)
             content = body["messages"][0]["content"]
-            if "<search_allowed>true</search_allowed>" in content:
+            if mode == "analysis_external" and (
+                "<external_search_allowed>true</external_search_allowed>" in content
+            ):
+                payload = {"action": "external_search", "query": "", "claims": []}
+            elif "<search_allowed>true</search_allowed>" in content:
                 payload = {"action": "search", "query": "marker", "claims": []}
             else:
                 payload = {"action": "report", "query": "", "claims": [
@@ -486,6 +490,7 @@ def main(argv: list[str]) -> int:
             **env,
             "E2E_BASE_URL": f"http://127.0.0.1:{WEB_PORT}",
             "E2E_FIXTURES": str(FIXTURES),
+            "E2E_PYTHON": sys.executable,
             "E2E_CONTROL": f"http://127.0.0.1:{CONTROL_PORT}",
             "E2E_REAL_PAPER": str(pdf_samples.REAL_PAPER)
             if pdf_samples.REAL_PAPER.exists()

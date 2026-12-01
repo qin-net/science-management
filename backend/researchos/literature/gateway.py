@@ -160,10 +160,12 @@ def call_source(
     ttl: int,
     request: http.Request | None,
     parse: Parse,
+    *,
+    retry: bool = True,
 ) -> SourceOutcome:
     started = time.monotonic()
     try:
-        outcome = _call(settings, source, op, key, ttl, request, parse)
+        outcome = _call(settings, source, op, key, ttl, request, parse, retry=retry)
     except Exception as exc:  # one source's bug or outage must not take the others down
         log.error("source call failed: %s", type(exc).__name__, extra={"source": source})
         outcome = SourceOutcome(
@@ -173,7 +175,7 @@ def call_source(
     return outcome
 
 
-def _call(settings, source, op, key, ttl, request, parse) -> SourceOutcome:
+def _call(settings, source, op, key, ttl, request, parse, *, retry) -> SourceOutcome:
     name = NAMES[source]
     if request is None:
         return SourceOutcome(
@@ -203,7 +205,7 @@ def _call(settings, source, op, key, ttl, request, parse) -> SourceOutcome:
             throttled = _pace(conn, state, source, name, interval, deadline)
             if throttled is not None:
                 return throttled
-            return _execute(conn, settings, source, op, key, ttl, request, parse, interval)
+            return _execute(conn, settings, source, op, key, ttl, request, parse, interval, retry)
         finally:
             if locked:
                 try:
@@ -266,13 +268,16 @@ def _pace(conn, state, source, name, interval, deadline) -> SourceOutcome | None
     return None
 
 
-def _execute(conn, settings, source, op, key, ttl, request, parse, interval) -> SourceOutcome:
+def _execute(
+    conn, settings, source, op, key, ttl, request, parse, interval, retry
+) -> SourceOutcome:
     name = NAMES[source]
     timeout = settings.search_source_timeout_seconds
     attempts = 0
     result = None
     failure = ""
-    while attempts < 2:
+    max_attempts = 2 if retry else 1
+    while attempts < max_attempts:
         attempts += 1
         try:
             result = http.fetch(request, timeout)
@@ -288,7 +293,7 @@ def _execute(conn, settings, source, op, key, ttl, request, parse, interval) -> 
             break
         if result is not None:
             failure = "unavailable"
-        if attempts == 1:
+        if attempts < max_attempts:
             time.sleep(max(RETRY_PAUSE, interval if source in LOCK_KEYS else 0.0))
     learned = None
     if result is not None and source == "crossref":
@@ -297,10 +302,11 @@ def _execute(conn, settings, source, op, key, ttl, request, parse, interval) -> 
 
     if failure:
         _finish(conn, source, interval, extra_state)
+        suffix = "，已重试 1 次" if attempts > 1 else ""
         if failure == "timeout":
-            message = f"{name} {timeout:g} 秒内没有响应，已重试 1 次"
+            message = f"{name} {timeout:g} 秒内没有响应{suffix}"
             return SourceOutcome(source, "timeout", message=message)
-        return SourceOutcome(source, "unavailable", message=f"{name} 暂时无法访问，已重试 1 次")
+        return SourceOutcome(source, "unavailable", message=f"{name} 暂时无法访问{suffix}")
 
     assert result is not None
     status = result.status

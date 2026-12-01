@@ -9,9 +9,11 @@ import { AskPanel } from "@/components/AskPanel";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
 import { Notes } from "@/components/Notes";
+import { ExperimentRuns } from "@/components/ExperimentRuns";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
 import { Meetings } from "@/components/Meetings";
+import { RadarPanel } from "@/components/RadarPanel";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
 import { WeeklyReport } from "@/components/WeeklyReport";
 import { Tasks } from "@/components/Tasks";
@@ -482,6 +484,11 @@ export default function ProjectPage() {
                   canWrite={canWrite}
                   onPapersChanged={() => setNotesRefresh((value) => value + 1)}
                 />
+                <RadarPanel
+                  key={`radar:${project.data.id}`}
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
                 <AnalysisPanel
                   key={project.data.id}
                   projectId={project.data.id}
@@ -530,6 +537,11 @@ export default function ProjectPage() {
                 {workspace && <Members workspace={workspace} />}
               </div>
             </div>
+            <ExperimentRuns
+              key={`experiment:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
             <WeeklyReport
               key={`weekly:${project.data.id}`}
               projectId={project.data.id}

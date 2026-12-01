@@ -3,7 +3,8 @@
 import { type FormEvent, useState } from "react";
 
 import { ErrorNotice, Loading } from "@/components/ui";
-import { api, ApiFailure, sendJson } from "@/lib/api";
+import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
+import type { MeetingReport } from "@/lib/meetingPptx";
 import { useResource } from "@/lib/useResource";
 
 type Zone = "UTC" | "Asia/Shanghai";
@@ -17,7 +18,7 @@ const SECTIONS = [
   ["results", "结果"], ["problems", "问题"], ["next_steps", "下周计划"], ["discussion", "待讨论事项"],
 ] as const;
 type Sections = Record<(typeof SECTIONS)[number][0], string>;
-type Report = Snapshot & { version: number; sections: Sections };
+type Report = MeetingReport & { id: string };
 const EMPTY = { results: "", problems: "", next_steps: "", discussion: "" };
 const LABEL: Record<string, string> = {
   "paper.imported": "导入文献", "paper.parsed": "解析文献", "task.created": "创建任务",
@@ -55,7 +56,60 @@ function Sources({ snapshot, zone }: { snapshot: Snapshot; zone: Zone }) {
   );
 }
 
-function ReportView({ report, zone, download }: { report: Report; zone: Zone; download: string }) {
+function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: {
+  report: Report; zone: Zone; fileUrl: string; versionUrl: string; projectId: string; canWrite: boolean;
+}) {
+  const [exporting, setExporting] = useState<"deck" | "bundle" | "archive" | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const archiveUrl = versionUrl.replace("/weekly-report?", "/weekly-report/archive?");
+  const archive = useResource(async () => {
+    try {
+      return await api<{ size_bytes: number; sha256: string }>(archiveUrl);
+    } catch (error) {
+      if (error instanceof ApiFailure && error.code === "delivery_archive_missing") return null;
+      throw error;
+    }
+  }, archiveUrl);
+
+  async function exportReport(kind: "deck" | "bundle" | "archive") {
+    setExporting(kind);
+    setExportError(null);
+    try {
+      const saved = await api<Report>(versionUrl);
+      if (kind === "deck") {
+        const { downloadMeetingPptx } = await import("@/lib/meetingPptx");
+        await downloadMeetingPptx(saved, label);
+      } else {
+        const { buildDeliveryBundle, downloadDeliveryBundle } = await import("@/lib/deliveryBundle");
+        const result = await buildDeliveryBundle({
+          projectId, report: saved, label,
+          getText: async () => (await fetchFile(fileUrl)).blob,
+        });
+        if (kind === "archive") {
+          if (!result.complete) {
+            setExportError("成果包缺件，不能归档；请重试。");
+            return;
+          }
+          await api(archiveUrl, { method: "POST", body: result.blob, headers: { "Content-Type": "application/zip" } });
+          await archive.reload();
+        } else {
+          downloadDeliveryBundle(result.blob, result.filename);
+          if (!result.complete) setExportError("已下载不完整的成果包；请查看 manifest.json 中缺失的文件。");
+        }
+      }
+    } catch (failure) {
+      if (kind === "archive" && failure instanceof ApiFailure && failure.code === "delivery_archive_exists") {
+        await archive.reload();
+        return;
+      }
+      setExportError(failure instanceof ApiFailure && failure.status === 404
+        ? "该周报版本已不可用，或你无权访问。" : "导出失败，请在 HTTPS 或本机页面重试。");
+    } finally {
+      setExporting(null);
+    }
+  }
+
   return <article className="stack">
     <h3>周报第 {report.version} 版</h3>
     <Sources snapshot={report} zone={zone} />
@@ -64,7 +118,19 @@ function ReportView({ report, zone, download }: { report: Report; zone: Zone; do
       <strong>{title}</strong>
       <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{report.sections[key] || "未填写"}</p>
     </div>)}
-    <a href={download}>下载周报第 {report.version} 版</a>
+    <a href={`/api/v1${fileUrl}`}>下载周报第 {report.version} 版</a>
+    <button type="button" disabled={exporting !== null} onClick={() => void exportReport("deck")}>
+      {exporting === "deck" ? "正在导出组会 PPTX" : "导出组会 PPTX"}
+    </button>
+    <button type="button" disabled={exporting !== null} onClick={() => void exportReport("bundle")}>
+      {exporting === "bundle" ? "正在生成成果包" : "下载成果包 ZIP"}
+    </button>
+    {archive.error && <ErrorNotice error={archive.error} onRetry={archive.reload} />}
+    {archive.data ? <a href={`/api/v1${archiveUrl.replace("/archive?", "/archive/file?")}`}>下载已归档成果包</a> :
+      canWrite && !archive.loading && !archive.error && <button type="button" disabled={exporting !== null} onClick={() => void exportReport("archive")}>
+        {exporting === "archive" ? "正在归档" : "归档完整成果包"}
+      </button>}
+    {exportError && <p role="alert">{exportError}</p>}
   </article>;
 }
 
@@ -100,7 +166,7 @@ function Editor({ url, initial, saved, cancel }: {
   </form>;
 }
 
-function LoadedPeriod({ base, period, canWrite }: { base: string; period: Period; canWrite: boolean }) {
+function LoadedPeriod({ base, period, canWrite, projectId }: { base: string; period: Period; canWrite: boolean; projectId: string }) {
   const query = new URLSearchParams(period).toString();
   const latestUrl = `${base}?${query}`;
   const latest = useResource(async () => {
@@ -143,7 +209,7 @@ function LoadedPeriod({ base, period, canWrite }: { base: string; period: Period
       setRevision(report); setEditor(null); setHistorical(null); setPreview(null); setError(null);
     }} /> : <>
       {!latest.loading && !latest.error && !shown && <p>该范围还没有已保存的周报。</p>}
-      {shown && <ReportView report={shown} zone={period.timezone} download={`/api/v1${base}/file?${query}&version=${shown.version}`} />}
+      {shown && <ReportView key={shown.version} report={shown} zone={period.timezone} canWrite={canWrite} versionUrl={`${latestUrl}&version=${shown.version}`} projectId={projectId} fileUrl={`${base}/file?${query}&version=${shown.version}`} />}
       <div className="row">
         <button type="button" disabled={busy} onClick={() => { setRevision(null); setHistorical(null); setError(null); void latest.reload(); }}>刷新已保存版</button>
         {canWrite && !latest.loading && !latest.error && !historical && <button type="button" onClick={() => setEditor({ snapshot: current })}>{current ? "编辑当前周报" : "新建周报"}</button>}
@@ -174,6 +240,6 @@ export function WeeklyReport({ projectId, canWrite }: { projectId: string; canWr
       <button type="submit">加载周报范围</button>
     </form>
     {!period && <p>请选择 1 至 7 个连续自然日。</p>}
-    {period && <LoadedPeriod key={new URLSearchParams(period).toString()} base={base} period={period} canWrite={canWrite} />}
+    {period && <LoadedPeriod key={new URLSearchParams(period).toString()} base={base} period={period} canWrite={canWrite} projectId={projectId} />}
   </section>;
 }

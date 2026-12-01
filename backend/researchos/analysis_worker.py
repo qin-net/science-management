@@ -39,6 +39,10 @@ def run_once() -> bool:
                 or_(
                     AnalysisCheckpoint.call_id.is_(None), AnalysisCheckpoint.deadline <= func.now()
                 ),
+                or_(
+                    AnalysisCheckpoint.external_deadline.is_(None),
+                    AnalysisCheckpoint.external_deadline <= func.now(),
+                ),
             )
             .order_by(AgentExecution.created_at, AgentExecution.id)
             .limit(1)
@@ -58,7 +62,8 @@ def run_once() -> bool:
             run, point = analysis.lock_run(db, project_id, ident)
             if run.status not in ("queued", "running") or point.step != step:
                 return False
-            if point.deadline is not None and point.deadline > utcnow():
+            deadline = point.deadline or point.external_deadline
+            if deadline is not None and deadline > utcnow():
                 return False
             # A revoked actor must not keep a paid reservation open indefinitely after expiry.
             if point.call_id is not None:

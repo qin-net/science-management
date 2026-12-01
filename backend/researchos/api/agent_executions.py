@@ -69,6 +69,14 @@ class AnalysisStart(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     step_budget: int = Field(default=2, ge=1, le=3, strict=True)
     automatic: bool = Field(default=False, strict=True)
+    public_keywords: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("public_keywords")
+    @classmethod
+    def valid_public_keywords(cls, value: str | None) -> str | None:
+        if value is not None and not value.isprintable():
+            raise ValueError("public keywords must be printable text")
+        return value
 
     @field_validator("question")
     @classmethod
@@ -84,6 +92,13 @@ class AnalysisAdvance(BaseModel):
     expected_step: int = Field(ge=0, le=3, strict=True)
 
 
+class ExternalLead(BaseModel):
+    source: Literal["crossref"]
+    title: str
+    doi: str | None
+    year: int | None
+
+
 class AnalysisProgress(BaseModel):
     automatic: bool
     step: int
@@ -91,6 +106,9 @@ class AnalysisProgress(BaseModel):
     reason: str | None
     deadline: datetime | None
     events: list[dict]
+    external_in_flight: bool
+    external_status: str | None
+    external_leads: list[ExternalLead]
 
 
 class AnalysisRun(BaseModel):
@@ -102,15 +120,18 @@ def _progress(run: AgentExecution, point: AnalysisCheckpoint) -> AnalysisProgres
     phase: Literal["ready", "in_flight", "terminal"] = "ready"
     if run.status not in ("queued", "running"):
         phase = "terminal"
-    elif point.call_id is not None:
+    elif point.call_id is not None or point.external_deadline is not None:
         phase = "in_flight"
     return AnalysisProgress(
         automatic=point.automatic,
         step=point.step,
         phase=phase,
         reason=point.reason,
-        deadline=point.deadline,
+        deadline=point.deadline or point.external_deadline,
         events=point.events,
+        external_in_flight=point.external_deadline is not None,
+        external_status=point.external_status,
+        external_leads=[ExternalLead.model_validate(lead) for lead in point.external_leads],
     )
 
 
@@ -136,6 +157,7 @@ def start_analysis(
             payload.question,
             payload.step_budget,
             automatic=payload.automatic,
+            public_keywords=payload.public_keywords,
         ),
     )
 
