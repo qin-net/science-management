@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from researchos import model
+from researchos.api.papers import _load_version
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -18,6 +19,7 @@ from researchos.schemas import (
     AskOut,
     AskRequest,
     AskUsageOut,
+    CitedQuestion,
     EvidenceOut,
     SummaryRequest,
     UnavailablePaperOut,
@@ -62,15 +64,18 @@ def _select_papers(db: Session, project_id: uuid.UUID, ids: list[uuid.UUID] | No
 
 
 def _readable(
-    db: Session, papers: list[Paper]
+    db: Session, papers: list[Paper], selected_version: PaperVersion | None
 ) -> tuple[list[tuple[Paper, PaperVersion]], list[UnavailablePaperOut]]:
     usable: list[tuple[Paper, PaperVersion]] = []
     unavailable: list[UnavailablePaperOut] = []
     for paper in papers:
         reason: Literal["no_file", "not_parsed"]
-        version = (
-            db.get(PaperVersion, paper.current_version_id) if paper.current_version_id else None
-        )
+        if selected_version and selected_version.paper_id == paper.id:
+            version = selected_version
+        else:
+            version = (
+                db.get(PaperVersion, paper.current_version_id) if paper.current_version_id else None
+            )
         if version is None:
             reason = "no_file"
         elif version.current_parse_job_id is None:
@@ -169,11 +174,16 @@ def _present(
 
 
 def collect_sources(
-    db: Session, project_id: uuid.UUID, settings: Settings, paper_ids: list[uuid.UUID] | None
+    db: Session,
+    project_id: uuid.UUID,
+    settings: Settings,
+    paper_ids: list[uuid.UUID] | None,
+    *,
+    selected_version: PaperVersion | None = None,
 ) -> tuple[list[Source], list[UnavailablePaperOut]]:
     """The numbered blocks of the papers, or the refusal when there is nothing fit to send."""
     papers = _select_papers(db, project_id, paper_ids)
-    usable, unavailable = _readable(db, papers)
+    usable, unavailable = _readable(db, papers, selected_version)
 
     jobs = {version.current_parse_job_id: (paper, version) for paper, version in usable}
     total = (
@@ -228,9 +238,12 @@ def run_cited_question(
     paper_ids: list[uuid.UUID] | None,
     question: str,
     kind: str,
+    selected_version: PaperVersion | None = None,
 ) -> AskOut:
     """Everything after the permission check, shared by questions and summaries."""
-    sources, unavailable = collect_sources(db, project.id, settings, paper_ids)
+    sources, unavailable = collect_sources(
+        db, project.id, settings, paper_ids, selected_version=selected_version
+    )
     prompt = build_prompt(sources, question)
     lookup = {source.number: source for source in sources}
 
@@ -264,6 +277,30 @@ def ask(
     project, _ = require_project(db, user, project_id, "member")
     return run_cited_question(
         db, user, project, settings, paper_ids=body.paper_ids, question=body.question, kind="ask"
+    )
+
+
+@router.post("/papers/{paper_id}/versions/{version_id}/ask", response_model=AskOut)
+def ask_version(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: CitedQuestion,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> AskOut:
+    project, _ = require_project(db, user, project_id, "member")
+    version = _load_version(db, project_id, paper_id, version_id)
+    return run_cited_question(
+        db,
+        user,
+        project,
+        settings,
+        paper_ids=[paper_id],
+        question=body.question,
+        kind="ask",
+        selected_version=version,
     )
 
 

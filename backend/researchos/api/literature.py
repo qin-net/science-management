@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from researchos import events
+from researchos import citations, events
 from researchos.api.papers import _paper_out
 from researchos.config import get_settings
 from researchos.db import get_db
@@ -69,7 +69,7 @@ def search_papers(
     settings = get_settings()
     require_writable_project(db, user, project_id)
     service.charge_user(db, user.id, params["sources"], settings.search_user_per_minute)
-    return service.search(db, settings, project_id, params)
+    return service.search(db, settings, project_id, params, semantic=True)
 
 
 def _record_fields(record: Record) -> dict:
@@ -128,6 +128,7 @@ def import_paper(
         **{k: v for k, v in fields.items() if k != "authors"},
         authors=fields.get("authors", []),
     )
+    citations.assign_key(db, paper)
     db.add(paper)
     try:
         db.flush()

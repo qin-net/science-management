@@ -444,3 +444,41 @@ def test_q14_one_row_per_call_and_no_words_anywhere(owner: Account, model_api, c
     with get_engine().begin() as conn:
         events = conn.execute(text("SELECT payload FROM research_events")).scalars().all()
     assert question not in str(events)
+
+
+def test_q15_reader_questions_use_only_the_requested_pdf_version(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    paper_id, original = parsed_paper(owner, project, "original version")
+    base = f"/api/v1/projects/{project}/papers/{paper_id}"
+    old_version = owner.client.get(base).json()["current_version"]["id"]
+    created = owner.client.post(
+        f"{base}/versions",
+        content=text_pdf("replacement version"),
+        params={"filename": "replacement.pdf"},
+        headers={"Content-Type": "application/pdf"},
+    )
+    assert created.status_code == 202, created.text
+    new_version = owner.client.get(base).json()["current_version"]["id"]
+    assert new_version != old_version
+    question = {"question": "What is studied?"}
+    assert owner.client.post(f"{base}/versions/{new_version}/ask", json=question).status_code == 422
+    assert Worker().run_once()
+    foreign_paper, _ = parsed_paper(owner, project, "other paper")
+    foreign_version = owner.client.get(f"/api/v1/projects/{project}/papers/{foreign_paper}").json()[
+        "current_version"
+    ]["id"]
+    assert (
+        owner.client.post(f"{base}/versions/{foreign_version}/ask", json=question).status_code
+        == 404
+    )
+    ask_old = f"{base}/versions/{old_version}/ask"
+    assert add_member(owner, "viewer").client.post(ask_old, json=question).status_code == 403
+    assert owner.client.post(ask_old, json={**question, "paper_ids": []}).status_code == 422
+    assert model_api.calls == []
+
+    reply_with(model_api, [{"text": "Version-scoped answer", "block_numbers": [1]}])
+    response = owner.client.post(ask_old, json=question)
+    assert response.status_code == 200, response.text
+    assert [item.text for item in sent_blocks(model_api)] == [block["text"] for block in original]
+    evidence = response.json()["segments"][0]["evidence"][0]
+    assert (evidence["version_id"], evidence["block_id"]) == (old_version, original[0]["id"])

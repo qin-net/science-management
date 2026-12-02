@@ -27,7 +27,7 @@ from sqlalchemy import and_, delete, insert, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from researchos import events, storage
+from researchos import citations, events, storage
 from researchos.config import get_settings
 from researchos.db import session_factory
 from researchos.errors import ApiError
@@ -496,6 +496,7 @@ class Worker:
                 setattr(paper, field, value)
                 provenance[field] = "pdf_metadata"
         paper.metadata_provenance = provenance
+        citations.assign_key(db, paper)
 
     # --- main loop -------------------------------------------------------------------
 

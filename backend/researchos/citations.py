@@ -10,6 +10,12 @@ from collections.abc import Sequence
 from typing import Protocol
 from urllib.parse import quote
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from researchos.errors import ApiError
+from researchos.models import Paper, Project
+
 BIBTEX_TYPE = "application/x-bibtex; charset=utf-8"
 RIS_TYPE = "application/x-research-info-systems; charset=utf-8"
 
@@ -77,22 +83,53 @@ def _letters(n: int) -> str:
     return out
 
 
+def _suffixed(base: str, n: int) -> str:
+    suffix = _letters(n)
+    return base[: 96 - len(suffix)] + suffix
+
+
 def unique_keys(papers: Sequence[Citable]) -> list[str]:
     """Same data, same keys: repeats get a, b, c... in export order, and no key is used twice."""
     used: set[str] = set()
     repeats: dict[str, int] = {}
     keys = []
     for paper in papers:
-        base = cite_key(paper)
+        base = cite_key(paper)[:96]
         n = repeats.get(base, 0)
-        key = base + _letters(n)
+        key = _suffixed(base, n)
         while key in used:
             n += 1
-            key = base + _letters(n)
+            key = _suffixed(base, n)
         repeats[base] = n + 1
         used.add(key)
         keys.append(key)
     return keys
+
+
+def assign_key(db: Session, paper: Paper, requested: str | None = None) -> None:
+    """Reserve one project-local key in the same transaction as its metadata."""
+    if requested is None and (paper.citation_key or not (paper.title or "").strip()):
+        return
+    base = requested or cite_key(paper)[:96]
+    with db.no_autoflush:
+        db.execute(
+            select(Project.id).where(Project.id == paper.project_id).with_for_update(key_share=True)
+        ).scalar_one()
+        used = set(
+            db.scalars(
+                select(Paper.citation_key).where(
+                    Paper.project_id == paper.project_id, Paper.citation_key.startswith(base[:80])
+                )
+            )
+        )
+    if requested is not None and requested != paper.citation_key and requested in used:
+        raise ApiError(409, "duplicate_citation_key", "citation key already used in this project")
+    key = base
+    suffix = 0
+    while requested is None and key in used:
+        suffix += 1
+        key = _suffixed(base, suffix)
+    paper.citation_key = key
 
 
 def link(paper: Citable) -> str | None:
@@ -104,9 +141,12 @@ def link(paper: Citable) -> str | None:
     return None
 
 
-def bibtex(papers: Sequence[Citable]) -> str:
+def bibtex(papers: Sequence[Paper]) -> str:
     entries = []
-    for paper, key in zip(papers, unique_keys(papers), strict=True):
+    for paper in papers:
+        key = paper.citation_key
+        if not key:
+            raise ValueError("titled paper without a persisted citation key")
         fields: list[tuple[str, str]] = []
         fields.append(("title", "{" + _tex(paper.title or "") + "}"))
         authors = [_tex(a) for a in paper.authors if _flat(a)]

@@ -13,6 +13,11 @@ test("S024 links a source, compares draft versions and retains the historical te
   await page.getByLabel("项目名称").fill("Writing fixture");
   await page.getByRole("button", { name: "创建项目" }).click();
   await page.getByRole("link", { name: "Writing fixture" }).first().click();
+  const materials = page.getByRole("region", { name: "项目资料" });
+  await expect(materials.getByRole("heading", { name: "稿件 · 0" })).toBeVisible();
+  await expect(materials.getByRole("heading", { name: "归档成果 · 0" })).toBeVisible();
+  await materials.getByRole("link", { name: "研究目标与背景" }).click();
+  await expect(page).toHaveURL(/#project-information$/);
   await page.getByTestId("upload-input").setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "multipage.pdf"));
   await expect(page.getByTestId("paper-row").getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
   const questions = page.getByRole("region", { name: "研究问题" });
@@ -20,7 +25,7 @@ test("S024 links a source, compares draft versions and retains the historical te
   await questions.getByLabel("问题", { exact: true }).fill("What can we cite?");
   await questions.getByRole("button", { name: "保存研究问题" }).click();
   await questions.getByRole("button", { name: "打开写作工作区" }).click();
-  const writing = page.getByRole("region", { name: "写作工作区" });
+  const writing = questions.getByRole("region", { name: "写作工作区" });
   await writing.getByRole("button", { name: "新建稿件" }).click();
   await writing.getByLabel("稿件标题").fill("Methods");
   await writing.getByLabel("大纲", { exact: true }).fill("Introduction and methods");
@@ -39,7 +44,26 @@ test("S024 links a source, compares draft versions and retains the historical te
   const diff = writing.getByRole("region", { name: "稿件修改差异" });
   await expect(diff).toContainText("-Original paragraph");
   await expect(diff).toContainText("+Revised paragraph");
+
+  await materials.getByRole("button", { name: "刷新项目资料" }).click();
+  const index = materials.getByRole("region", { name: "稿件索引" });
+  await expect(index).toContainText("稿件 · 1");
+  await expect(index).toContainText("第 2 版");
+  await expect(index).toContainText("What can we cite?");
+  await index.getByRole("button", { name: "查看稿件" }).click();
+  const indexedWriting = index.getByRole("region", { name: "写作工作区" });
+  await expect(indexedWriting).toContainText("Revised paragraph");
+  await indexedWriting.getByRole("button", { name: "修订当前稿件" }).click();
+  await indexedWriting.getByLabel("稿件标题").fill("Updated methods");
+  await indexedWriting.getByRole("button", { name: "保存稿件新版本" }).click();
+  await expect(index.locator("li > div > strong").first()).toHaveText("Updated methods");
+  await expect(index).toContainText("第 3 版");
+  await page.route("**/materials?*", (route) => route.fulfill({ status: 503 }));
   await page.reload();
+  await expect(materials.getByRole("alert")).toBeVisible();
+  await page.unroute("**/materials?*");
+  await materials.getByRole("button", { name: "刷新项目资料" }).click();
+  await expect(index).toContainText("Updated methods");
   await questions.getByRole("button", { name: "打开写作工作区" }).click();
   await writing.getByLabel("打开稿件版本").selectOption("1");
   await expect(writing.getByText("Original paragraph [[cite:marker]]")).toBeVisible();

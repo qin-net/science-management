@@ -230,7 +230,7 @@ export function Meetings({ projectId, canWrite }: { projectId: string; canWrite:
   const finished = items.filter((meeting) => meeting.past).reverse();
 
   return (
-    <section className="panel" data-testid="meetings-panel">
+    <section className="panel" id="project-meetings" data-testid="meetings-panel">
       <h2>组会</h2>
       {canWrite && (
         <form className="stack" data-testid="meeting-form" onSubmit={(event) => void create(event)}>

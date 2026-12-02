@@ -33,6 +33,17 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
   bad_response: "响应不可用",
 };
 
+const RANKING_NOTES: Record<SearchResponse["ranking_status"], string> = {
+  semantic: "按语义相关性排序。原始余弦分数范围为 −1 至 1，被引次数分开呈现。",
+  disabled: "语义模型未配置，已按各来源名次融合。",
+  busy: "语义排序正在处理其他请求，已按各来源名次融合。",
+  unavailable: "语义模型暂不可用，已按各来源名次融合。",
+  budget_exceeded: "语义排序超过预算，已按各来源名次融合。",
+  no_text: "结果缺少标题和摘要，已按各来源名次融合。",
+};
+
+const EMPTY_FILTERS = { abstract: false, doi: false, citationSource: "", minCitations: "" };
+
 const FIELD_LABELS: Record<string, string> = {
   title: "标题",
   authors: "作者",
@@ -146,6 +157,9 @@ function ResultItem({
         {result.doi && ` · DOI ${result.doi}`}
         {result.arxiv_id && ` · arXiv ${result.arxiv_id}`}
       </span>
+      {typeof result.relevance === "number" && (
+        <span className="small" data-testid="result-relevance">语义相关性 {result.relevance.toFixed(3)}</span>
+      )}
       {Object.keys(result.citations).length > 0 && (
         <span className="muted small">
           被引（各来源口径不同，不相加）：
@@ -258,6 +272,7 @@ export function LiteratureSearch({
   const [query, setQuery] = useState("");
   const [yearFrom, setYearFrom] = useState("");
   const [yearTo, setYearTo] = useState("");
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -283,6 +298,7 @@ export function LiteratureSearch({
     setError(null);
     setResponse(null);
     setImported({});
+    setFilters(EMPTY_FILTERS);
     setAsked(Object.values(SOURCE_NAMES));
     try {
       setResponse(await sendJson<SearchResponse>(`/projects/${projectId}/papers/search`, "POST", body));
@@ -310,6 +326,16 @@ export function LiteratureSearch({
     }
     await onImported();
   }
+
+  const matchingResults = (response?.results ?? []).flatMap((result, index) => {
+    if (filters.abstract && !result.abstract?.trim()) return [];
+    if (filters.doi && !result.doi) return [];
+    if (filters.citationSource) {
+      const count = result.citations[filters.citationSource];
+      if (count === undefined || count < Math.max(0, Math.ceil(Number(filters.minCitations)))) return [];
+    }
+    return [{ result, index }];
+  });
 
   return (
     <section className="panel" data-testid="literature-search">
@@ -366,12 +392,50 @@ export function LiteratureSearch({
           <SourceBadges sources={response.sources} />
           <Outcome response={response} />
           {response.results.length > 0 && (
-            <p className="muted small" data-testid="ranking-note">
-              按各来源名次融合，不是相关性评分。
-            </p>
+            <>
+              <p className="muted small" data-testid="ranking-note">
+                {RANKING_NOTES[response.ranking_status]}
+              </p>
+              <fieldset className="stack search-filters">
+                <legend>筛选本次结果</legend>
+                <div className="row">
+                  <label className="row">
+                    <input type="checkbox" checked={filters.abstract}
+                      onChange={(event) => setFilters({ ...filters, abstract: event.target.checked })} />
+                    有摘要
+                  </label>
+                  <label className="row">
+                    <input type="checkbox" checked={filters.doi}
+                      onChange={(event) => setFilters({ ...filters, doi: event.target.checked })} />
+                    有 DOI
+                  </label>
+                  <label>
+                    被引计数来源
+                    <select value={filters.citationSource}
+                      onChange={(event) => setFilters({ ...filters, citationSource: event.target.value })}>
+                      <option value="">不限</option>
+                      <option value="openalex">OpenAlex</option>
+                      <option value="crossref">Crossref</option>
+                    </select>
+                  </label>
+                  {filters.citationSource && (
+                    <label>
+                      最低被引次数
+                      <input type="number" min={0} step={1} value={filters.minCitations}
+                        onChange={(event) => setFilters({ ...filters, minCitations: event.target.value })} />
+                    </label>
+                  )}
+                  <button type="button" onClick={() => setFilters(EMPTY_FILTERS)}>清除筛选</button>
+                </div>
+                <p className="small muted" aria-live="polite">
+                  显示 {matchingResults.length} / {response.results.length} 条
+                </p>
+              </fieldset>
+              {matchingResults.length === 0 && <p className="empty">本次结果中没有同时符合这些条件的文献。</p>}
+            </>
           )}
           <ul className="list">
-            {response.results.map((result, index) => (
+            {matchingResults.map(({ result, index }) => (
               <ResultItem
                 key={`${result.doi ?? ""}|${result.arxiv_id ?? ""}|${index}`}
                 result={result}

@@ -3,8 +3,10 @@
 import { useParams, useSearchParams } from "next/navigation";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 
+import { AskPanel } from "@/components/AskPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
 import { Notes } from "@/components/Notes";
+import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
 import { PdfView } from "@/components/PdfView";
 import { MotivationPanel } from "@/components/MotivationPanel";
 import { SummaryPanel } from "@/components/SummaryPanel";
@@ -19,6 +21,7 @@ import {
   JobError,
   Loading,
 } from "@/components/ui";
+import { codePointRange, markedText } from "@/lib/annotationRange";
 import { api, ApiFailure, sendJson, uploadPdf } from "@/lib/api";
 import type {
   Block,
@@ -80,31 +83,7 @@ function offsetsIn(block: Block, range: Range): [number, number] | null {
   if (a === null || b === null) {
     return null;
   }
-  const start = Math.min(a, b);
-  const end = Math.max(a, b);
-  // The element's text is exactly block.text, so these are the offsets the server checks.
-  return end > start && end <= block.text.length ? [start, end] : null;
-}
-
-/** Splits the block's text around its annotation ranges; every character is still plain text. */
-function marked(block: Block, ranges: { start: number; end: number }[]) {
-  const sorted = [...ranges].sort((a, b) => a.start - b.start);
-  const parts: { text: string; marked: boolean }[] = [];
-  let at = 0;
-  for (const { start, end } of sorted) {
-    if (start < at || end > block.text.length) {
-      continue;
-    }
-    if (start > at) {
-      parts.push({ text: block.text.slice(at, start), marked: false });
-    }
-    parts.push({ text: block.text.slice(start, end), marked: true });
-    at = end;
-  }
-  if (at < block.text.length) {
-    parts.push({ text: block.text.slice(at), marked: false });
-  }
-  return parts;
+  return codePointRange(block.text, a, b);
 }
 
 function BlockList({
@@ -162,8 +141,8 @@ function BlockList({
                     onRange(offsets ? { block, start: offsets[0], end: offsets[1] } : null);
                   }}
                 >
-                  {marked(
-                    block,
+                  {markedText(
+                    block.text,
                     annotations.filter((item) => item.blockId === block.id),
                   ).map((part, index) =>
                     part.marked ? (
@@ -271,6 +250,9 @@ function Blocks({
           {warning}
         </div>
       ))}
+      {focusId && blocks.data?.parsed && !blocks.data.items.some((item) => item.id === focusId) && (
+        <div className="notice warn" role="alert">这个版本的解析结果中找不到引用的原文块。</div>
+      )}
       {selected && selected.bbox === null && (
         <div className="notice info small" data-testid="page-level-note">
           这个文本块只有页级定位，无法在页面上标出准确位置。
@@ -305,6 +287,7 @@ function MetadataForm({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const year = String(form.get("year") ?? "").trim();
+    const key = String(form.get("citation_key") ?? "").trim();
     setError(null);
     try {
       await sendJson(base, "PATCH", {
@@ -313,6 +296,10 @@ function MetadataForm({
         year: year ? Number(year) : null,
         doi: form.get("doi"),
         arxiv_id: form.get("arxiv_id"),
+        ...(key !== (paper.citation_key ?? "") ? {
+          citation_key: key,
+          expected_citation_key: paper.citation_key,
+        } : {}),
       });
       await onSaved();
     } catch (failure) {
@@ -342,6 +329,12 @@ function MetadataForm({
       <label>
         年份
         <input name="year" type="number" defaultValue={paper.year ?? ""} disabled={disabled} />
+      </label>
+      <label>
+        BibTeX 引用键
+        <input name="citation_key" key={paper.citation_key ?? ""} defaultValue={paper.citation_key ?? ""}
+          maxLength={96} pattern={"[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,95}"} required={!!paper.citation_key}
+          disabled={disabled} />
       </label>
       <label>
         DOI
@@ -521,13 +514,28 @@ function NoPdfView({
 
 export default function ReaderPage() {
   const { id: projectId, paperId } = useParams<{ id: string; paperId: string }>();
-  const focusId = useSearchParams().get("block");
+  const query = useSearchParams();
+  const focusId = query.get("block");
+  const linkedVersionId = query.get("version");
+  return (
+    <Reader key={JSON.stringify([projectId, paperId, linkedVersionId, focusId])}
+      projectId={projectId} paperId={paperId} linkedVersionId={linkedVersionId} focusId={focusId} />
+  );
+}
+
+function Reader({ projectId, paperId, linkedVersionId, focusId }: {
+  projectId: string;
+  paperId: string;
+  linkedVersionId: string | null;
+  focusId: string | null;
+}) {
   const base = `/projects/${projectId}/papers/${paperId}`;
   const paper = useResource(() => api<Paper>(base), base, (data) => isActive(data.parse_job));
   const project = useResource(() => api<Project>(`/projects/${projectId}`), projectId);
   const workspaces = useResource(() => api<Workspace[]>("/workspaces"), "workspaces");
   const [chosenVersion, setChosenVersion] = useState<Version | null>(null);
   const [page, setPage] = useState(1);
+  const [outline, setOutline] = useState<ReaderOutline | null>(null);
   const [selected, setSelected] = useState<Block | null>(null);
   const [range, setRange] = useState<BlockSelection | null>(null);
   const [actionError, setActionError] = useState<ApiFailure | null>(null);
@@ -546,8 +554,12 @@ export default function ReaderPage() {
   const readOnly = !role || role === "viewer" || project.data?.status !== "active";
   // The current version carries live job state; an older pick is only a read-only view.
   const current = paper.data?.current_version ?? null;
-  const version = chosenVersion && chosenVersion.id !== current?.id ? chosenVersion : current;
+  const requestedId = chosenVersion?.id ?? linkedVersionId;
+  const version = !requestedId || requestedId === current?.id
+    ? current
+    : chosenVersion ?? versions.data?.find((item) => item.id === requestedId);
   const job = paper.data?.parse_job ?? null;
+  const pdfUrl = version ? `/api/v1${base}/versions/${version.id}/file` : "";
   const parseKey = `${version?.id}:${version?.current_parse_job_id}`;
   const blocks = useResource(
     () =>
@@ -601,6 +613,8 @@ export default function ReaderPage() {
 
   function switchVersion(next: Version) {
     setChosenVersion(next);
+    setOutline(null);
+    setRange(null);
     setSelected(null);
     setPage(1);
   }
@@ -632,7 +646,20 @@ export default function ReaderPage() {
     );
   }
 
-  if (paper.data && !paper.data.current_version && !paper.loading) {
+  if (paper.data && linkedVersionId && !version && (versions.data || versions.error)) {
+    return (
+      <>
+        <Header><a href={base}>返回文献</a></Header>
+        <main className="page">
+          {versions.error
+            ? <ErrorNotice error={versions.error} onRetry={versions.reload} />
+            : <div className="empty" role="alert">找不到出处记录中的 PDF 版本。</div>}
+        </main>
+      </>
+    );
+  }
+
+  if (paper.data && !paper.data.current_version && !linkedVersionId && !paper.loading) {
     return (
       <NoPdfView
         paper={paper.data}
@@ -660,13 +687,20 @@ export default function ReaderPage() {
       ) : (
         <div className="reader">
           <aside className="reader-pane left">
+            {outline && outline.url === pdfUrl && (
+              <PdfOutline key={pdfUrl} outline={outline} onPage={(target) => {
+                setSelected(null);
+                setRange(null);
+                setPage(target);
+              }} />
+            )}
             <Blocks
               blocks={blocks}
               translations={translated}
               paper={paper.data}
               version={version}
               selected={selected}
-              focusId={focusId}
+              focusId={chosenVersion ? null : focusId}
               notes={notes.data?.items ?? []}
               onSelect={pick}
               onRange={setRange}
@@ -674,7 +708,9 @@ export default function ReaderPage() {
           </aside>
           <main className="reader-pane center">
             <PdfView
-              url={`/api/v1${base}/versions/${version.id}/file`}
+              key={version.id}
+              url={pdfUrl}
+              onOutline={setOutline}
               page={page}
               highlight={selected}
               onPageChange={setPage}
@@ -746,6 +782,23 @@ export default function ReaderPage() {
                 onTranslated={translations.reload}
               />
             )}
+            {role && role !== "viewer" && (
+              <AskPanel key={parseKey} projectId={projectId} reader={{
+                paperId,
+                versionId: version.id,
+                versionNo: version.version_no,
+                unavailable: blocks.loading ? "正在读取此版本的解析文本。"
+                  : blocks.data?.items.length ? null : "此版本暂无可用于问答的解析文本。",
+                onLocate: (evidence) => {
+                  if (evidence.paper_id !== paperId || evidence.version_id !== version.id) return false;
+                  const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                  if (!target) return false;
+                  setRange(null);
+                  pick(target);
+                  return true;
+                },
+              }} />
+            )}
             <SummaryPanel
               projectId={projectId}
               paperId={paperId}
@@ -793,6 +846,7 @@ export default function ReaderPage() {
               disabled={readOnly}
               onSelect={switchVersion}
               onUploaded={async () => {
+                if (linkedVersionId || focusId) window.history.replaceState(null, "", window.location.pathname);
                 setChosenVersion(null);
                 setSelected(null);
                 setPage(1);

@@ -53,6 +53,7 @@ export type Version = {
 };
 
 export type Paper = {
+  citation_key: string | null;
   id: string;
   project_id: string;
   workspace_id: string;
@@ -132,6 +133,7 @@ export type SourceReport = {
 };
 
 export type SearchResult = {
+  relevance: number | null;
   title: string | null;
   authors: string[];
   year: number | null;
@@ -153,7 +155,8 @@ export type SearchResult = {
 
 export type SearchResponse = {
   outcome: "results" | "no_match" | "partial" | "all_failed";
-  ranking: string;
+  ranking: "reciprocal_rank_fusion" | "multilingual_e5_cosine";
+  ranking_status: "semantic" | "disabled" | "busy" | "unavailable" | "budget_exceeded" | "no_text";
   sources: Partial<Record<SourceName, SourceReport>>;
   results: SearchResult[];
 };
@@ -206,6 +209,7 @@ export type Task = {
   assignee_id: string | null;
   assignee_name: string | null;
   assignee_active: boolean | null;
+  start_date: string | null;
   due_date: string | null;
   overdue: boolean;
   paper_id: string | null;

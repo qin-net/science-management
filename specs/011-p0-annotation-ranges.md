@@ -193,3 +193,13 @@
 - 跨块选区、多个区间、子串级重定位都没有做；一条批注一个区间。
 - 选区在块首尾的空白上时按原样存，不裁剪；界面不做提示。
 - 没有在真实触屏设备上试过长按选词；N1–N4 用的是鼠标事件。
+
+### Unicode range contract (READ-08)
+
+Store half-open offsets in Unicode code points, matching Python string slicing and existing note snapshots. The reader converts both DOM UTF-16 endpoints before submitting and renders stored offsets against code points. A boundary inside a surrogate pair is invalid. Combining marks keep their individual code points. No database migration or permission change is required.
+
+Acceptance: for source "A" followed by a supplementary mathematical symbol, a CJK character and "B", selecting the symbol plus CJK character saves [1,3) and highlights those exact characters after reload. Selecting only the final B saves [3,4). Reject a split surrogate endpoint. Preserve plain ASCII and combining sequences.
+
+PDFium returns adjacent UTF-16 surrogate units for some embedded ToUnicode mappings. Assemble a line before decoding these pairs. Keep the existing replacement character for malformed isolated units, retain glyph geometry and verify using a generated PDF with an explicit ToUnicode mapping through the upload, Worker and browser path. Existing note snapshots retain their original source text and version.
+
+2026-12-01, isolated Ubuntu development checkout. A PDF with a supplementary mathematical character previously produced two replacement characters. The PDFium parser now returns the four expected code points. Five Node range/mark checks passed. Chromium ran all five annotations.spec.ts tests through the real Worker, API and isolated PostgreSQL, including saving the symbol plus its following CJK character and verifying the highlight after reload (37.4 s). The repository-wide check run during development passed with 536 backend tests and 13 skips, including the production web build. READ-08 still needs range-level positioning on the PDF canvas.

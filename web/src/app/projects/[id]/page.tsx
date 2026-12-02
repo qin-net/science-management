@@ -13,6 +13,7 @@ import { ExperimentRuns } from "@/components/ExperimentRuns";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
 import { Meetings } from "@/components/Meetings";
+import { ProjectMaterials } from "@/components/ProjectMaterials";
 import { RadarPanel } from "@/components/RadarPanel";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
 import { WeeklyReport } from "@/components/WeeklyReport";
@@ -190,7 +191,7 @@ function Papers({
         }}
       />
     )}
-    <section className="panel">
+    <section className="panel" id="project-papers">
       <div className="row-between">
         <h2>文献{papers.data ? `（${papers.data.total}）` : ""}</h2>
         {writable && (
@@ -477,6 +478,8 @@ export default function ProjectPage() {
                 <span className="badge cancelled">已归档，只读</span>
               )}
             </div>
+            <ProjectMaterials key={project.data.id} projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"} refresh={notesRefresh} />
             <div className="grid-2">
               <div className="stack">
                 <Papers
@@ -518,7 +521,7 @@ export default function ProjectPage() {
                 <Activity project={project.data} />
               </div>
               <div className="stack">
-                <section className="panel">
+                <section className="panel" id="project-information">
                   <h2>项目信息</h2>
                   {canWrite ? (
                     <ProjectForm project={project.data} onSaved={project.reload} />

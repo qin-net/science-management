@@ -122,6 +122,8 @@ class VersionOut(Out):
 
 
 class PaperPatch(Strict):
+    citation_key: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$")
+    expected_citation_key: str | None = Field(default=None, max_length=96)
     title: str | None = Field(default=None, max_length=2000)
     authors: list[str] | None = Field(default=None, max_length=500)
     year: int | None = Field(default=None, ge=1000, le=3000)
@@ -130,6 +132,7 @@ class PaperPatch(Strict):
 
 
 class PaperOut(BaseModel):
+    citation_key: str | None
     id: uuid.UUID
     workspace_id: uuid.UUID
     project_id: uuid.UUID
@@ -327,6 +330,7 @@ class TaskCreate(Strict):
     priority: TaskPriority = "normal"
     blocked_reason: str | None = None
     assignee_id: uuid.UUID | None = None
+    start_date: date | None = None
     due_date: date | None = None
     paper_id: uuid.UUID | None = None
     origin: Literal["user", "ai_draft"] = "user"
@@ -346,6 +350,7 @@ class TaskPatch(Strict):
     priority: TaskPriority | None = None
     blocked_reason: str | None = None
     assignee_id: uuid.UUID | None = None
+    start_date: date | None = None
     due_date: date | None = None
     paper_id: uuid.UUID | None = None
 
@@ -383,6 +388,7 @@ class TaskOut(BaseModel):
     assignee_id: uuid.UUID | None
     assignee_name: str | None
     assignee_active: bool | None
+    start_date: date | None
     due_date: date | None
     overdue: bool
     paper_id: uuid.UUID | None
@@ -549,9 +555,8 @@ class Overview(BaseModel):
     next_meeting: OverviewMeeting | None
 
 
-class AskRequest(Strict):
+class CitedQuestion(Strict):
     question: str
-    paper_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
 
     @field_validator("question")
     @classmethod
@@ -560,6 +565,10 @@ class AskRequest(Strict):
         if not v:
             raise ValueError("the question is empty")
         return v
+
+
+class AskRequest(CitedQuestion):
+    paper_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
 
 
 class EvidenceOut(BaseModel):

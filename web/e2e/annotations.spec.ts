@@ -186,3 +186,16 @@ test("N4: a selection that crosses two blocks offers nothing and shows no error"
   await expect(page.locator('.notice.error[role="alert"]')).toHaveCount(0);
   await expect(notes(page).getByTestId("note")).toHaveCount(0);
 });
+
+test("Unicode range quotes and highlights the original text after reload", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await uploadAndOpen(page, "unicode-range.pdf");
+  const word = "\u{1d465}\u53f6";
+  const source = "A" + word + "B";
+  await selectWords(page, source, word);
+  await notes(page).getByTestId("annotate-selection").click();
+  await expect(notes(page).getByTestId("note-jump")).toHaveText(word);
+  await page.reload();
+  await expect(blockWith(page, source).getByTestId("block-mark")).toHaveText(word);
+});

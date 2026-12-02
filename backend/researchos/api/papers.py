@@ -75,6 +75,7 @@ def _paper_out(db: Session, paper: Paper) -> PaperOut:
         abstract=paper.abstract,
         venue=paper.venue,
         source_links=paper.source_links,
+        citation_key=paper.citation_key,
         metadata_provenance=paper.metadata_provenance,
         current_version=VersionOut.model_validate(version) if version else None,
         parse_job=JobOut.model_validate(job) if job else None,
@@ -414,6 +415,14 @@ def patch_paper(
     require_writable_project(db, user, project_id)
     paper = _load_paper(db, project_id, paper_id, lock=True)
     changes = payload.model_dump(exclude_unset=True)
+    requested_key = changes.pop("citation_key", None)
+    expected_key = changes.pop("expected_citation_key", None)
+    key_fields = payload.model_fields_set & {"citation_key", "expected_citation_key"}
+    if key_fields:
+        if len(key_fields) != 2 or requested_key is None:
+            raise ApiError(422, "validation_error", "provide a citation key and its previous value")
+        if expected_key != paper.citation_key:
+            raise ApiError(409, "version_conflict", "the citation key changed")
     if "doi" in changes:
         changes["doi"] = _normalize_doi(changes["doi"])
     if "authors" in changes:
@@ -426,6 +435,10 @@ def patch_paper(
     for field, value in changes.items():
         setattr(paper, field, value)
         provenance[field] = "user"
+    citations.assign_key(db, paper, requested_key)
+    if requested_key is not None:
+        changes["citation_key"] = requested_key
+        provenance["citation_key"] = "user"
     paper.metadata_provenance = provenance
     events.record(
         db,

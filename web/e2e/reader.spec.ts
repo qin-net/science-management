@@ -274,3 +274,43 @@ test("READ-04 shows original crops and captions and opens the source page", asyn
   await panel.getByRole("button", { name: "查看原页（第 2 页）" }).click();
   await waitForRender(page, 2);
 });
+
+test("D4 PDF bookmarks jump to nested destinations and follow the selected version", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await upload(page, fixture("outline.pdf"));
+  await openOnlyPaper(page, "succeeded");
+
+  const contents = page.getByRole("navigation", { name: "PDF 目录" });
+  const methods = contents.locator("li > ul").getByRole("button", { name: "Methods" });
+  await page.getByTestId("block").filter({ hasText: "Marker text 3" }).click();
+  await waitForRender(page, 3);
+  await expect(page.getByTestId("pdf-highlight")).toBeVisible();
+  await methods.click();
+  await waitForRender(page, 2);
+  await expect(page.getByTestId("pdf-highlight")).toHaveCount(0);
+
+  await page.getByLabel("上传新版本").setInputFiles(fixture("multipage.pdf"));
+  await expect(page.getByRole("button", { name: /v2.*当前/ })).toBeDisabled();
+  await waitForRender(page, 1);
+  await expect(contents).toHaveCount(0);
+  await expect(page.getByTestId("block").filter({ hasText: "Marker text 1" })).toBeVisible();
+
+  await page.getByRole("button", { name: "v1", exact: true }).click();
+  await methods.click();
+  await waitForRender(page, 2);
+  await contents.getByRole("button", { name: "Introduction", exact: true }).click();
+  await waitForRender(page, 1);
+});
+
+test("D5 an invalid PDF bookmark reports the missing destination and page turning still works", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await upload(page, fixture("outline.pdf"));
+  await openOnlyPaper(page, "succeeded");
+  const contents = page.getByRole("navigation", { name: "PDF 目录" });
+  await contents.getByRole("button", { name: "Missing appendix" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "此目录项无法定位" })).toBeVisible();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await waitForRender(page, 2);
+});
