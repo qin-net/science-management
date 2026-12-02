@@ -76,3 +76,15 @@ literature-semantic-ranking:
   verified:
     - Ubuntu CPU with AVX2, bilingual ranking fixtures, fallback and Chromium
   evidence: specs/040-p0-literature-ranking.md
+
+paper-object-storage:
+  status: optional-production-storage
+  packages:
+    boto3: {version: "1.44.16", license: Apache-2.0}
+    botocore: {version: "1.44.17", license: Apache-2.0}
+  acceptance_gateway:
+    upstream: https://github.com/versity/versitygw
+    tag: v1.11.0
+    license: Apache-2.0
+    linux_amd64_deb_sha256: 93210fa3fb055ef27a9d5910cba97d6eb8b5a409bbe59fb824ecc4a55242e9d3
+  evidence: specs/041-p0-s3-paper-storage.md

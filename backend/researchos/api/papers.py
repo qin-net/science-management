@@ -1,12 +1,13 @@
 """PDF import, versions, located blocks and parse-job control."""
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
@@ -27,6 +28,7 @@ from researchos.models import (
     Paper,
     PaperBlock,
     PaperVersion,
+    StorageCleanup,
     Task,
     User,
     WorkerHeartbeat,
@@ -43,6 +45,8 @@ from researchos.schemas import (
     VersionOut,
 )
 from researchos.security import current_user, require_project, require_writable_project
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["papers"])
 
@@ -196,7 +200,10 @@ def _commit_version(db: Session, version: PaperVersion) -> None:
         db.commit()
     except BaseException:
         db.rollback()
-        storage.delete(key)
+        try:
+            storage.delete(key)
+        except ApiError as error:
+            logger.warning("rolled back PDF cleanup failed (%s)", error.code)
         raise
 
 
@@ -537,10 +544,14 @@ def delete_paper(
         },
     )
     db.delete(paper)
+    object_storage = storage.uses_s3()
+    if object_storage:
+        db.add_all(StorageCleanup(key=key) for key in keys)
     db.commit()
-    for key in keys:
-        storage.delete(key)
-        storage.delete_tree(storage.version_dir(key))
+    if not object_storage:
+        for key in keys:
+            storage.delete(key)
+            storage.delete_tree(storage.version_dir(key))
 
 
 @router.get("/papers/{paper_id}/versions", response_model=list[VersionOut])
@@ -563,19 +574,22 @@ def list_versions(
 
 @router.get("/papers/{paper_id}/versions/{version_id}/file")
 def get_file(
+    request: Request,
     project_id: uuid.UUID,
     paper_id: uuid.UUID,
     version_id: uuid.UUID,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     require_project(db, user, project_id)
     version = _load_version(db, project_id, paper_id, version_id)
-    return FileResponse(
-        storage.open_pdf(version.storage_key),
-        media_type="application/pdf",
+    return storage.respond(
+        version.storage_key,
+        "application/pdf",
+        request=request,
+        size=version.size_bytes,
+        digest=version.sha256,
         filename=version.original_filename,
-        content_disposition_type="inline",
         headers={
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox",
@@ -609,14 +623,14 @@ def get_figure_image(
     figure_id: uuid.UUID,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     require_project(db, user, project_id)
     version = _load_version(db, project_id, paper_id, version_id)
     for item in version.figures or []:
         if item["id"] == str(figure_id) and item["file"]:
-            return FileResponse(
-                storage.open_file(item["file"]),
-                media_type="image/png",
+            return storage.respond(
+                item["file"],
+                "image/png",
                 headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
             )
     raise not_found("figure image")

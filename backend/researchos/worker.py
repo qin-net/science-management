@@ -27,7 +27,7 @@ from sqlalchemy import and_, delete, insert, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from researchos import citations, events, storage
+from researchos import citations, events, storage, storage_cleanup
 from researchos.config import get_settings
 from researchos.db import session_factory
 from researchos.errors import ApiError
@@ -54,6 +54,8 @@ class Claim:
     attempt: int
     parser: str
     storage_key: str
+    size_bytes: int
+    sha256: str
 
 
 class LeaseLost(Exception):
@@ -210,7 +212,14 @@ class Worker:
                 job.started_at = job.started_at or now
                 job.error_code = None
                 job.error_message = None
-                claim = Claim(job.id, job.attempts, job.parser, version.storage_key)
+                claim = Claim(
+                    job.id,
+                    job.attempts,
+                    job.parser,
+                    version.storage_key,
+                    version.size_bytes,
+                    version.sha256,
+                )
                 db.commit()
                 log.info("job claimed", extra={"job_id": str(job.id), "worker_id": self.worker_id})
                 return claim
@@ -280,7 +289,9 @@ class Worker:
         if scratch is None:
             with tempfile.TemporaryDirectory(dir=storage.temp_dir()) as path:
                 return self._parse(claim, Path(path))
-        pdf = storage.open_pdf(claim.storage_key)
+        pdf = storage.materialize_pdf(
+            claim.storage_key, scratch / "input.pdf", claim.size_bytes, claim.sha256
+        )
         output = scratch / "result.json"
         code = self._run_parser(claim, pdf, output)
         try:
@@ -311,7 +322,7 @@ class Worker:
         except ParseError as exc:
             self._record_failure(claim, exc.code, exc.message, exc.retryable)
         except ApiError as exc:
-            self._record_failure(claim, exc.code, exc.message, False)
+            self._record_failure(claim, exc.code, exc.message, exc.code == "storage_unavailable")
         except CancelRequested:
             self._record_cancelled(claim)
         except LeaseLost:
@@ -333,9 +344,13 @@ class Worker:
 
     def run_once(self) -> bool:
         self.beat()
+        cleaned = False
+        if storage.uses_s3():
+            with self.sessions() as db:
+                cleaned = storage_cleanup.process_one(db)
         claim = self.claim()
         if claim is None:
-            return False
+            return cleaned
         self.execute(claim)
         return True
 

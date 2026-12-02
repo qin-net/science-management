@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
@@ -22,6 +23,10 @@ class Settings(BaseSettings):
     # SQLAlchemy URL; postgresql+psycopg:// is the only supported driver.
     database_url: str = ""
     storage_dir: Path = REPO_ROOT / "data" / "files"
+    storage_backend: Literal["local", "s3"] = "local"
+    storage_s3_bucket: str = ""
+    storage_s3_endpoint: str = ""
+    storage_s3_region: str = "us-east-1"
     max_upload_mb: int = Field(default=50, gt=0)
 
     session_ttl_hours: int = Field(default=168, gt=0)

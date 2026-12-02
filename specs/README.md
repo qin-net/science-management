@@ -47,6 +47,7 @@
 | [038-p1-analysis-history.md](./038-p1-analysis-history.md) | P1.2：项目页分析历史分页与状态反馈 |
 | [039-p0-project-materials.md](./039-p0-project-materials.md) | P0：项目资料关联视图 |
 | [040-p0-literature-ranking.md](./040-p0-literature-ranking.md) | P0：文献语义排序与质量筛选 |
+| [041-p0-s3-paper-storage.md](./041-p0-s3-paper-storage.md) | P0：PDF 与解析图像的 S3 对象存储 |
 | [042-p1-task-timeline.md](./042-p1-task-timeline.md) | P1：任务时间轴、甘特图与日历（PROJ-03） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 

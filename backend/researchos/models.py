@@ -176,6 +176,13 @@ class PaperVersion(Base):
     created_at: Mapped[datetime] = timestamp()
 
 
+class StorageCleanup(Base):
+    __tablename__ = "storage_cleanup"
+
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    next_attempt_at: Mapped[datetime] = timestamp(index=True)
+
+
 class Job(Base):
     """Durable background work with lease-based ownership."""
 
