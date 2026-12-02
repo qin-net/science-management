@@ -750,7 +750,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
               </button>
             )}
             <FiguresPanel
-              key={parseKey}
+              key={`figures-${parseKey}`}
               base={`${base}/versions/${version.id}`}
               onPage={(next) => {
                 setSelected(null);
@@ -783,7 +783,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
               />
             )}
             {role && role !== "viewer" && (
-              <AskPanel key={parseKey} projectId={projectId} reader={{
+              <AskPanel key={`ask-${parseKey}`} projectId={projectId} reader={{
                 paperId,
                 versionId: version.id,
                 versionNo: version.version_no,

@@ -109,6 +109,12 @@ test("D1 a new user imports a paper and reads it, and it survives a reload", asy
   const paperId = page.url().split("/papers/")[1];
   const base = `/api/v1/projects/${projectId}/papers/${paperId}`;
   const paper = await (await page.request.get(base)).json();
+  const ranged = await page.request.get(`${base}/versions/${paper.current_version.id}/file`, {
+    headers: { Range: "bytes=0-4" },
+  });
+  expect(ranged.status()).toBe(206);
+  expect(ranged.headers()["content-range"]).toMatch(/^bytes 0-4\/[1-9][0-9]*$/);
+  expect((await ranged.body()).toString("ascii")).toBe("%PDF-");
   const stored = await (
     await page.request.get(`${base}/versions/${paper.current_version.id}/blocks?limit=2000`)
   ).json();

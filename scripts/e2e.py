@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
 """Browser acceptance D1-D3 in specs/001, against a real stack.
 
-Starts PostgreSQL, the API, a worker and a production web build on their own ports, database
-and storage, runs Playwright, and stops everything. Nothing is mocked and development data is
-untouched. Needs the Chromium build: npm --prefix web exec -- playwright install chromium
+Starts PostgreSQL, the API, workers and a production web build on their own ports, database
+and storage, runs Playwright, and stops everything. The upstream sources and language model
+are local fixtures. Needs Chromium: npm --prefix web exec -- playwright install chromium
 
 Run from the repo root: backend/.venv/bin/python scripts/e2e.py [playwright arguments]
+Set E2E_VERSITYGW to a VersityGW executable to run against an isolated private S3 bucket.
 """
 
 import json
 import os
+import secrets
 import shutil
 import socket
-import threading
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -405,21 +409,96 @@ def wait_for(url: str, process: subprocess.Popen) -> None:
     raise RuntimeError(f"{url} did not become ready")
 
 
+@contextmanager
+def s3_gateway(binary: str, directory: Path):
+    import boto3
+    from botocore.config import Config
+
+    access, secret = secrets.token_hex(12), secrets.token_hex(24)
+    data = directory / "objects"
+    data.mkdir()
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    endpoint = f"http://127.0.0.1:{port}"
+    bucket = "researchos-browser-test"
+    with (directory / "gateway.log").open("wb") as log, subprocess.Popen(
+        [binary, "--port", f"127.0.0.1:{port}", "posix", str(data)],
+        env={**os.environ, "ROOT_ACCESS_KEY": access, "ROOT_SECRET_KEY": secret},
+        stdout=log,
+        stderr=subprocess.STDOUT,
+    ) as process:
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                with socket.socket() as probe:
+                    if probe.connect_ex(("127.0.0.1", port)) == 0:
+                        break
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("S3 acceptance gateway did not start")
+                time.sleep(0.1)
+            client = boto3.client(
+                "s3",
+                endpoint_url=endpoint,
+                region_name="us-east-1",
+                aws_access_key_id=access,
+                aws_secret_access_key=secret,
+                config=Config(s3={"addressing_style": "path"}),
+            )
+            try:
+                client.create_bucket(Bucket=bucket)
+            finally:
+                client.close()
+            yield {
+                "STORAGE_BACKEND": "s3",
+                "STORAGE_S3_BUCKET": bucket,
+                "STORAGE_S3_ENDPOINT": endpoint,
+                "STORAGE_S3_REGION": "us-east-1",
+                "AWS_ACCESS_KEY_ID": access,
+                "AWS_SECRET_ACCESS_KEY": secret,
+                "AWS_SESSION_TOKEN": "",
+                "AWS_SECURITY_TOKEN": "",
+                "AWS_EC2_METADATA_DISABLED": "true",
+            }
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
 def main(argv: list[str]) -> int:
+    gateway = os.environ.get("E2E_VERSITYGW")
+    if not gateway:
+        return run_e2e(argv, PGDATA, {"STORAGE_BACKEND": "local"})
+    with tempfile.TemporaryDirectory(prefix="researchos-e2e-s3-") as temp:
+        directory = Path(temp)
+        with s3_gateway(gateway, directory) as env:
+            return run_e2e(argv, directory / "pg", {**env, "STORAGE_DIR": str(directory / "scratch")})
+
+
+def run_e2e(argv: list[str], pgdata: Path, storage_env: dict[str, str]) -> int:
     for port in (API_PORT, WEB_PORT, CONTROL_PORT):
         with socket.socket() as probe:
             if probe.connect_ex(("127.0.0.1", port)) == 0:
                 raise RuntimeError(f"E2E port {port} already has a listener")
     write_fixtures()
-    PGDATA.mkdir(parents=True, exist_ok=True)
-    server = pgserver.get_server(PGDATA)
+    pgdata.mkdir(parents=True, exist_ok=True)
+    with pgserver.get_server(pgdata) as server:
+        database_url = server.get_uri().replace("postgresql://", "postgresql+psycopg://", 1)
+        return run_stack(argv, database_url, storage_env)
+
+
+def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -> int:
     upstream = FakeUpstream().start()
     model = FakeModel().start()
-    database_url = server.get_uri().replace("postgresql://", "postgresql+psycopg://", 1)
     env = {
         **os.environ,
         "DATABASE_URL": database_url,
         "STORAGE_DIR": str(STORAGE),
+        **storage_env,
         "ALLOWED_ORIGINS": f"http://localhost:{WEB_PORT},http://127.0.0.1:{WEB_PORT}",
         "ALLOW_REGISTRATION": "true",
         "COOKIE_SECURE": "false",

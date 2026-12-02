@@ -15,11 +15,18 @@ READ-01 支持私有 S3 对象存储。开发模式保留本地实现。上传�
 - O3 缺失对象、网关不可用与删除清理的重试可重复验证。
 - O4 已有本地存储复制后核对尺寸、哈希和当前图像引用，默认本地测试通过。
 - O5 开发机验收期间代理和代理运营系统保持运行，临时停机容器按原 ID 恢复。
+- O6 在私有测试桶模式下，从浏览器上传并渲染 PDF，使用真实 Web 入口请求区间并核对 206、Content-Range 与 PDF 文件头。换版、裁图和带出处问答沿用浏览器用例复验。
 
 ## 5. 依赖与实施
 复用 Boto3，可选安装。开发使用校验过的 VersityGW 二进制，仅绑定环回。先补存储策略与清理迁移，再接通应用和校验命令。迁移以当前 0032 为父版本。
 
 ## 6. 验收证据
+
+运行浏览器验收需先安装 Web 依赖、Playwright Chromium 和后端的 `s3` 可选依赖。从仓库根目录执行以下命令。验收脚本会创建独立 PostgreSQL 数据目录、私有测试桶和临时凭证。
+
+```bash
+E2E_VERSITYGW=/path/to/versitygw backend/.venv/bin/python scripts/e2e.py reader.spec.ts ask.spec.ts --workers=1
+```
 
 ### 新开发机验收（2026-12-02 至 12-03）
 
@@ -28,7 +35,8 @@ VersityGW v1.11.0 使用 POSIX 后端与环回端口。Linux amd64 包的 SHA-25
 - `TEST_VERSITYGW=… .venv/bin/python -m pytest -q tests/test_s3_storage.py tests/test_foundation.py::test_models_and_migrations_do_not_drift`。2 passed。覆盖签名、匿名拒绝、viewer、跨项目、206/416、旧版读取、图像产物、410/503、迁移校验正反例与清理重试。
 - `.venv/bin/python -m pytest -q tests/test_import.py tests/test_figures.py tests/test_parsing.py`。43 passed、1 skipped。该次缺少公开论文样本。补入 SHA-256 为 `bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697` 的公开论文后，独立工作树与新库中运行 `tests/test_parsing.py::test_c1_real_paper`，1 passed。Ruff 与 mypy（64 个源文件）同时通过。
 - `jar-app-container` 和 `es-tmd` 的冷备份与 Elasticsearch 数据卷通过 SHA-256 校验。测试时两个容器均已按原 ID 恢复。代理和运营容器保留原实例，`simpleplane-update.service` 重启计数为 0。
-- 全量后端在 300–368 MiB 限额下触及进程内存上限，尚无全量通过结果。新开发机的 S3 浏览器联跑仍待补充。
+- Chromium 26 passed。新开发机运行 Next.js 生产构建、API、解析 Worker 和独立私有测试桶。真实论文上传、PDF.js 渲染与重载通过。通过 Web 入口请求 `bytes=0-4`，收到 206、正确的 `Content-Range` 和 `%PDF-`。版本切换、旧版引用跳转、图表裁图、跨项目访问、过期会话与带出处问答通过。问答用例使用本地测试模型。验收发现图表与问答面板共享组件键会重复显示图表，修复后通过原用例。
+- 全量后端在 300–368 MiB 限额下触及进程内存上限，尚无全量通过结果。
 
 ## 7. 部署与已有数据
 
