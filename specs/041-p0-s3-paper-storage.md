@@ -21,13 +21,14 @@ READ-01 支持私有 S3 对象存储。开发模式保留本地实现。上传�
 
 ## 6. 验收证据
 
-### 新开发机验收（2026-12-02）
+### 新开发机验收（2026-12-02 至 12-03）
 
 VersityGW v1.11.0 使用 POSIX 后端与环回端口。Linux amd64 包的 SHA-256 为 `93210fa3fb055ef27a9d5910cba97d6eb8b5a409bbe59fb824ecc4a55242e9d3`，与官方发布清单一致。测试使用独立临时桶和生成的测试凭证。[官方发布](https://github.com/versity/versitygw/releases/tag/v1.11.0)
 
 - `TEST_VERSITYGW=… .venv/bin/python -m pytest -q tests/test_s3_storage.py tests/test_foundation.py::test_models_and_migrations_do_not_drift`。2 passed。覆盖签名、匿名拒绝、viewer、跨项目、206/416、旧版读取、图像产物、410/503、迁移校验正反例与清理重试。
-- `.venv/bin/python -m pytest -q tests/test_import.py tests/test_figures.py tests/test_parsing.py`。43 passed、1 skipped。该次缺少公开论文样本。Ruff 与 mypy（64 个源文件）同时通过。
+- `.venv/bin/python -m pytest -q tests/test_import.py tests/test_figures.py tests/test_parsing.py`。43 passed、1 skipped。该次缺少公开论文样本。补入 SHA-256 为 `bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697` 的公开论文后，独立工作树与新库中运行 `tests/test_parsing.py::test_c1_real_paper`，1 passed。Ruff 与 mypy（64 个源文件）同时通过。
 - `jar-app-container` 和 `es-tmd` 的冷备份与 Elasticsearch 数据卷通过 SHA-256 校验。测试时两个容器均已按原 ID 恢复。代理和运营容器保留原实例，`simpleplane-update.service` 重启计数为 0。
+- 全量后端在 300–368 MiB 限额下触及进程内存上限，尚无全量通过结果。新开发机的 S3 浏览器联跑仍待补充。
 
 ## 7. 部署与已有数据
 
