@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { STATUS_LABELS } from "@/components/Tasks";
+import { STATUS_LABELS } from "@/lib/taskLabels";
 import { formatTime } from "@/components/ui";
 import { EVENT_LABELS } from "@/lib/events";
 import type {

@@ -3,7 +3,8 @@
 import { type FormEvent, useState } from "react";
 
 import { EvidenceList } from "@/components/AskPanel";
-import { type Choices, EMPTY, FieldInputs, type Fields, STATUS_LABELS } from "@/components/Tasks";
+import { type Choices, EMPTY, FieldInputs, type Fields } from "@/components/Tasks";
+import { STATUS_LABELS } from "@/lib/taskLabels";
 import { ErrorNotice } from "@/components/ui";
 import { ApiFailure, sendJson } from "@/lib/api";
 import type { TaskDraft, TaskDrafts as Drafts } from "@/lib/types";

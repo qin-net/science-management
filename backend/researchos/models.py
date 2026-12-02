@@ -304,6 +304,10 @@ class Task(Base):
         ),
         CheckConstraint("(status = 'done') = (completed_at IS NOT NULL)", name="ck_task_completed"),
         CheckConstraint("origin in ('user','ai_draft')", name="ck_task_origin"),
+        CheckConstraint(
+            "start_date IS NULL OR due_date IS NULL OR start_date <= due_date",
+            name="ck_task_date_order",
+        ),
         Index("ix_tasks_project_status", "project_id", "status"),
         Index("ix_tasks_project_assignee", "project_id", "assignee_id"),
     )
@@ -317,6 +321,7 @@ class Task(Base):
     priority: Mapped[str] = mapped_column(String(8), default="normal")
     blocked_reason: Mapped[str | None] = mapped_column(Text)
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    start_date: Mapped[date | None] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
     paper_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("papers.id"))
     # Declared by the client when a task is accepted from an AI draft (specs/015, D-028); a hint,

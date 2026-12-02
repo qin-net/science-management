@@ -4,21 +4,17 @@ import Link from "next/link";
 import { type FormEvent, useRef, useState } from "react";
 
 import { TaskDrafts } from "@/components/TaskDrafts";
+import { TaskSchedule } from "@/components/TaskSchedule";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
+import { PRIORITY_LABELS, STATUS_LABELS, STATUSES } from "@/lib/taskLabels";
 import type { Member, PapersPage, Task, TaskPriority, TaskStatus, TasksPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
 const PAGE_SIZE = 50;
-const STATUSES: TaskStatus[] = ["todo", "doing", "blocked", "done", "cancelled"];
-export const STATUS_LABELS: Record<TaskStatus, string> = {
-  todo: "待办",
-  doing: "进行中",
-  blocked: "受阻",
-  done: "完成",
-  cancelled: "已取消",
-};
-export const PRIORITY_LABELS: Record<TaskPriority, string> = { low: "低", normal: "普通", high: "高" };
+
+type View = "board" | "timeline" | "calendar";
+const VIEW_LABELS: Record<View, string> = { board: "看板", timeline: "时间轴", calendar: "日历" };
 
 export type Choices = {
   members: Member[];
@@ -30,6 +26,7 @@ export type Fields = {
   description: string;
   priority: TaskPriority;
   assignee_id: string;
+  start_date: string;
   due_date: string;
   paper_id: string;
   blocked_reason: string;
@@ -40,6 +37,7 @@ export const EMPTY: Fields = {
   description: "",
   priority: "normal",
   assignee_id: "",
+  start_date: "",
   due_date: "",
   paper_id: "",
   blocked_reason: "",
@@ -51,6 +49,7 @@ function fieldsOf(task: Task): Fields {
     description: task.description,
     priority: task.priority,
     assignee_id: task.assignee_id ?? "",
+    start_date: task.start_date ?? "",
     due_date: task.due_date ?? "",
     paper_id: task.paper_id ?? "",
     blocked_reason: task.blocked_reason ?? "",
@@ -146,6 +145,16 @@ export function FieldInputs({
               </option>
             ))}
           </select>
+        </label>
+        <label>
+          开始日期
+          <input
+            name="start_date"
+            type="date"
+            value={value.start_date}
+            disabled={disabled}
+            onChange={(event) => set("start_date", event.target.value)}
+          />
         </label>
         <label>
           期限
@@ -246,6 +255,7 @@ function TaskCard({
       description: draft.description,
       priority: draft.priority,
       assignee_id: draft.assignee_id || null,
+      start_date: draft.start_date || null,
       due_date: draft.due_date || null,
       paper_id: draft.paper_id || null,
     };
@@ -316,6 +326,11 @@ function TaskCard({
             {task.overdue && (
               <span className="badge failed" data-testid="task-overdue">
                 已逾期
+              </span>
+            )}
+            {task.start_date && (
+              <span className="muted" data-testid="task-start">
+                开始 {task.start_date}
               </span>
             )}
             {task.due_date && (
@@ -420,6 +435,8 @@ export function Tasks({
   refresh?: number;
 }) {
   const [assignee, setAssignee] = useState("");
+  const [view, setView] = useState<View>("board");
+  const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [offset, setOffset] = useState(0);
   const draggedCard = useRef<CardDrag | null>(null);
   const members = useResource(() => api<Member[]>(`/workspaces/${workspaceId}/members`), workspaceId);
@@ -446,6 +463,7 @@ export function Tasks({
   async function afterCreate() {
     if (offset > 0) setOffset(0);
     else await page.reload();
+    setScheduleRefresh((value) => value + 1);
   }
 
   async function create(event: FormEvent) {
@@ -458,6 +476,7 @@ export function Tasks({
         description: draft.description,
         priority: draft.priority,
         assignee_id: draft.assignee_id || null,
+        start_date: draft.start_date || null,
         due_date: draft.due_date || null,
         paper_id: draft.paper_id || null,
       });
@@ -474,7 +493,23 @@ export function Tasks({
   return (
     <section className="panel" data-testid="tasks-panel">
       <div className="row-between">
-        <h2>任务</h2>
+        <div className="row">
+          <h2>任务</h2>
+          <div className="row small" role="group" aria-label="任务视图">
+            {(Object.keys(VIEW_LABELS) as View[]).map((name) => (
+              <button
+                key={name}
+                type="button"
+                className={view === name ? "primary" : ""}
+                aria-pressed={view === name}
+                data-testid={`tasks-view-${name}`}
+                onClick={() => setView(name)}
+              >
+                {VIEW_LABELS[name]}
+              </button>
+            ))}
+          </div>
+        </div>
         <label className="row small">
           负责人
           <select
@@ -512,9 +547,19 @@ export function Tasks({
       )}
       {canWrite && <TaskDrafts projectId={projectId} choices={choices} onAccepted={afterCreate} />}
       {error && <ErrorNotice error={error} />}
-      {page.loading && <Loading />}
-      {page.error && <ErrorNotice error={page.error} onRetry={page.reload} />}
-      {page.data && (
+      {view !== "board" && (
+        <TaskSchedule
+          view={view}
+          projectId={projectId}
+          assignee={assignee}
+          canWrite={canWrite}
+          refresh={`${refresh}:${scheduleRefresh}`}
+          onChanged={page.reload}
+        />
+      )}
+      {view === "board" && page.loading && <Loading />}
+      {view === "board" && page.error && <ErrorNotice error={page.error} onRetry={page.reload} />}
+      {view === "board" && page.data && (
         <div className="board">
           {STATUSES.map((status) => {
             const items = page.data?.items.filter((task) => task.status === status) ?? [];
@@ -562,7 +607,7 @@ export function Tasks({
           })}
         </div>
       )}
-      {page.data && (offset > 0 || page.data.total > PAGE_SIZE) && (
+      {view === "board" && page.data && (offset > 0 || page.data.total > PAGE_SIZE) && (
         <nav className="row" aria-label="看板分页">
           {offset > 0 && <button type="button" onClick={() => setOffset(offset - PAGE_SIZE)}>上一页任务</button>}
           <span className="muted small">第 {1 + offset / PAGE_SIZE} 页，共 {page.data.total} 个符合条件的任务</span>
@@ -571,7 +616,7 @@ export function Tasks({
           )}
         </nav>
       )}
-      {page.data && page.data.counts.todo + page.data.counts.doing + page.data.counts.blocked +
+      {view === "board" && page.data && page.data.counts.todo + page.data.counts.doing + page.data.counts.blocked +
         page.data.counts.done + page.data.counts.cancelled === 0 && (
         <div className="empty" data-testid="tasks-empty">
           还没有任务。

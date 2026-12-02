@@ -330,6 +330,7 @@ class TaskCreate(Strict):
     priority: TaskPriority = "normal"
     blocked_reason: str | None = None
     assignee_id: uuid.UUID | None = None
+    start_date: date | None = None
     due_date: date | None = None
     paper_id: uuid.UUID | None = None
     origin: Literal["user", "ai_draft"] = "user"
@@ -349,6 +350,7 @@ class TaskPatch(Strict):
     priority: TaskPriority | None = None
     blocked_reason: str | None = None
     assignee_id: uuid.UUID | None = None
+    start_date: date | None = None
     due_date: date | None = None
     paper_id: uuid.UUID | None = None
 
@@ -386,6 +388,7 @@ class TaskOut(BaseModel):
     assignee_id: uuid.UUID | None
     assignee_name: str | None
     assignee_active: bool | None
+    start_date: date | None
     due_date: date | None
     overdue: bool
     paper_id: uuid.UUID | None

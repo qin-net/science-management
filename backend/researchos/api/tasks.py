@@ -32,6 +32,7 @@ PATCHABLE = (
     "priority",
     "blocked_reason",
     "assignee_id",
+    "start_date",
     "due_date",
     "paper_id",
 )
@@ -93,6 +94,7 @@ def _render(
             assignee_id=t.assignee_id,
             assignee_name=names.get(t.assignee_id) if t.assignee_id else None,
             assignee_active=(t.assignee_id in members) if t.assignee_id else None,
+            start_date=t.start_date,
             due_date=t.due_date,
             overdue=_overdue(t, today),
             paper_id=t.paper_id,
@@ -134,6 +136,11 @@ def _check_assignee(db: Session, project: Project, user_id: uuid.UUID) -> None:
     )
     if found is None:
         raise ApiError(422, "invalid_assignee", "the assignee is not a member of this workspace")
+
+
+def _check_dates(start: date | None, due: date | None) -> None:
+    if start is not None and due is not None and start > due:
+        raise ApiError(422, "invalid_date_range", "the start date must not be after the due date")
 
 
 def _check_reason(status: str, reason: str | None) -> None:
@@ -223,6 +230,7 @@ def create_task(
 ) -> TaskOut:
     project, role = _writable_project(db, user, project_id)
     _check_reason(payload.status, payload.blocked_reason)
+    _check_dates(payload.start_date, payload.due_date)
     if payload.paper_id is not None:
         _check_paper(db, project, payload.paper_id)
     if payload.assignee_id is not None:
@@ -236,6 +244,7 @@ def create_task(
         priority=payload.priority,
         blocked_reason=payload.blocked_reason,
         assignee_id=payload.assignee_id,
+        start_date=payload.start_date,
         due_date=payload.due_date,
         paper_id=payload.paper_id,
         origin=payload.origin,
@@ -284,6 +293,10 @@ def update_task(
         new_reason = task.blocked_reason if new_status == "blocked" else None
     _check_reason(new_status, new_reason)
 
+    new_start = payload.start_date if "start_date" in sent else task.start_date
+    new_due = payload.due_date if "due_date" in sent else task.due_date
+    _check_dates(new_start, new_due)
+
     if "paper_id" in sent and payload.paper_id is not None:
         _check_paper(db, project, payload.paper_id)
     if (
@@ -301,6 +314,7 @@ def update_task(
         "priority": payload.priority,
         "blocked_reason": new_reason,
         "assignee_id": payload.assignee_id,
+        "start_date": payload.start_date,
         "due_date": payload.due_date,
         "paper_id": payload.paper_id,
     }
