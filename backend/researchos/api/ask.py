@@ -70,6 +70,7 @@ def _readable(
     unavailable: list[UnavailablePaperOut] = []
     for paper in papers:
         reason: Literal["no_file", "not_parsed"]
+        version: PaperVersion | None
         if selected_version and selected_version.paper_id == paper.id:
             version = selected_version
         else:

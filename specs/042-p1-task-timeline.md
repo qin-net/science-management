@@ -170,6 +170,18 @@
 
 ### 7.3 未完成与已知限制
 
-- `bash scripts/check.sh` 未在本工作区完整跑过；需求映射、Ruff、mypy、迁移漂移与全量 pytest 需要在有远程机或 CI 的环境补跑。
+- 远程开发机或 CI 尚未复验；本地合并后及依赖升级后的复验见 7.4–7.5。
 - 前端只过滤已取回的前 200 个任务，超过时显示提示；没有服务端窗口查询。
 - 拖动只支持整天、单次一条任务；没有撤销、多选或键盘拖动，键盘用户走「调整日期」表单。
+
+
+### 7.4 合并后本地复验（2026-12-02）
+
+- `env -u TEST_DATABASE_URL -u TEST_LIVE_SOURCES -u TEST_DOCLING_PYTHON UV_FROZEN=1 UV_NO_SYNC=1 UV_NO_CACHE=1 bash scripts/check.sh`：密钥扫描、需求映射、Ruff、mypy、迁移与后端回归、前端类型检查通过。pytest 为 555 通过、16 跳过；退出时 pgserver 打印清理日志错误，未影响 pytest 结果。生产构建被 Next.js 16.4.3 的安全升级提示中断，整条命令以非零退出。
+- `backend/.venv/bin/python scripts/e2e.py task-timeline.spec.ts`：重新构建生产前端并对隔离 PostgreSQL 执行迁移后，Chromium S7–S12 同一轮 6/6 通过。构建重试通过不代表依赖风险消除；本次未升级 Next.js，未使用开发数据库或真实外部服务。
+
+### 7.5 Next.js 升级后复验（2026-12-02）
+
+- `web/package.json` 和锁文件将 Next.js 从 16.4.3 升至 16.4.6。
+- 按 7.4 的相同环境运行 `bash scripts/check.sh`：最终退出码 0；后端 555 通过、16 跳过，前端类型检查和生产构建通过，未再触发上次的构建中断。pgserver 退出时仍打印非阻断的清理日志错误。
+- `backend/.venv/bin/python scripts/e2e.py task-timeline.spec.ts`：Chromium S7–S12 同一轮 6/6 通过。
