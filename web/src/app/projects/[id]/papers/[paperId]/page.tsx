@@ -13,6 +13,7 @@ import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
 import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
 import { MotivationPanel } from "@/components/MotivationPanel";
+import { SpeechControls } from "@/components/SpeechControls";
 import { SummaryPanel } from "@/components/SummaryPanel";
 import { type TranslationLanguage, TranslationPanel } from "@/components/TranslationPanel";
 import {
@@ -41,6 +42,7 @@ import type {
   Workspace,
 } from "@/lib/types";
 import { type Resource, useResource } from "@/lib/useResource";
+import { useSpeech } from "@/lib/useSpeech";
 
 const BLOCK_PAGE_SIZE = 2000;
 
@@ -125,6 +127,8 @@ function BlockList({
   selected,
   annotations,
   translations,
+  versionId,
+  page,
   onSelect,
   onRange,
 }: {
@@ -132,9 +136,14 @@ function BlockList({
   selected: Block | null;
   annotations: { blockId: string; start: number; end: number }[];
   translations: Map<string, Translation>;
+  versionId: string;
+  page: number;
   onSelect: (block: Block) => void;
   onRange: (selection: BlockSelection[] | null) => void;
 }) {
+  // A new version or PDF page is a new reading context: useSpeech cancels on the key change,
+  // and unmounting the reader cancels through its effect cleanup.
+  const speech = useSpeech(`${versionId}:${page}`);
   const pages = useMemo(() => {
     const grouped = new Map<number, Block[]>();
     for (const block of blocks) {
@@ -145,12 +154,18 @@ function BlockList({
 
   return (
     <div onMouseUp={(event) => onRange(textSelection(event.currentTarget, blocks))}>
+      {blocks.length > 0 && <SpeechControls speech={speech} />}
       {pages.map(([page, items]) => (
         <div key={page}>
           <div className="block-page-label">第 {page} 页</div>
           {items.map((block) =>
             block.text ? (
-              <div key={block.id}>
+              <div
+                className="block-entry"
+                data-testid="block-row"
+                data-block-id={block.id}
+                key={block.id}
+              >
                 <div
                   role="button"
                   tabIndex={0}
@@ -179,6 +194,22 @@ function BlockList({
                     ),
                   )}
                 </div>
+                {speech.supported && (
+                  <div className="block-tools">
+                    <button
+                      type="button"
+                      className="block-speak"
+                      data-testid="speak-block"
+                      data-speaking={speech.blockId === block.id && speech.status !== "idle"}
+                      aria-label={`朗读第 ${block.page_no} 页的文本块`}
+                      onClick={() => speech.speak(block.id, block.text)}
+                    >
+                      {speech.blockId === block.id && speech.status === "speaking"
+                        ? "朗读中"
+                        : "朗读"}
+                    </button>
+                  </div>
+                )}
                 {/* Beside the block, never inside it: the block's text must stay exactly the
                     source text, so selection offsets match what the server checks. */}
                 {translations.has(block.id) && (
@@ -211,6 +242,7 @@ function Blocks({
   translations,
   paper,
   version,
+  page,
   selected,
   focusId,
   focusRange,
@@ -222,6 +254,7 @@ function Blocks({
   translations: Map<string, Translation>;
   paper: Paper;
   version: Version;
+  page: number;
   selected: Block | null;
   focusId: string | null;
   focusRange: [number, number] | null;
@@ -290,6 +323,8 @@ function Blocks({
         selected={selected}
         annotations={annotations}
         translations={translations}
+        versionId={version.id}
+        page={page}
         onSelect={onSelect}
         onRange={onRange}
       />
@@ -802,6 +837,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               translations={translated}
               paper={paper.data}
               version={version}
+              page={page}
               selected={selected}
               focusId={chosenVersion ? null : focusId}
               focusRange={focusRange}

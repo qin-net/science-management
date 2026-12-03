@@ -384,6 +384,57 @@ button.danger {
   border-radius: 2px;
 }
 
+/* Speech reading: the per-block control sits outside the block, never inside its text. */
+.block-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 6px;
+}
+
+.block-entry .block {
+  width: auto;
+}
+
+.block-tools {
+  padding-top: 3px;
+}
+
+.block-entry .block-translation {
+  grid-column: 1 / -1;
+}
+
+.block-speak {
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.block-speak[data-speaking="true"] {
+  border-color: var(--blue);
+  color: var(--text);
+}
+
+.speech-panel {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.speech-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+}
+
+.speech-controls select {
+  width: auto;
+  padding: 4px 8px;
+}
+
 .meta-table {
   display: grid;
   gap: 8px;
