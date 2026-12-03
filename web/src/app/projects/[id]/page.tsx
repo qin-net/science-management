@@ -8,6 +8,7 @@ import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
+import { MultiSummaryPanel } from "@/components/MultiSummaryPanel";
 import { Notes } from "@/components/Notes";
 import { ExperimentRuns } from "@/components/ExperimentRuns";
 import { ExportCitations } from "@/components/ExportCitations";
@@ -246,6 +247,15 @@ function Papers({
         ))}
       </ul>
     </section>
+    {canWrite && papers.data?.items.some((paper) => paper.current_version?.current_parse_job_id) && (
+      <MultiSummaryPanel
+        key={project.id}
+        projectId={project.id}
+        papers={papers.data.items}
+        canSave={writable}
+        onSaved={onPapersChanged}
+      />
+    )}
     {canWrite && papers.data && <AskPanel projectId={project.id} papers={papers.data.items} />}
     </>
   );

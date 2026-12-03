@@ -788,6 +788,45 @@ class SummaryRequest(Strict):
     refresh: StrictBool = False
 
 
+class BatchSummaryRequest(SummaryRequest):
+    paper_ids: list[uuid.UUID] = Field(min_length=1, max_length=4)
+
+    @field_validator("paper_ids")
+    @classmethod
+    def distinct_papers(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(value) != len(set(value)):
+            raise ValueError("paper IDs must be distinct")
+        return value
+
+
+class PaperSummaryOut(BaseModel):
+    status: Literal["completed"] = "completed"
+    paper_id: uuid.UUID
+    paper_title: str | None
+    version_id: uuid.UUID
+    generated_at: datetime
+    cached: bool
+    answer: AskOut
+
+
+class PaperSummaryError(BaseModel):
+    status: int
+    code: str
+    message: str
+    details: dict
+
+
+class PaperSummaryFailure(BaseModel):
+    status: Literal["failed"] = "failed"
+    paper_id: uuid.UUID
+    paper_title: str | None
+    error: PaperSummaryError
+
+
+class BatchSummaryOut(BaseModel):
+    items: list[PaperSummaryOut | PaperSummaryFailure]
+
+
 class MotivationOut(BaseModel):
     author_statements: list[AnswerSegmentOut]
     interpretations: list[AnswerSegmentOut]

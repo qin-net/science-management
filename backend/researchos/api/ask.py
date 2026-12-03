@@ -36,9 +36,14 @@ from researchos.schemas import (
     AskSelection,
     AskTurn,
     AskUsageOut,
+    BatchSummaryOut,
+    BatchSummaryRequest,
     EvidenceOut,
     KnowledgeHitOut,
     KnowledgeQuery,
+    PaperSummaryError,
+    PaperSummaryFailure,
+    PaperSummaryOut,
     ReaderQuestion,
     SummaryRequest,
     UnavailablePaperOut,
@@ -548,12 +553,16 @@ def _summary_key(
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
+def _require_summary_project(db: Session, user: User, project_id: uuid.UUID) -> Project:
+    if not db.scalar(select(User.is_active).where(User.id == user.id)):
+        raise ApiError(401, "not_authenticated", "account is not active")
+    return require_project(db, user, project_id, "member")[0]
+
+
 def _check_summary_source(
     db: Session, user: User, project_id: uuid.UUID, source: Source, *, take_lock: bool = False
 ) -> None:
-    if not db.scalar(select(User.is_active).where(User.id == user.id)):
-        raise ApiError(401, "not_authenticated", "account is not active")
-    require_project(db, user, project_id, "member")
+    _require_summary_project(db, user, project_id)
     statement = (
         select(PaperVersion.id, PaperVersion.current_parse_job_id, Paper.title)
         .select_from(PaperVersion)
@@ -612,17 +621,28 @@ def _summary_response(
     return result
 
 
-@router.post("/papers/{paper_id}/summary", response_model=AskOut)
-def summarize(
-    project_id: uuid.UUID,
+def _paper_summary(
+    source: Source, answer: AskOut, generated_at: datetime, *, cached: bool
+) -> PaperSummaryOut:
+    return PaperSummaryOut(
+        paper_id=source.paper.id,
+        paper_title=source.paper.title,
+        version_id=source.block.paper_version_id,
+        generated_at=generated_at,
+        cached=cached,
+        answer=answer,
+    )
+
+
+def _summarize_paper(
+    db: Session,
+    user: User,
+    project: Project,
+    settings: Settings,
     paper_id: uuid.UUID,
     body: SummaryRequest,
-    response: Response,
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> AskOut:
-    project, _ = require_project(db, user, project_id, "member")
+) -> PaperSummaryOut:
+    project_id = project.id
     question = SUMMARY_QUESTIONS[body.language]
     sources, unavailable = collect_sources(
         db, project_id, settings, [paper_id], retrieval_query=question
@@ -633,7 +653,7 @@ def summarize(
     _check_summary_source(db, user, project_id, first)
     if not body.refresh and (hit := _cached_summary(db, key, sources, unavailable)):
         answer, generated_at = hit
-        return _summary_response(response, answer, version_id, generated_at, hit=True)
+        return _paper_summary(first, answer, generated_at, cached=True)
 
     model.require_configured(settings)
     _check_summary_source(db, user, project_id, first, take_lock=True)
@@ -643,7 +663,7 @@ def summarize(
         _check_summary_source(db, user, project_id, first)
         if not body.refresh and (hit := _cached_summary(db, key, sources, unavailable)):
             answer, generated_at = hit
-            return _summary_response(response, answer, version_id, generated_at, hit=True)
+            return _paper_summary(first, answer, generated_at, cached=True)
         answer, raw = _generate_cited_answer(
             db,
             user,
@@ -661,6 +681,63 @@ def summarize(
             if _cacheable_summary(answer)
             else utcnow()
         )
-        return _summary_response(response, answer, version_id, generated_at, hit=False)
+        return _paper_summary(first, answer, generated_at, cached=False)
     finally:
         summary_cache.release(db, key, token)
+
+
+@router.post("/papers/{paper_id}/summary", response_model=AskOut)
+def summarize(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    body: SummaryRequest,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> AskOut:
+    project, _ = require_project(db, user, project_id, "member")
+    item = _summarize_paper(db, user, project, settings, paper_id, body)
+    return _summary_response(
+        response, item.answer, item.version_id, item.generated_at, hit=item.cached
+    )
+
+
+@router.post("/papers/summary", response_model=BatchSummaryOut)
+def summarize_papers(
+    project_id: uuid.UUID,
+    body: BatchSummaryRequest,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> BatchSummaryOut:
+    project = _require_summary_project(db, user, project_id)
+    # Check the full selection before reading summaries or spending any allowance.
+    titles = {paper.id: paper.title for paper in _select_papers(db, project_id, body.paper_ids)}
+    items: list[PaperSummaryOut | PaperSummaryFailure] = []
+    for paper_id in body.paper_ids:
+        _require_summary_project(db, user, project_id)
+        try:
+            items.append(_summarize_paper(db, user, project, settings, paper_id, body))
+        except ApiError as failure:
+            db.rollback()
+            # An item may disappear or fail to parse. Lost project access is batch-wide.
+            if failure.status in (401, 403):
+                raise
+            _require_summary_project(db, user, project_id)
+            items.append(
+                PaperSummaryFailure(
+                    paper_id=paper_id,
+                    paper_title=titles[paper_id],
+                    error=PaperSummaryError(
+                        status=failure.status,
+                        code=failure.code,
+                        message=failure.message,
+                        details=failure.details,
+                    ),
+                )
+            )
+    _require_summary_project(db, user, project_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return BatchSummaryOut(items=items)
