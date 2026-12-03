@@ -477,10 +477,11 @@ def test_g3_a_query_with_nothing_searchable_on_arxiv_is_reported_not_sent(owner,
 def test_g3_user_agent_identifies_the_app_but_not_the_user(owner, project, upstream, settings):
     settings.set(contact_email="ops@example.org")
     ok(search(owner, project["id"]))
-    for source_log in upstream.seen.values():
-        agent = source_log[0].headers["user-agent"]
+    for source in ("arxiv", "openalex", "crossref"):
+        agent = upstream.seen[source][0].headers["user-agent"]
         assert agent.startswith("ResearchOS/") and "mailto:ops@example.org" in agent
         assert owner.user["email"] not in agent and project["id"] not in agent
+    assert upstream.count("pubmed") == 0
     assert upstream.seen["crossref"][0].query["mailto"] == ["ops@example.org"]
 
 
