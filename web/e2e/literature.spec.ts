@@ -291,3 +291,25 @@ test("G5: markup in titles from a source is shown as text and never runs", async
   );
   expect(dialogs).toBe(0);
 });
+
+test("V4: remote reranking applies only to searches explicitly checked", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  const remote = page.getByRole("checkbox", { name: /使用远端 BGE-M3/ });
+  const watchSearch = () => page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/papers/search"),
+  );
+  await expect(remote).not.toBeChecked();
+  const first = watchSearch();
+  await search(page);
+  expect((await first).postDataJSON()).not.toHaveProperty("remote_semantic");
+  await expect(page.getByTestId("search-result").first()).toBeVisible();
+
+  await remote.check();
+  const second = watchSearch();
+  await search(page, "remote ranking sample");
+  expect((await second).postDataJSON().remote_semantic).toBe(true);
+  await expect(page.getByTestId("ranking-note")).toContainText("已按各来源名次融合");
+  await expect(page.getByTestId("search-result").first()).toBeVisible();
+  await expect(remote).not.toBeChecked();
+});

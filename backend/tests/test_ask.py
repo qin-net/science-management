@@ -169,6 +169,7 @@ def test_q5_the_request_carries_the_blocks_in_order_and_skips_unparsed_papers(
     body = request.body
     assert body["model"] == "claude-sonnet-5-5" and body["max_tokens"] == 4096
     assert body["stream"] is False
+    assert "Return exactly one JSON object" in body["system"]
     assert "tool_choice" not in body and "tools" not in body
     schema = body["output_config"]["format"]
     assert schema["type"] == "json_schema" and schema["schema"]["additionalProperties"] is False

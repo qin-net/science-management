@@ -33,7 +33,11 @@ SYSTEM_PROMPT = (
     "say, list the numbers of the blocks that support it in block_numbers. A segment with no "
     "support in the documents must have an empty block_numbers. Never invent block numbers. "
     "If the documents do not contain what is needed to answer, set answerable to false and "
-    "return no segments. Answer in the language of the question."
+    "return no segments. Answer in the language of the question. "
+    "Return exactly one JSON object, with no surrounding text or Markdown. "
+    'Its fields are "answerable" (boolean) and "segments" (array). Each segment has '
+    'the fields "text" (string) and "block_numbers" (array of integers). '
+    'If unanswerable, the exact structure is {"answerable":false,"segments":[]}.'
 )
 
 SEGMENTS_SCHEMA = {

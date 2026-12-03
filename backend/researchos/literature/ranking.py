@@ -62,6 +62,18 @@ def _vectors(tokenizer, padding: int, session, texts: list[str]):
     return pooled / np.linalg.norm(pooled, axis=1, keepdims=True)
 
 
+def passage_texts(candidates: list[Merged], char_limit: int) -> list[tuple[int, str]]:
+    return [
+        (index, content[:char_limit])
+        for index, item in enumerate(candidates)
+        if (
+            content := "\n".join(
+                part.strip() for part in (item.title, item.abstract) if part
+            ).strip()
+        )
+    ]
+
+
 def rerank(
     model_dir: str, budget: float, query: str, candidates: list[Merged]
 ) -> tuple[str, list[tuple[Merged, float | None]]]:
@@ -73,13 +85,8 @@ def rerank(
         return "budget_exceeded", fallback
 
     passages = [
-        (index, "passage: " + content[:MAX_INPUT_CHARS])
-        for index, item in enumerate(candidates)
-        if (
-            content := "\n".join(
-                part.strip() for part in (item.title, item.abstract) if part
-            ).strip()
-        )
+        (index, "passage: " + content)
+        for index, content in passage_texts(candidates, MAX_INPUT_CHARS)
     ]
     if not passages:
         return "no_text", fallback

@@ -272,11 +272,14 @@ export function LiteratureSearch({
   const [query, setQuery] = useState("");
   const [yearFrom, setYearFrom] = useState("");
   const [yearTo, setYearTo] = useState("");
+  const [remoteSemantic, setRemoteSemantic] = useState(false);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await runSearch(query, yearFrom, yearTo);
+    const useRemote = remoteSemantic;
+    setRemoteSemantic(false);
+    await runSearch(query, yearFrom, yearTo, useRemote);
   }
 
   // A keyword from a search plan (specs/016) fills the form and runs the same search.
@@ -284,11 +287,13 @@ export function LiteratureSearch({
     setQuery(words);
     setYearFrom(from === null ? "" : String(from));
     setYearTo(to === null ? "" : String(to));
+    setRemoteSemantic(false);
     await runSearch(words, from === null ? "" : String(from), to === null ? "" : String(to));
   }
 
-  async function runSearch(words: string, from: string, to: string) {
+  async function runSearch(words: string, from: string, to: string, useRemote = false) {
     const body: Record<string, unknown> = { query: words.trim() };
+    if (useRemote) body.remote_semantic = true;
     for (const [field, value] of [["year_from", from], ["year_to", to]]) {
       if (value.trim()) {
         body[field] = Number(value.trim());
@@ -380,6 +385,21 @@ export function LiteratureSearch({
             {searching ? "检索中…" : "检索"}
           </button>
         </div>
+        <div className="stack">
+          <label className="row small">
+            <input
+              type="checkbox"
+              aria-describedby="remote-ranking-description"
+              checked={remoteSemantic}
+              disabled={searching}
+              onChange={(event) => setRemoteSemantic(event.target.checked)}
+            />
+            使用远端 BGE-M3 重排本次结果
+          </label>
+          <p id="remote-ranking-description" className="muted small">
+            发送本次检索词和公开文献的题名、摘要。
+          </p>
+        </div>
       </form>
       {searching && (
         <p className="muted small" data-testid="search-progress">
@@ -394,6 +414,7 @@ export function LiteratureSearch({
           {response.results.length > 0 && (
             <>
               <p className="muted small" data-testid="ranking-note">
+                {response.ranking === "bge_m3_cosine" && "BGE-M3 · "}
                 {RANKING_NOTES[response.ranking_status]}
               </p>
               <fieldset className="stack search-filters">

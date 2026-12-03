@@ -169,7 +169,7 @@ export type SearchResult = {
 
 export type SearchResponse = {
   outcome: "results" | "no_match" | "partial" | "all_failed";
-  ranking: "reciprocal_rank_fusion" | "multilingual_e5_cosine";
+  ranking: "reciprocal_rank_fusion" | "multilingual_e5_cosine" | "bge_m3_cosine";
   ranking_status: "semantic" | "disabled" | "busy" | "unavailable" | "budget_exceeded" | "no_text";
   sources: Partial<Record<SourceName, SourceReport>>;
   results: SearchResult[];

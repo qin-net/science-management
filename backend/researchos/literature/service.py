@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from researchos.config import Settings
 from researchos.errors import ApiError
-from researchos.literature import gateway, ranking
+from researchos.literature import embedding, gateway, ranking
 from researchos.literature import sources as http
 from researchos.literature.ids import arxiv_id_from_doi, normalize_arxiv_id, normalize_doi
 from researchos.literature.merge import Merged, merge, title_key
@@ -194,7 +194,13 @@ def result_view(merged: Merged, by_key: dict, by_title: dict) -> dict:
 
 
 def search(
-    db: Session, settings: Settings, project_id: uuid.UUID, params: dict, *, semantic: bool = False
+    db: Session,
+    settings: Settings,
+    project_id: uuid.UUID,
+    params: dict,
+    *,
+    semantic: bool = False,
+    remote_semantic: bool = False,
 ) -> dict:
     sources = params["sources"]
     q = {k: params[k] for k in ("query", "limit", "year_from", "year_to")}
@@ -204,18 +210,27 @@ def search(
     by_key, by_title = project_index(db, project_id)
     quota = openalex_quota(db) if "openalex" in sources else None
     model_dir = settings.search_embedding_model_dir if semantic else ""
-    if model_dir:
-        # Release the read transaction before CPU inference. The view uses materialized values.
+    remote = semantic and remote_semantic
+    if remote or model_dir:
+        # The ranking step uses materialized data and does not need a database transaction.
         db.rollback()
-    ranking_status, ranked = ranking.rerank(
-        model_dir,
-        settings.search_embedding_budget_seconds,
-        q["query"],
-        merged,
-    )
+    if remote:
+        ranking_status, ranked = embedding.rerank(
+            settings.search_embedding_base_url,
+            settings.search_embedding_api_key,
+            settings.search_embedding_budget_seconds,
+            q["query"],
+            merged,
+        )
+        method = embedding.SEMANTIC
+    else:
+        ranking_status, ranked = ranking.rerank(
+            model_dir, settings.search_embedding_budget_seconds, q["query"], merged
+        )
+        method = ranking.SEMANTIC
     return {
         "outcome": outcome_label(outcomes, bool(merged)),
-        "ranking": ranking.SEMANTIC if ranking_status == "semantic" else ranking.FUSION,
+        "ranking": method if ranking_status == "semantic" else ranking.FUSION,
         "ranking_status": ranking_status,
         "sources": {o.source: source_view(settings, o, quota) for o in outcomes},
         "results": [

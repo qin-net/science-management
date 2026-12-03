@@ -514,6 +514,8 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
         "SEARCH_SOURCE_TIMEOUT_SECONDS": "2",
         "SEARCH_MAX_WAIT_SECONDS": "3",
         "SEARCH_CACHE_TTL_SECONDS": "600",
+        "SEARCH_EMBEDDING_BASE_URL": "",
+        "SEARCH_EMBEDDING_API_KEY": "",
         "SEARCH_USER_PER_MINUTE": "1000",
         "ARXIV_MIN_INTERVAL_SECONDS": "0.3",
         # The language model is a local stand-in too; no question leaves the machine.

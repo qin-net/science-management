@@ -19,6 +19,7 @@ from tests.fake_upstream import (
     default_crossref,
     default_openalex,
 )
+from tests.pdf_samples import text_pdf
 
 OPENALEX_HEADERS = {"Content-Type": "application/json"}
 COLUMNS_OF = "SELECT column_name FROM information_schema.columns WHERE table_name = :table"
@@ -711,3 +712,39 @@ def test_h7_order_is_deterministic_and_rank_based(owner, project, upstream):
     assert key == [(r["doi"], r["arxiv_id"], r["title"]) for r in second["results"]]
     assert first["ranking"] == "reciprocal_rank_fusion"
     assert len(first["results"]) >= 5
+
+
+def test_v2_remote_search_rechecks_permission_and_requires_an_explicit_choice(
+    owner, project, settings, monkeypatch
+):
+    from researchos.literature import embedding
+
+    settings.set(search_embedding_model_dir="")
+    parsed = owner.upload(project["id"], text_pdf("private text marker"))
+    assert parsed.status_code == 202
+    paper_id = parsed.json()["id"]
+    updated = owner.client.patch(
+        f"/api/v1/projects/{project['id']}/papers/{paper_id}",
+        json={"title": "PRIVATE_BYLINE_FOR_RERANK_TEST"},
+    )
+    assert updated.status_code == 200
+    requested = []
+
+    def remote(_url, _key, _budget, query, candidates):
+        requested.append((query, candidates))
+        return "semantic", [(candidate, 0.5) for candidate in candidates]
+
+    monkeypatch.setattr(embedding, "rerank", remote)
+    assert ok(search(owner, project["id"]))["ranking_status"] == "disabled"
+    assert (
+        search(add_member(owner, "viewer"), project["id"], remote_semantic=True).status_code == 403
+    )
+    assert search(sign_up(), project["id"], remote_semantic=True).status_code == 404
+    assert search(owner, project["id"], remote_semantic="true").status_code == 422
+    assert not requested
+
+    data = ok(search(owner, project["id"], remote_semantic=True))
+    assert data["ranking"] == "bge_m3_cosine" and data["ranking_status"] == "semantic"
+    assert len(requested) == 1 and requested[0][0] == "attention is all you need"
+    assert requested[0][1]
+    assert "PRIVATE_BYLINE_FOR_RERANK_TEST" not in repr(requested[0][1])

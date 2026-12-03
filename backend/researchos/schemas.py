@@ -9,6 +9,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    StrictBool,
     StrictInt,
     field_validator,
 )
@@ -224,6 +225,10 @@ class SearchIn(Strict):
     year_from: int | None = Field(default=None, ge=1500)
     year_to: int | None = Field(default=None, ge=1500)
     limit: int = Field(default=20, ge=1, le=25)
+
+
+class PublicSearchIn(SearchIn):
+    remote_semantic: StrictBool = False
 
 
 class ImportIn(Strict):

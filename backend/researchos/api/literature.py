@@ -17,7 +17,7 @@ from researchos.literature import service
 from researchos.literature.ids import arxiv_id_from_doi
 from researchos.literature.types import SOURCES, Record
 from researchos.models import Paper, User
-from researchos.schemas import ImportIn, PaperOut, SearchIn
+from researchos.schemas import ImportIn, PaperOut, PublicSearchIn, SearchIn
 from researchos.security import current_user, require_writable_project
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["literature"])
@@ -61,7 +61,7 @@ def _validated(payload: SearchIn) -> dict:
 @router.post("/papers/search")
 def search_papers(
     project_id: uuid.UUID,
-    payload: SearchIn,
+    payload: PublicSearchIn,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -69,7 +69,9 @@ def search_papers(
     settings = get_settings()
     require_writable_project(db, user, project_id)
     service.charge_user(db, user.id, params["sources"], settings.search_user_per_minute)
-    return service.search(db, settings, project_id, params, semantic=True)
+    return service.search(
+        db, settings, project_id, params, semantic=True, remote_semantic=payload.remote_semantic
+    )
 
 
 def _record_fields(record: Record) -> dict:
