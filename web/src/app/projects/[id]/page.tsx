@@ -14,6 +14,7 @@ import { ExperimentRuns } from "@/components/ExperimentRuns";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
 import { Meetings } from "@/components/Meetings";
+import { ProjectAnalytics } from "@/components/ProjectAnalytics";
 import { ProjectMaterials } from "@/components/ProjectMaterials";
 import { RadarPanel } from "@/components/RadarPanel";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
@@ -492,6 +493,7 @@ export default function ProjectPage() {
             </div>
             <ProjectMaterials key={project.data.id} projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"} refresh={notesRefresh} />
+            <ProjectAnalytics key={`analytics:${project.data.id}`} projectId={project.data.id} />
             <div className="grid-2">
               <div className="stack">
                 <Papers

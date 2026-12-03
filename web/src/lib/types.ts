@@ -624,6 +624,86 @@ export type MemoryInferResult = {
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
 
+export type ProjectAnalyticsTasks = {
+  todo: number;
+  doing: number;
+  blocked: number;
+  done: number;
+  cancelled: number;
+  open: number;
+  overdue: number;
+  blocked_count: number;
+  waiting_prerequisite: number;
+  cancelled_prerequisite: number;
+  completed_tasks: number;
+  eligible_tasks: number;
+  percent: number | null;
+  empty_reason: "no_tasks" | "all_cancelled" | null;
+};
+
+export type ProjectAnalyticsMilestones = {
+  planned: number;
+  accepted: number;
+  archived: number;
+  overdue: number;
+  empty_reason: "no_milestones" | null;
+};
+
+export type ProjectAnalyticsSubmissionItem = {
+  id: string;
+  venue: string;
+  deadline_at: string;
+  days_left: number;
+  timezone: string;
+  date_source: string;
+};
+
+export type ProjectAnalyticsSubmission = {
+  upcoming: ProjectAnalyticsSubmissionItem | null;
+  empty_reason: "no_upcoming_submission" | null;
+};
+
+export type ProjectAnalyticsRun = {
+  id: string;
+  name: string;
+  outcome: "completed" | "failed";
+  created_at: string;
+};
+
+export type ProjectAnalyticsExperiments = {
+  completed: number;
+  failed: number;
+  total: number;
+  window: "all_recorded";
+  example_limit: number;
+  latest: ProjectAnalyticsRun[];
+  empty_reason: "no_runs" | null;
+};
+
+export type ProjectAnalyticsRiskExample = { id: string; name: string };
+
+export type ProjectAnalyticsRisk = {
+  id: string;
+  severity: "critical" | "warning" | "info";
+  count: number;
+  message_zh: string;
+  examples: ProjectAnalyticsRiskExample[];
+};
+
+export type ProjectAnalytics = {
+  project_id: string;
+  project_status: "active" | "archived";
+  read_only: boolean;
+  generated_at: string;
+  today: string;
+  tasks: ProjectAnalyticsTasks;
+  milestones: ProjectAnalyticsMilestones;
+  submission: ProjectAnalyticsSubmission;
+  experiments: ProjectAnalyticsExperiments;
+  risks: ProjectAnalyticsRisk[];
+  risks_empty_reason: "no_risks" | null;
+};
+
 export type PaperFigure = {
   id: string;
   kind: "figure" | "table";

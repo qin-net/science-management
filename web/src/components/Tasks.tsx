@@ -521,7 +521,7 @@ export function Tasks({
 
   const counts = page.data?.counts;
   return (
-    <section className="panel" data-testid="tasks-panel">
+    <section className="panel" id="tasks" data-testid="tasks-panel">
       <div className="row-between">
         <div className="row">
           <h2>任务</h2>
