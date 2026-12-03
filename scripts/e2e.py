@@ -121,6 +121,21 @@ def echo_glossary(body: dict) -> ModelReply:
     return message_reply(text=json.dumps({"translations": [{"n": 1, "text": words}]}))
 
 
+def echo_suggestion(body: dict) -> ModelReply:
+    """Return the selected passage with a visible mark, keeping every citation marker."""
+    content = body["messages"][0]["content"]
+    root = ET.fromstring(f"<root>{content}</root>")
+    selection = root.find("selection")
+    text = selection.text or ""
+    if selection.get("operation") == "translate":
+        mark = "（已译为英文）" if selection.get("target") == "English" else "（已译为中文）"
+    else:
+        mark = "（已润色）"
+    return message_reply(
+        text=json.dumps({"suggestion": f"{text}{mark}", "notes": ["保留引用标记"]})
+    )
+
+
 def apply_model_mode(model: FakeModel, mode: str) -> None:
     """Make the fake language model behave a certain way for the browser tests."""
     if mode == "ok":
@@ -151,6 +166,8 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         )
     elif mode == "translate_glossary":
         model.responder = echo_glossary
+    elif mode == "suggestion":
+        model.responder = echo_suggestion
     elif mode in ("motivation", "motivation_hostile"):
         mark = HOSTILE if mode == "motivation_hostile" else ""
         model.default = message_reply(

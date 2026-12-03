@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
@@ -36,6 +36,22 @@ type FormatResult = {
 const LIMIT = 10;
 const BLOCK_LIMIT = 100;
 const MAX_CHAPTERS = 40;
+const MAX_SUGGESTION_CHARS = 4000;
+type TextField = "outline" | "draft";
+type Selection = { field: TextField; start: number; end: number; text: string };
+type Suggestion = {
+  original: string;
+  suggestion: string;
+  operation: "polish" | "translate";
+  target_language: "zh" | "en" | null;
+  notes: string[];
+  manuscript_id: string;
+  version_no: number;
+  citations_preserved: boolean;
+  glossary: { source: string; target: string }[];
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null } | null;
+};
 const LABEL = { superseded_version: "PDF 已换版", superseded_parse: "PDF 已重新解析", missing: "来源已不可用" };
 
 const EXPORT_FORMATS = ["docx", "pdf", "tex"] as const;
@@ -138,6 +154,123 @@ function AddSource({ projectId, add }: { projectId: string; add: (cite: Anchor) 
   </fieldset>;
 }
 
+function SuggestionBox({ base, version, selection, outline, draft, apply }: {
+  base: string; version: Version | null; selection: Selection | null;
+  outline: string; draft: string;
+  apply: (field: TextField, start: number, end: number, replacement: string) => void;
+}) {
+  const [target, setTarget] = useState<"zh" | "en">("en");
+  const [pending, setPending] = useState<"polish" | "translate" | null>(null);
+  const [result, setResult] = useState<{ data: Suggestion; selection: Selection } | null>(null);
+  const [error, setError] = useState<ApiFailure | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setResult(null);
+    setError(null);
+  }, [selection?.field, selection?.start, selection?.end]);
+
+  async function request(operation: "polish" | "translate") {
+    if (!version || !selection) return;
+    if (selection.text.length > MAX_SUGGESTION_CHARS) {
+      setError(new ApiFailure(422, "selection_too_long", ""));
+      return;
+    }
+    setPending(operation);
+    setError(null);
+    setNotice(null);
+    setResult(null);
+    try {
+      const data = await sendJson<Suggestion>(`${base}/suggestions`, "POST", {
+        operation,
+        text: selection.text,
+        ...(operation === "translate" ? { target_language: target } : {}),
+        version_no: version.version_no,
+      });
+      setResult({ data, selection });
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  function applySuggestion() {
+    if (!result) return;
+    const current = result.selection.field === "outline" ? outline : draft;
+    if (current.slice(result.selection.start, result.selection.end) !== result.selection.text) {
+      setError(new ApiFailure(409, "selection_changed", ""));
+      setResult(null);
+      return;
+    }
+    apply(
+      result.selection.field,
+      result.selection.start,
+      result.selection.end,
+      result.data.suggestion,
+    );
+    setResult(null);
+    setNotice("建议已应用到本地编辑内容；保存新版本后才会成为正式稿。");
+  }
+
+  const operationLabel = result?.data.operation === "translate"
+    ? `翻译为${result.data.target_language === "zh" ? "中文" : "英文"}`
+    : "同一语言的学术润色";
+
+  return <fieldset className="stack" data-testid="suggestion-panel">
+    <legend>润色与翻译</legend>
+    {!version ? <p className="muted small">请先保存稿件，再对所选文本使用润色或翻译。</p> : <>
+      <p className="muted small" data-testid="suggestion-selection">
+        {selection
+          ? `已选 ${selection.text.length} 字（${selection.field === "draft" ? "草稿" : "大纲"}）`
+          : "请在大纲或草稿中拖选一段文本。"}
+      </p>
+      <div className="row" role="group" aria-label="润色或翻译所选文本">
+        <button type="button" disabled={pending !== null || !selection}
+          onClick={() => void request("polish")}>
+          {pending === "polish" ? "正在生成润色建议…" : "润色所选文本"}
+        </button>
+        <label>翻译目标语言<select value={target} disabled={pending !== null}
+          onChange={(event) => setTarget(event.target.value as "zh" | "en")}>
+          <option value="en">英文</option><option value="zh">中文</option>
+        </select></label>
+        <button type="button" disabled={pending !== null || !selection}
+          onClick={() => void request("translate")}>
+          {pending === "translate" ? "正在生成翻译建议…" : "翻译所选文本"}
+        </button>
+      </div>
+      {error && <ErrorNotice error={error} />}
+      {notice && <p className="muted" role="status">{notice}</p>}
+      {result && <section className="stack" data-testid="suggestion-result"
+        aria-label="润色或翻译建议">
+        <div>
+          <strong>原文</strong>
+          <p data-testid="suggestion-original"
+            style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{result.data.original}</p>
+        </div>
+        <div>
+          <strong>建议</strong>
+          <p data-testid="suggestion-text"
+            style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{result.data.suggestion}</p>
+        </div>
+        <p className="muted small">
+          {operationLabel}{result.data.citations_preserved ? " · 引用标记已保留" : ""}
+        </p>
+        {result.data.glossary.length > 0 && <p className="muted small">
+          术语：{result.data.glossary.map((term) => `${term.source} → ${term.target}`).join("、")}
+        </p>}
+        {result.data.notes.length > 0 && <ul data-testid="suggestion-notes">
+          {result.data.notes.map((note, index) => <li key={index}>{note}</li>)}
+        </ul>}
+        <div className="row">
+          <button type="button" onClick={applySuggestion}>应用建议</button>
+          <button type="button" onClick={() => setResult(null)}>放弃建议</button>
+        </div>
+      </section>}
+    </>}
+  </fieldset>;
+}
+
 function Editor({ base, projectId, version, close, saved }: {
   base: string; projectId: string; version: Version | null; close: () => void; saved: () => Promise<void>;
 }) {
@@ -150,11 +283,42 @@ function Editor({ base, projectId, version, close, saved }: {
     () => (version?.chapters ?? []).map((chapter, id) => ({ ...chapter, id })),
   );
   const nextChapterId = useRef(chapters.length);
+  const outlineRef = useRef<HTMLTextAreaElement | null>(null);
+  const draftRef = useRef<HTMLTextAreaElement | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
 
   function resetConfirmations() {
     setChapters((current) => current.map((chapter) => ({ ...chapter, status: "planned" })));
+  }
+
+  function trackSelection(field: TextField) {
+    const element = field === "outline" ? outlineRef.current : draftRef.current;
+    if (!element || element.selectionStart === element.selectionEnd) {
+      setSelection(null);
+      return;
+    }
+    const value = field === "outline" ? outline : draft;
+    setSelection({
+      field,
+      start: element.selectionStart,
+      end: element.selectionEnd,
+      text: value.slice(element.selectionStart, element.selectionEnd),
+    });
+  }
+
+  function applySuggestion(
+    field: TextField, start: number, end: number, replacement: string,
+  ) {
+    const replace = (current: string) => current.slice(0, start) + replacement + current.slice(end);
+    if (field === "outline") {
+      setOutline((current) => replace(current));
+    } else {
+      setDraft((current) => replace(current));
+    }
+    setSelection(null);
+    resetConfirmations();
   }
 
   async function submit(e: FormEvent) {
@@ -182,14 +346,26 @@ function Editor({ base, projectId, version, close, saved }: {
   return <form className="stack" aria-label="编辑稿件" onSubmit={submit}>
     <label>稿件标题<input required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
     <label>关联研究方案版本（可选）<input type="number" min={1} value={plan ?? ""} onChange={(e) => setPlan(e.target.valueAsNumber || null)} /></label>
-    <label>大纲<textarea maxLength={8000} value={outline} onChange={(e) => {
-      setOutline(e.target.value);
-      resetConfirmations();
-    }} /></label>
-    <label>草稿<textarea maxLength={16000} value={draft} onChange={(e) => {
-      setDraft(e.target.value);
-      resetConfirmations();
-    }} /></label>
+    <label>大纲<textarea ref={outlineRef} maxLength={8000} value={outline}
+      onSelect={() => trackSelection("outline")}
+      onClick={() => trackSelection("outline")}
+      onKeyUp={() => trackSelection("outline")}
+      onChange={(e) => {
+        setOutline(e.target.value);
+        setSelection(null);
+        resetConfirmations();
+      }} /></label>
+    <label>草稿<textarea ref={draftRef} maxLength={16000} value={draft}
+      onSelect={() => trackSelection("draft")}
+      onClick={() => trackSelection("draft")}
+      onKeyUp={() => trackSelection("draft")}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        setSelection(null);
+        resetConfirmations();
+      }} /></label>
+    <SuggestionBox base={base} version={version} selection={selection}
+      outline={outline} draft={draft} apply={applySuggestion} />
     <p>在大纲或草稿中用 <code>[[cite:引用键]]</code> 标记出处。旧出处失效时，重新绑定或删除标记后才能保存。</p>
     <AddSource projectId={projectId} add={(item) => {
       if (citations.some((old) => old.key === item.key && old.block_id === item.block_id)) return;
