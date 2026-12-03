@@ -1624,3 +1624,129 @@ export type EvaluationTemplate = {
     unit: string;
   };
 };
+
+// --- Meeting recording, transcript, minutes and virtual advisor (MEET-07/08/09/12) -----------
+
+export type RecordingConsent = {
+  granted: boolean;
+  granted_at: string | null;
+  revoked_at: string | null;
+  granted_by: string | null;
+  granted_by_name: string | null;
+  note: string | null;
+};
+
+export type AdapterStatus = {
+  available: boolean;
+  provider: string;
+  reason: string | null;
+  fallback: string | null;
+};
+
+export type RecordingSession = {
+  id: string;
+  status: "recording" | "stopped";
+  started_at: string;
+  ended_at: string | null;
+  started_by: string;
+  started_by_name: string;
+  last_seq: number;
+  next_sequence: number;
+  chunk_count: number;
+  total_bytes: number;
+};
+
+export type RecordingStatus = {
+  consent: RecordingConsent | null;
+  asr: AdapterStatus;
+  tts: AdapterStatus;
+  active_session: RecordingSession | null;
+  sessions: RecordingSession[];
+  can_record: boolean;
+};
+
+export type RecordingChunk = {
+  sequence: number;
+  size_bytes: number;
+  sha256: string;
+  duplicate: boolean;
+  next_sequence: number;
+  chunk_count: number;
+  total_bytes: number;
+};
+
+export type TranscriptSegment = {
+  id: string;
+  sequence: number;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  speaker_id: string;
+  speaker_name: string | null;
+  source: "browser_speech" | "manual";
+  created_at: string;
+};
+
+export type TranscriptSpeaker = {
+  speaker_id: string;
+  display_name: string | null;
+  segment_count: number;
+};
+
+export type Transcript = {
+  items: TranscriptSegment[];
+  speakers: TranscriptSpeaker[];
+  total: number;
+};
+
+export type MinutesItem = {
+  text: string;
+  at_ms: number | null;
+  segment_id: string | null;
+};
+
+export type MinutesRevision = {
+  revision_no: number;
+  status: "provisional" | "final";
+  immutable: boolean;
+  minutes: string;
+  key_questions: MinutesItem[];
+  highlights: MinutesItem[];
+  created_by: string;
+  created_by_name: string;
+  created_at: string;
+  finalized_at: string | null;
+};
+
+export type MeetingMinutes = {
+  provisional: MinutesRevision | null;
+  final: MinutesRevision | null;
+  revisions: MinutesRevision[];
+};
+
+export type AdvisorCitation = {
+  segment_id: string;
+  sequence: number;
+  start_ms: number;
+  end_ms: number;
+  speaker_id: string;
+  quote: string;
+};
+
+export type AdvisorTurn = {
+  id: string;
+  question: string;
+  answer: string;
+  answerable: boolean;
+  citations: AdvisorCitation[];
+  dropped_citations: number;
+  input_kind: "text" | "asr";
+  input_note: string | null;
+  tts_available: boolean;
+  tts_fallback: string;
+  label: string;
+  model: string | null;
+  created_at: string;
+};
+
+export type AdvisorTurns = { items: AdvisorTurn[]; total: number };

@@ -2121,3 +2121,226 @@ class ProtocolTemplateOut(BaseModel):
     kind: str
     definition: str
     result_template: dict
+
+# --- Meeting recording, transcript, minutes and virtual advisor (MEET-07/08/09/12) -----------
+
+
+class RecordingConsentIn(Strict):
+    granted: bool
+    note: str | None = Field(default=None, max_length=200)
+
+    @field_validator("note")
+    @classmethod
+    def _note_ok(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _plain_text(value, limit=200, field="the note") or None
+
+
+class RecordingConsentOut(BaseModel):
+    granted: bool
+    granted_at: datetime | None
+    revoked_at: datetime | None
+    granted_by: uuid.UUID | None
+    granted_by_name: str | None
+    note: str | None
+
+
+class AdapterStatusOut(BaseModel):
+    available: bool
+    provider: str
+    reason: str | None = None
+    fallback: str | None = None
+
+
+class RecordingSessionOut(BaseModel):
+    id: uuid.UUID
+    status: str
+    started_at: datetime
+    ended_at: datetime | None
+    started_by: uuid.UUID
+    started_by_name: str
+    last_seq: int
+    next_sequence: int
+    chunk_count: int
+    total_bytes: int
+
+
+class RecordingStatusOut(BaseModel):
+    consent: RecordingConsentOut | None
+    asr: AdapterStatusOut
+    tts: AdapterStatusOut
+    active_session: RecordingSessionOut | None
+    sessions: list[RecordingSessionOut]
+    can_record: bool
+
+
+class RecordingChunkOut(BaseModel):
+    sequence: int
+    size_bytes: int
+    sha256: str
+    duplicate: bool
+    next_sequence: int
+    chunk_count: int
+    total_bytes: int
+
+
+class TranscriptSegmentIn(Strict):
+    start_ms: int = Field(ge=0, le=86_400_000)
+    end_ms: int = Field(ge=0, le=86_400_000)
+    text: str = Field(min_length=1, max_length=2000)
+    speaker_id: str = Field(pattern=r"^speaker_[1-9][0-9]{0,2}$")
+    source: Literal["browser_speech", "manual"]
+
+    @field_validator("text")
+    @classmethod
+    def _text_ok(cls, value: str) -> str:
+        cleaned = _plain_text(value, limit=2000, field="the transcript text")
+        if not cleaned:
+            raise ValueError("the transcript text is empty")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _range_ok(self):
+        if self.end_ms < self.start_ms:
+            raise ValueError("the end time must not be before the start time")
+        return self
+
+
+class TranscriptAppendIn(Strict):
+    segments: list[TranscriptSegmentIn] = Field(min_length=1, max_length=100)
+
+
+class TranscriptSegmentOut(BaseModel):
+    id: uuid.UUID
+    sequence: int
+    start_ms: int
+    end_ms: int
+    text: str
+    speaker_id: str
+    speaker_name: str | None
+    source: str
+    created_at: datetime
+
+
+class TranscriptSpeakerOut(BaseModel):
+    speaker_id: str
+    display_name: str | None
+    segment_count: int
+
+
+class TranscriptOut(BaseModel):
+    items: list[TranscriptSegmentOut]
+    speakers: list[TranscriptSpeakerOut]
+    total: int
+
+
+class SpeakerRenameIn(Strict):
+    display_name: str = Field(min_length=1, max_length=50)
+
+    @field_validator("display_name")
+    @classmethod
+    def _name_ok(cls, value: str) -> str:
+        cleaned = _plain_text(value, limit=50, field="the speaker name")
+        if not cleaned:
+            raise ValueError("the speaker name is empty")
+        return cleaned
+
+
+class SpeakerLabelOut(BaseModel):
+    speaker_id: str
+    display_name: str
+    updated_at: datetime
+
+
+class MinutesItemIn(Strict):
+    text: str = Field(min_length=1, max_length=500)
+    at_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    segment_id: uuid.UUID | None = None
+
+    @field_validator("text")
+    @classmethod
+    def _text_ok(cls, value: str) -> str:
+        cleaned = _plain_text(value, limit=500, field="the item text")
+        if not cleaned:
+            raise ValueError("the item text is empty")
+        return cleaned
+
+
+class MinutesDraftIn(Strict):
+    expected_revision: int | None = Field(default=None, ge=1)
+    minutes: str = Field(default="", max_length=20000)
+    key_questions: list[MinutesItemIn] = Field(default_factory=list, max_length=50)
+    highlights: list[MinutesItemIn] = Field(default_factory=list, max_length=50)
+
+
+class MinutesFinalizeIn(Strict):
+    expected_revision: int = Field(ge=1)
+
+
+class MinutesItemOut(BaseModel):
+    text: str
+    at_ms: int | None
+    segment_id: uuid.UUID | None
+
+
+class MinutesRevisionOut(BaseModel):
+    revision_no: int
+    status: str
+    immutable: bool
+    minutes: str
+    key_questions: list[MinutesItemOut]
+    highlights: list[MinutesItemOut]
+    created_by: uuid.UUID
+    created_by_name: str
+    created_at: datetime
+    finalized_at: datetime | None
+
+
+class MinutesOut(BaseModel):
+    provisional: MinutesRevisionOut | None
+    final: MinutesRevisionOut | None
+    revisions: list[MinutesRevisionOut]
+
+
+class AdvisorAskIn(Strict):
+    question: str = Field(min_length=1, max_length=2000)
+    input_kind: Literal["text", "asr"] = "text"
+
+    @field_validator("question")
+    @classmethod
+    def _question_ok(cls, value: str) -> str:
+        cleaned = _plain_text(value, limit=2000, field="the question")
+        if not cleaned:
+            raise ValueError("the question is empty")
+        return cleaned
+
+
+class AdvisorCitationOut(BaseModel):
+    segment_id: uuid.UUID
+    sequence: int
+    start_ms: int
+    end_ms: int
+    speaker_id: str
+    quote: str
+
+
+class AdvisorTurnOut(BaseModel):
+    id: uuid.UUID
+    question: str
+    answer: str
+    answerable: bool
+    citations: list[AdvisorCitationOut]
+    dropped_citations: int
+    input_kind: str
+    input_note: str | None
+    tts_available: bool
+    tts_fallback: str
+    label: str
+    model: str | None
+    created_at: datetime
+
+
+class AdvisorTurnsOut(BaseModel):
+    items: list[AdvisorTurnOut]
+    total: int

@@ -859,6 +859,28 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                     }
                 )
             )
+    elif mode in ("advisor", "advisor_bad_quote"):
+        def advisor_reply(body: dict) -> ModelReply:
+            # Quote the first real transcript segment the server sent; a bad mode proves the
+            # server drops citations that cannot be found verbatim.
+            root = ET.fromstring(f"<root>{body['messages'][0]['content']}</root>")
+            segment = next(root.iter("segment"))
+            quote = segment.text or ""
+            if mode == "advisor_bad_quote":
+                quote = "This sentence is not in the transcript."
+            return message_reply(
+                text=json.dumps(
+                    {
+                        "answerable": True,
+                        "answer": "下周按计划进行消融实验。",
+                        "citations": [
+                            {"segment_id": int(segment.get("n", "1")), "quote": quote}
+                        ],
+                    }
+                )
+            )
+
+        model.responder = advisor_reply
     else:
         raise ValueError(f"unknown model mode {mode}")
 

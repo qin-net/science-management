@@ -26,6 +26,7 @@
 | [008-p0-paper-summary.md](./008-p0-paper-summary.md) | P0.9：单篇文献的核心贡献总结 |
 | [009-p0-cockpit-reading-activity.md](./009-p0-cockpit-reading-activity.md) | 驾驶舱的阅读覆盖与 14 天活动 |
 | [010-p0-meetings.md](./010-p0-meetings.md) | 组会登记与倒计时 |
+| [meeting-recording.md](./meeting-recording.md) | P2/P3：同意后录音、发言人区分、实时纪要/重点标记与虚拟导师追问（MEET-07/08/09/12） |
 | [meeting-calendar-export.md](./meeting-calendar-export.md) | HOME-10：组会日历导出（RFC 5545） |
 | [meeting-experiment-charts.md](./meeting-experiment-charts.md) | P2：组会实验性能图与 Loss 曲线（MEET-04） |
 | [011-p0-annotation-ranges.md](./011-p0-annotation-ranges.md) | 块内区间批注 |

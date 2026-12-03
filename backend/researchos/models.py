@@ -1278,3 +1278,231 @@ class ExperimentProtocolVersion(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
     content: Mapped[dict] = mapped_column(JSONB)
+
+# --- Meeting recording, transcript, minutes and virtual advisor (MEET-07/08/09/12) -----------
+#
+# Audio is consent-gated and never leaves the deployment. Chunks are bounded and stored as
+# bytes in the database; no ASR/TTS provider is configured in this build (see meeting_recording).
+
+MAX_RECORDING_CHUNK_BYTES = 2 * 1024 * 1024
+MAX_RECORDING_CHUNKS = 200
+MAX_RECORDING_SESSION_BYTES = 64 * 1024 * 1024
+MAX_TRANSCRIPT_SEGMENTS = 5000
+MAX_MINUTES_ITEMS = 50
+MAX_MINUTES_REVISIONS = 100
+MAX_ADVISOR_TURNS = 200
+
+
+class MeetingConsent(Base):
+    """Who agreed to record which meeting, and when; revoking keeps the evidence row."""
+
+    __tablename__ = "meeting_consents"
+    __table_args__ = (
+        CheckConstraint(
+            "note IS NULL OR char_length(note) <= 200", name="ck_meeting_consent_note"
+        ),
+        Index(
+            "ix_meeting_consents_active", "meeting_id", "user_id",
+            unique=True, postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_meeting_consents_meeting_granted", "meeting_id", "granted_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    note: Mapped[str | None] = mapped_column(Text)
+    granted_at: Mapped[datetime] = timestamp()
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MeetingRecordingSession(Base):
+    __tablename__ = "meeting_recording_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('recording', 'stopped')", name="ck_meeting_recording_session_status"
+        ),
+        CheckConstraint("last_seq >= 0", name="ck_meeting_recording_session_last_seq"),
+        CheckConstraint("chunk_count >= 0", name="ck_meeting_recording_session_chunks"),
+        CheckConstraint("total_bytes >= 0", name="ck_meeting_recording_session_bytes"),
+        Index(
+            "ix_meeting_recording_sessions_active", "meeting_id",
+            unique=True, postgresql_where=text("status = 'recording'"),
+        ),
+        Index("ix_meeting_recording_sessions_meeting_started", "meeting_id", "started_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE"), index=True
+    )
+    consent_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meeting_consents.id", ondelete="CASCADE")
+    )
+    started_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(10))
+    last_seq: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    total_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    started_at: Mapped[datetime] = timestamp()
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MeetingRecordingChunk(Base):
+    __tablename__ = "meeting_recording_chunks"
+    __table_args__ = (
+        UniqueConstraint("session_id", "sequence", name="uq_meeting_chunk_sequence"),
+        UniqueConstraint("session_id", "idempotency_key", name="uq_meeting_chunk_idempotency"),
+        CheckConstraint(
+            f"size_bytes BETWEEN 1 AND {MAX_RECORDING_CHUNK_BYTES}",
+            name="ck_meeting_chunk_size",
+        ),
+        CheckConstraint("sequence >= 1", name="ck_meeting_chunk_sequence"),
+        Index("ix_meeting_recording_chunks_session_created", "session_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meeting_recording_sessions.id", ondelete="CASCADE"), index=True
+    )
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE")
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    sequence: Mapped[int] = mapped_column(Integer)
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = timestamp()
+
+
+class MeetingTranscriptSegment(Base):
+    __tablename__ = "meeting_transcript_segments"
+    __table_args__ = (
+        UniqueConstraint("meeting_id", "sequence", name="uq_meeting_transcript_sequence"),
+        CheckConstraint("sequence >= 1", name="ck_meeting_transcript_sequence"),
+        CheckConstraint("start_ms >= 0", name="ck_meeting_transcript_start"),
+        CheckConstraint("end_ms >= start_ms", name="ck_meeting_transcript_range"),
+        CheckConstraint(
+            "char_length(text) between 1 and 2000", name="ck_meeting_transcript_text"
+        ),
+        CheckConstraint(
+            "source IN ('browser_speech', 'manual')", name="ck_meeting_transcript_source"
+        ),
+        Index("ix_meeting_transcript_meeting_start", "meeting_id", "start_ms", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE"), index=True
+    )
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("meeting_recording_sessions.id", ondelete="SET NULL")
+    )
+    sequence: Mapped[int] = mapped_column(Integer)
+    start_ms: Mapped[int] = mapped_column(Integer)
+    end_ms: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    speaker_id: Mapped[str] = mapped_column(String(20))
+    source: Mapped[str] = mapped_column(String(20))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class MeetingSpeakerLabel(Base):
+    """A manual, reversible mapping from an anonymous speaker id to a display name."""
+
+    __tablename__ = "meeting_speaker_labels"
+    __table_args__ = (
+        UniqueConstraint("meeting_id", "speaker_id", name="uq_meeting_speaker_label"),
+        CheckConstraint(
+            "char_length(display_name) between 1 and 50", name="ck_meeting_speaker_name"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE"), index=True
+    )
+    speaker_id: Mapped[str] = mapped_column(String(20))
+    display_name: Mapped[str] = mapped_column(String(50))
+    updated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class MeetingMinutesRevision(Base):
+    __tablename__ = "meeting_minutes_revisions"
+    __table_args__ = (
+        UniqueConstraint("meeting_id", "revision_no", name="uq_meeting_minutes_revision"),
+        CheckConstraint("revision_no >= 1", name="ck_meeting_minutes_revision_no"),
+        CheckConstraint(
+            "status IN ('provisional', 'final')", name="ck_meeting_minutes_status"
+        ),
+        CheckConstraint(
+            "char_length(minutes) <= 20000", name="ck_meeting_minutes_text"
+        ),
+        Index("ix_meeting_minutes_meeting_revision", "meeting_id", "revision_no"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE"), index=True
+    )
+    revision_no: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12))
+    minutes: Mapped[str] = mapped_column(Text, default="")
+    key_questions: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    highlights: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MeetingAdvisorTurn(Base):
+    __tablename__ = "meeting_advisor_turns"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(question) between 1 and 2000", name="ck_meeting_advisor_question"
+        ),
+        CheckConstraint(
+            "char_length(answer) between 1 and 8000", name="ck_meeting_advisor_answer"
+        ),
+        CheckConstraint("input_kind IN ('text', 'asr')", name="ck_meeting_advisor_input_kind"),
+        CheckConstraint("dropped_citations >= 0", name="ck_meeting_advisor_dropped"),
+        Index("ix_meeting_advisor_meeting_created", "meeting_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE"), index=True
+    )
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("meeting_recording_sessions.id", ondelete="SET NULL")
+    )
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    answerable: Mapped[bool] = mapped_column(Boolean)
+    citations: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    input_kind: Mapped[str] = mapped_column(String(8))
+    tts_available: Mapped[bool] = mapped_column(Boolean, default=False)
+    tts_fallback: Mapped[str] = mapped_column(String(20), default="browser")
+    dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str | None] = mapped_column(String(64))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()

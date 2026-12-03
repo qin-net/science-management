@@ -2,6 +2,7 @@
 
 import { type FormEvent, useState } from "react";
 
+import { MeetingRecordingPanel } from "@/components/MeetingRecordingPanel";
 import { ErrorNotice, formatTime, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 import { meetingZoneLabel, toMeetingLocalInput } from "@/lib/meetingTime";
@@ -141,6 +142,7 @@ function MeetingRow({
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
   const [moving, setMoving] = useState<{ id: string; local: string } | null>(null);
+  const [recordingOpen, setRecordingOpen] = useState(false);
   const url = `/projects/${projectId}/meetings/${meeting.id}`;
   const zone = meeting.timezone;
   const next = meeting.occurrences[0];
@@ -271,6 +273,16 @@ function MeetingRow({
               </li>)}
             </ul>
           </details>}
+          <details onToggle={(event) => setRecordingOpen(event.currentTarget.open)}>
+            <summary>录音、转写、纪要与虚拟导师</summary>
+            {recordingOpen && (
+              <MeetingRecordingPanel
+                projectId={projectId}
+                meetingId={meeting.id}
+                canWrite={meeting.editable}
+              />
+            )}
+          </details>
         </>
       )}
       {error && <ErrorNotice error={error} />}

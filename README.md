@@ -122,13 +122,17 @@ data/       本地数据库与上传文件（不入库）
 
 执行 `uv sync --directory backend --locked --extra paperqa`，启用 `PAPERQA_ENABLED=true`，并继续使用现有 Anthropic Messages 网关设置。需要同时启用私有全文检索时，安装时一并加上 `--extra semantic`。用 `uv run --directory backend --no-sync` 启动已安装的环境，避免默认同步移除可选依赖。PaperQA2 使用项目范围内的原文，在生成回答时调用同一个已配置网关。所选全文段落、阅读器选区及追问仍使用版本化证据。[Spec 045](specs/045-p0-paperqa-adapter.md)
 
+## 组会录音、转写、纪要与虚拟导师
+
+项目页每个组会条目可展开「录音、转写、纪要与虚拟导师」。先由成员记录同意（谁、何时、哪场组会），同意可撤销；撤销后停止自己的录音会话并阻止新建。录音会话支持开始/停止、分片上传（2 MiB/段，200 段/会话，64 MiB/会话）、幂等键防重复上传，以及断线后按 `next_sequence` 续传。**服务器没有接入 ASR/TTS**：状态明确显示不可用，音频只保存在本项目数据库，不发送到外部。转写片段来自浏览器语音识别（回退）或人工录入，先使用匿名编号，成员可手动对应姓名并撤销。临时纪要可增量保存，最终修订不可变；关键问题和重点标记的时间点必须落在转写片段内。虚拟导师只依据本场转写回答，引用必须逐字回查，固定显示「虚拟导师，非真实导师」，服务器 TTS 不可用时使用浏览器语音合成（回退）。权限与限制见 [specs/meeting-recording](specs/meeting-recording.md)。
+
 ## 已知限制
 
 - 笔记在工作区内不分私有；删除文献会连带删除其笔记，没有回收站（specs/003 7.3）。
 - PDFium 新解析可在画布拖过同一行的字，再点「批注所选文字」。既有解析可手动重解析补充字符框。没有字级坐标时，从左栏选择文字并保留块或页级定位。[PDF 选区规格](specs/043-p0-pdf-annotation-geometry.md)
 - 任务的「逾期」按服务器 UTC 日期算，东八区早上 8 点前仍是前一天；看板支持拖拽和状态菜单，每页 50 条，列计数覆盖整个项目（specs/004 第 8 节）。
 - 首页总览只有计数，没有进度百分比（D-019）；「有笔记的文献」不等于读过，最近 14 天活动按 UTC 日期、含解析的系统事件（specs/009，D-022）；按工作区汇总，项目数以数百为限，没有分页也没有做性能测量（specs/005 7.3）。
-- 组会（specs/010，D-023）：时间按带时区的绝对时刻存，页面按浏览器时区显示；首页倒计时只在加载时由服务端算一次，不会自动走；没有提醒通知、重复组会、日历导入导出，没有录音纪要；夏令时切换日没有专门测试。
+- 组会（specs/010，D-023）：时间按带时区的绝对时刻存，页面按浏览器时区显示；首页倒计时只在加载时由服务端算一次，不会自动走；没有提醒通知；夏令时切换日没有专门测试。组会录音、转写与虚拟导师见 [specs/meeting-recording](specs/meeting-recording.md)：必须先记录同意，服务器 ASR/TTS 明确不可用（不接 FunASR/CosyVoice，音频不发送外部），分片有大小/数量上限；浏览器语音识别/合成只作明确标注的回退，转写片段不得冒充实测结果。
 - 在项目页选择「参考文献样式」，再点「导出参考文献」。格式化文本需要 API 环境有 [Pandoc 3.14](https://github.com/jgm/pandoc/releases/tag/3.14)，可将 `PANDOC_BINARY` 设为其绝对路径。样式来自 [Citation Style Language](https://citationstyles.org/)，由服务器本地执行。BibTeX 与 RIS 不依赖 Pandoc。引用键和兼容性验收见 [specs/006](specs/006-p0-citation-export.md)。
 - 在写作工作区打开已保存版本后可导出 DOCX、PDF 或 TEX。PDF 需要 API 环境提供 TeX Live XeLaTeX、xeCJK 与 Noto Serif CJK SC。可在 `MANUSCRIPT_XELATEX_BINARY` 指定可执行文件，或者留空关闭 PDF。DOCX 与 TEX 可独立下载。各格式和运行边界见[稿件导出规格](specs/manuscript-export-contract.md)。
 - 合成 PDF 已通过真实 DeepSeek 网关验证项目问答和阅读器选区两轮问答。总结的真实模型记录见 specs/008 §7.4。长文召回的试验范围见 specs/044 §7。官方地址直连和真实网关错误仍待验证。服务端验证引用来源，引用是否支持结论需核对原文。每用户每分钟 5 次、每日 50 次与单次 12 万字符为暂定值（specs/007 §7.3、§9，D-021）。
