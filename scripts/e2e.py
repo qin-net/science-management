@@ -500,6 +500,27 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                 }
             )
         )
+    elif mode == "multi_round":
+        def multi_round_reply(body: dict) -> ModelReply:
+            # LIT-09 sends one model call per round. The first round has no planned queries,
+            # so counting them tells the fake which round it is answering.
+            content = body["messages"][0]["content"]
+            if content.count("<query>") == 0:
+                texts = ["transformer long sequence attention", "self attention complexity"]
+            else:
+                texts = ["transformer long sequence survey"]
+            return message_reply(
+                text=json.dumps(
+                    {
+                        "queries": [
+                            {"text": text, "rationale": "浏览器用例的子查询"}
+                            for text in texts
+                        ]
+                    }
+                )
+            )
+
+        model.responder = multi_round_reply
     elif mode in ("memory", "memory_hostile"):
         mark = HOSTILE if mode == "memory_hostile" else ""
         model.default = message_reply(

@@ -33,7 +33,7 @@
 | LIT-06 | DBLP | P1 | 进行中 | 远端离线与 Chromium 已验证检索和雷达选择、DBLP 原页及年份限制；真实 DBLP 联机验收待补。 |
 | LIT-07 | IEEE/ACM | P2 | 进行中 | IEEE Xplore Metadata API（需 `IEEE_API_KEY`，缺失时显式 `unavailable` / `ieee_api_key_missing` 且不发请求）与 ACM Digital Library 的 Crossref `10.1145` 视图已实现，见 [规格](./ieee-acm-sources.md)；静态检查通过，后端假 HTTP 用例与 Chromium 验收待补，远端验收待补。 |
 | LIT-08 | 自然语言检索 | P0 | 完成 | `specs/016` 第 7 节：一句话描述解析成主题、领域、年份与中英文关键词，原描述与解析存为检索记录；点关键词走三源检索；真实模型实测一次。限制：领域不过滤、不跨关键词合并（D-029） |
-| LIT-09 | 研究问题驱动多轮检索 | P1 | 进行中 | specs/020、037：后台多轮 PDF 补查、可选一次 Crossref 公开检索、证据报告与独立阅读线索；specs/038：项目页分析历史分页与空/错误状态；未做更多来源、自动导入、LangGraph 或真实模型选工具质量评估 |
+| LIT-09 | 研究问题驱动多轮检索 | P1 | 进行中 | specs/multi-round-search：研究问题驱动的有界多轮子查询、跨轮 DOI/外部标识去重与查询出处、逐轮来源状态、停止原因与确定性关键词回退；本地静态检查（compileall、check_requirements、tsc）通过，pytest/Playwright 用例已编写但未在本地运行，远端验收待补。此前 specs/020、037、038 的背景补查与历史状态另计 |
 | LIT-10 | 去重、相关性及质量筛选 | P0 | 完成 | DOI/arXiv ID 去重、标题提示、分来源被引数和筛选。本地 E5 与逐次授权的远端 BGE-M3 可用于公开结果重排，失败时回退到来源融合。中英文实测和质量边界见 specs/040。 |
 | LIT-11 | 引用/被引网络 | P1 | 进行中 | OpenAlex 一跳双向网络和年份展开见 [引文网络规格](./citation-network.md)。 |
 | LIT-12 | 同作者、同方法与关键论文 | P1 | 进行中 | OpenAlex 同作者（按作者 ID）、同主题高被引与关键参考文献三组按需推荐，合并去重理由并显示截断；本地契约与浏览器用例已写入，远端验收待补，见 [相关研究规格](./related-research.md)。 |

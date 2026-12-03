@@ -263,6 +263,16 @@ class PublicSearchIn(SearchIn):
     remote_semantic: StrictBool = False
 
 
+class MultiRoundSearchIn(Strict):
+    """A research question turned into bounded rounds of sub-queries (LIT-09)."""
+
+    question: str = Field(min_length=1, max_length=500)
+    sources: list[str] | None = None
+    language: Literal["zh", "en"] = "zh"
+    max_rounds: int = Field(default=2, ge=1, le=4)
+    max_results: int = Field(default=20, ge=1, le=50)
+
+
 class ImportIn(Strict):
     doi: str | None = Field(default=None, max_length=255)
     arxiv_id: str | None = Field(default=None, max_length=200)

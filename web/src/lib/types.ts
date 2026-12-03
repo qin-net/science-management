@@ -271,6 +271,59 @@ export type SearchResponse = {
   results: SearchResult[];
 };
 
+/** LIT-09: research-question-driven multi-round retrieval. */
+export type MultiRoundStopReason = "max_rounds" | "no_new_results" | "model_fallback";
+
+export type MultiRoundQuery = {
+  query: string;
+  rationale: string;
+  status: "results" | "no_match" | "partial" | "all_failed";
+  result_count: number;
+  new_count: number;
+  sources: Partial<Record<SourceName, SourceReport>>;
+};
+
+export type MultiRoundRound = {
+  round: number;
+  new_count: number;
+  queries: MultiRoundQuery[];
+};
+
+export type MultiRoundProvenance = {
+  round: number;
+  query: string;
+  sources: SourceName[];
+};
+
+export type MultiRoundResult = Omit<SearchResult, "relevance"> & {
+  provenance_queries: MultiRoundProvenance[];
+  why: string;
+};
+
+export type MultiRoundSourceError = {
+  round: number;
+  query: string;
+  source: SourceName;
+  status: SourceStatus;
+  message: string | null;
+  reason?: string;
+};
+
+export type MultiRoundResponse = {
+  mode: "model" | "keyword_fallback";
+  fallback_reason: string | null;
+  stop_reason: MultiRoundStopReason;
+  question: string;
+  language: "zh" | "en";
+  max_rounds: number;
+  max_results: number;
+  truncated: boolean;
+  total_queries: number;
+  rounds: MultiRoundRound[];
+  source_errors: MultiRoundSourceError[];
+  results: MultiRoundResult[];
+};
+
 export type NoteKind = "project" | "paper" | "annotation";
 export type NoteBodyFormat = "plain" | "markdown";
 

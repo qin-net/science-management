@@ -11,6 +11,7 @@ import { ProjectMemoryPanel } from "@/components/ProjectMemory";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
+import { MultiRoundSearch } from "@/components/MultiRoundSearch";
 import { MultiSummaryPanel } from "@/components/MultiSummaryPanel";
 import { Notes } from "@/components/Notes";
 import { ExperimentRuns } from "@/components/ExperimentRuns";
@@ -192,13 +193,16 @@ function Papers({
   return (
     <>
     {writable && (
-      <LiteratureSearch
-        projectId={project.id}
-        onImported={async () => {
-          await papers.reload();
-          onPapersChanged();
-        }}
-      />
+      <>
+        <LiteratureSearch
+          projectId={project.id}
+          onImported={async () => {
+            await papers.reload();
+            onPapersChanged();
+          }}
+        />
+        <MultiRoundSearch projectId={project.id} />
+      </>
     )}
     <section className="panel" id="project-papers">
       <div className="row-between">
