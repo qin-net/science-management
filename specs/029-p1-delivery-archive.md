@@ -8,6 +8,12 @@ EXTRA-10 的组会路径：只有活跃项目 member 可归档完整组会成果
 
 `0024` 将 ZIP 字节、SHA-256、写入者与时间存入 PostgreSQL，一对一关联周报版本，小文件随事务保存。`GET/POST /projects/{project}/weekly-report/archive` 与 `GET /archive/file` 沿用周报范围，且要求指定版本；空归档 404 `delivery_archive_missing`。最大请求 2 MiB；内部只接受固定三个不同文件名，TXT ≤128 KiB、manifest ≤16 KiB、PPTX ≤1 MiB。验证 ZIP 清单、周报身份、事件范围、文件字节哈希及 TXT 与服务端原版本完全相同；PPTX 是成员提供的附件，不承诺验证其语义或对其进行服务端渲染。下载始终以私有附件提供。
 
+### 带任务排期的成果包 v2
+
+版本 1 的三个文件及现有归档下载继续使用原字节。选用任务排期时，版本 2 增加 `gantt-snapshot.json`，上限 384 KiB，仍沿用 2 MiB 请求上限和另外三个文件的原有限制。项目读者使用同一周报范围与版号访问 `GET /archive/schedule` 获取服务端规范化 JSON。浏览器把原始 JSON 和依据它渲染的可编辑 PPTX 写入成果包。
+
+归档 POST 重查写权限和周报版本，按相同项目任务采样规则生成 JSON 并逐字节核对。排期变化或快照与服务端不符时返回 409 `delivery_schedule_changed`，需重新采集。归档存入快照、文件哈希与服务端核对时间 `archive_verified_at`，并将 PPTX 标记为 `client_attachment`。客户端不能预填这两个字段。归档以写入时的 ZIP 为准，下载时无需重查任务。
+
 ## 测试和限制
 
 验证权限、源版本、限制、损坏清单、重复保存、历史下载；页面展示归档状态。这个切片不做通用附件库、不支持替换、不提供归档清理界面。

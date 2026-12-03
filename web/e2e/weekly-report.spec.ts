@@ -90,14 +90,18 @@ test("S025 previews real project activity and opens and downloads an immutable r
   expect(indexedFile.suggestedFilename()).toBe(fileFromServer.suggestedFilename());
   expect(await readFile((await indexedFile.path())!)).toEqual(await readFile((await fileFromServer.path())!));
 
+  const scheduleTasks: { id: string; version: number }[] = [];
   for (const data of [
     { title: "Calibration across window", start_date: "1970-01-01", due_date: saved.period.end },
     { title: "Deadline only control", due_date: saved.period.end },
     { title: "Outside validation", start_date: "1970-01-01" },
   ]) {
-    expect((await page.request.post(`/api/v1${project}/tasks`, { data })).status()).toBe(201);
+    const result = await page.request.post(`/api/v1${project}/tasks`, { data });
+    expect(result.status()).toBe(201);
+    scheduleTasks.push(await result.json());
   }
-  await report.getByRole("checkbox", { name: "在 PPTX 中附带导出时的任务排期" }).check();
+  const scheduleOption = report.getByRole("checkbox", { name: "在组会 PPTX 和成果包中附带任务排期" });
+  await scheduleOption.check();
   const scheduledPresentation = page.waitForEvent("download");
   await report.getByRole("button", { name: "导出组会 PPTX" }).click();
   const scheduledPptx = await scheduledPresentation;
@@ -111,9 +115,42 @@ test("S025 previews real project activity and opens and downloads an immutable r
   const repeated = await repeatedArchive;
   expect(await readFile((await repeated.path())!)).toEqual(await readFile((await fileFromServer.path())!));
 
+  await report.getByRole("button", { name: "返回当前版" }).click();
+  await expect(report.getByRole("heading", { name: "周报第 2 版" })).toBeVisible();
+  await scheduleOption.check();
+  const liveBundle = page.waitForEvent("download");
+  await report.getByRole("button", { name: "下载成果包 ZIP" }).click();
+  expect((await (await liveBundle).path())!).toBeTruthy();
+  await report.getByRole("button", { name: "归档完整成果包" }).click();
+  const archivedSchedule = page.waitForEvent("download");
+  await report.getByRole("link", { name: "下载已归档成果包" }).click();
+  const frozen = await archivedSchedule;
+  expect(frozen.suggestedFilename()).toMatch(/-v2\.zip$/);
+  const latestUrl = new URL(savedUrl);
+  latestUrl.searchParams.set("version", "2");
+  const latestReport = await (await page.request.get(latestUrl.toString())).json();
+  execFileSync(process.env.E2E_PYTHON ?? "python3", [
+    path.resolve(process.cwd(), "../scripts/check_delivery_bundle.py"),
+    (await frozen.path())!, project.split("/").at(-1)!, latestReport.id, "schedule-archived",
+  ]);
+
+  const [task] = scheduleTasks;
+  const changed = await page.request.patch(`/api/v1${project}/tasks/${task.id}`, {
+    data: { expected_version: task.version, title: "Rescheduled after archive" },
+  });
+  expect(changed.status()).toBe(200);
+  const afterTaskEdit = page.waitForEvent("download");
+  await report.getByRole("link", { name: "下载已归档成果包" }).click();
+  expect(await readFile((await (await afterTaskEdit).path())!)).toEqual(await readFile((await frozen.path())!));
+
+  await report.getByRole("spinbutton", { name: "历史版号" }).fill("1");
+  await report.getByRole("button", { name: "打开历史周报" }).click();
+  await expect(report.getByRole("heading", { name: "周报第 1 版" })).toBeVisible();
+  await scheduleOption.check();
   await page.route("**/tasks?limit=200", (route) => route.fulfill({ status: 503 }));
   await report.getByRole("button", { name: "导出组会 PPTX" }).click();
   await expect(report.getByRole("alert")).toContainText("无法读取项目任务");
+  await scheduleOption.uncheck();
 
   await page.route("**/weekly-report/file?*version=1", (route) => route.fulfill({ status: 503 }));
   await checkBundle(true);

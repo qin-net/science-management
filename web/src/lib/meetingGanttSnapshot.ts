@@ -67,3 +67,9 @@ export function buildMeetingGanttSnapshot(input: SnapshotInput) {
 }
 
 export type MeetingGanttSnapshot = ReturnType<typeof buildMeetingGanttSnapshot>;
+
+export type MeetingGanttArchiveSnapshot = Omit<MeetingGanttSnapshot, "generatedAt"> & {
+  schemaVersion: 1;
+  projectId: string;
+  sourceUpdatedAt: string;
+};

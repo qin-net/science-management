@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 
+import type { MeetingGanttArchiveSnapshot } from "./meetingGanttSnapshot";
 import { buildMeetingPptx, type MeetingReport } from "./meetingPptx";
 
 type Failure = { path: string; code: "report_text_unavailable" | "presentation_generation_failed" };
@@ -9,13 +10,22 @@ async function checksum(file: Blob) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function buildDeliveryBundle({ report, projectId, getText, label }: {
+export async function buildDeliveryBundle({ report, projectId, getText, label, scheduleFile }: {
   report: MeetingReport & { id: string };
   projectId: string;
   getText: () => Promise<Blob>;
   label: (kind: string) => string;
+  scheduleFile?: Blob;
 }) {
   if (!globalThis.crypto?.subtle) throw new Error("SHA-256 is unavailable in this browser context");
+  const schedule: MeetingGanttArchiveSnapshot | undefined = scheduleFile
+    ? JSON.parse(await scheduleFile.text())
+    : undefined;
+  if (scheduleFile && (!schedule || schedule.schemaVersion !== 1 || schedule.projectId !== projectId ||
+    schedule.reportId !== report.id || schedule.reportVersion !== report.version ||
+    schedule.window?.start !== report.period.start || schedule.window.due !== report.period.end)) {
+    throw new Error("The task schedule belongs to a different project or weekly report version.");
+  }
   const zip = new JSZip();
   const artifacts: { path: string; bytes: number; sha256: string }[] = [];
   const failures: Failure[] = [];
@@ -35,14 +45,21 @@ export async function buildDeliveryBundle({ report, projectId, getText, label }:
 
   await include("weekly-report.txt", "report_text_unavailable", getText);
   await include("meeting.pptx", "presentation_generation_failed", async () => {
-    const bytes = await buildMeetingPptx(report, label).write({ outputType: "arraybuffer", compression: true });
+    const bytes = await buildMeetingPptx(report, label, schedule)
+      .write({ outputType: "arraybuffer", compression: true });
     if (!(bytes instanceof ArrayBuffer)) throw new Error("invalid PPTX output type");
     return new Blob([bytes]);
   });
   if (!artifacts.length) throw new Error("No deliverable could be generated");
+  if (scheduleFile) {
+    artifacts.push({
+      path: "gantt-snapshot.json", bytes: scheduleFile.size, sha256: await checksum(scheduleFile),
+    });
+    zip.file("gantt-snapshot.json", scheduleFile);
+  }
   const complete = failures.length === 0;
   zip.file("manifest.json", JSON.stringify({
-    schema_version: 1,
+    schema_version: scheduleFile ? 2 : 1,
     complete,
     input: {
       project_id: projectId,
@@ -52,7 +69,10 @@ export async function buildDeliveryBundle({ report, projectId, getText, label }:
       source_count: report.sources.length,
       sources_truncated: report.truncated,
     },
-    tools: { report_text: "weekly-report-v1", template: "meeting-v1", pptxgenjs: "4.0.1", jszip: "3.10.2" },
+    tools: {
+      report_text: "weekly-report-v1", template: scheduleFile ? "meeting-gantt-v2" : "meeting-v1",
+      pptxgenjs: "4.0.1", jszip: "3.10.2",
+    },
     artifacts,
     failures,
   }, null, 2));

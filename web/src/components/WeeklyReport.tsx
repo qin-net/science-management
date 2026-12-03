@@ -105,8 +105,15 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
         await downloadMeetingPptx(saved, label, snapshot);
       } else {
         const { buildDeliveryBundle, downloadDeliveryBundle } = await import("@/lib/deliveryBundle");
+        const scheduleFile = includeSchedule
+          ? await fetchFile(archiveUrl.replace("/archive?", "/archive/schedule?")).catch(() => null)
+          : undefined;
+        if (scheduleFile === null) {
+          setExportError("无法读取项目任务。请重试，或取消附带排期后单独导出周报。");
+          return;
+        }
         const result = await buildDeliveryBundle({
-          projectId, report: saved, label,
+          projectId, report: saved, label, scheduleFile: scheduleFile?.blob,
           getText: async () => (await fetchFile(fileUrl)).blob,
         });
         if (kind === "archive") {
@@ -124,6 +131,10 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
     } catch (failure) {
       if (kind === "archive" && failure instanceof ApiFailure && failure.code === "delivery_archive_exists") {
         await archive.reload();
+        return;
+      }
+      if (failure instanceof ApiFailure && failure.code === "delivery_schedule_changed") {
+        setExportError("归档前任务排期发生了变化。请重试以采集最新排期。");
         return;
       }
       setExportError(failure instanceof ApiFailure && failure.status === 404
@@ -145,7 +156,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
     <label className="row">
       <input type="checkbox" checked={includeSchedule} disabled={exporting !== null}
         onChange={(event) => setIncludeSchedule(event.target.checked)} />
-      在 PPTX 中附带导出时的任务排期
+      在组会 PPTX 和成果包中附带任务排期
     </label>
     <button type="button" disabled={exporting !== null} onClick={() => void exportReport("deck")}>
       {exporting === "deck" ? "正在导出组会 PPTX" : "导出组会 PPTX"}

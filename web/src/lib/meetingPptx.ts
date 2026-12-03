@@ -1,5 +1,5 @@
 import PptxGenJS from "pptxgenjs";
-import type { MeetingGanttSnapshot } from "./meetingGanttSnapshot";
+import type { MeetingGanttArchiveSnapshot, MeetingGanttSnapshot } from "./meetingGanttSnapshot";
 import { addDays, daysBetween, shortDate } from "./taskDates";
 import { STATUS_LABELS } from "./taskLabels";
 
@@ -58,15 +58,19 @@ function pages(value: string): string[] {
 }
 
 type AddSlide = (heading: string, content?: string) => ReturnType<PptxGenJS["addSlide"]>;
+type Schedule = MeetingGanttSnapshot | MeetingGanttArchiveSnapshot;
 
-function addGanttSlides(pptx: PptxGenJS, slide: AddSlide, snapshot: MeetingGanttSnapshot) {
+function addGanttSlides(pptx: PptxGenJS, slide: AddSlide, snapshot: Schedule) {
   const { window, scheduled, undated, outsideWindow, omittedTaskCount } = snapshot;
   const days = daysBetween(window.start, window.due) + 1;
   const columnX = 4.15;
   const dayWidth = 8.3 / days;
   const pages = Math.max(1, Math.ceil(scheduled.length / GANTT_ROWS));
   const base = { fontFace: FONT, lang: "zh-CN", margin: 0 };
-  const provenance = `排期快照 · 采集于 ${snapshot.generatedAt} · 周报 ID ${snapshot.reportId} · 版本 ${snapshot.reportVersion}`;
+  const timestamp = "generatedAt" in snapshot
+    ? `采集于 ${snapshot.generatedAt}`
+    : `来源更新于 ${snapshot.sourceUpdatedAt}`;
+  const provenance = `排期快照 · ${timestamp} · 周报 ID ${snapshot.reportId} · 版本 ${snapshot.reportVersion}`;
   const summary = [
     `区间内 ${scheduled.length} 项`,
     `未排期 ${undated.length} 项`,
@@ -114,7 +118,7 @@ function addGanttSlides(pptx: PptxGenJS, slide: AddSlide, snapshot: MeetingGantt
         ...base, x: 0.85, y: 2.15, w: 11.6, h: 0.4, fontSize: 16, color: "182842",
       });
     }
-    item.addText(`任务采集于 ${snapshot.generatedAt.replace("T", " ").slice(0, 16)} UTC`, {
+    item.addText(`任务排期${timestamp.replace("T", " ").replace(/:\d{2}(\.\d+)?Z$/, " UTC")}`, {
       ...base, x: 0.85, y: 6.59, w: 11.6, h: 0.23, fontSize: 10, color: "405575",
     });
     item.addNotes([provenance, ...items.map((task) =>
@@ -129,7 +133,7 @@ function addGanttSlides(pptx: PptxGenJS, slide: AddSlide, snapshot: MeetingGantt
 }
 
 export function buildMeetingPptx(
-  report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: MeetingGanttSnapshot,
+  report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: Schedule,
 ) {
   if (schedule && (schedule.reportId !== report.id || schedule.reportVersion !== report.version ||
     schedule.window.start !== report.period.start || schedule.window.due !== report.period.end)) {
