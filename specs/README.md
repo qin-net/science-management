@@ -75,6 +75,7 @@
 | [047-p1-experiment-design.md](./047-p1-experiment-design.md) | P1：单篇文献的实验设计分析（READ-13） |
 | [047-p1-reproducibility-guide.md](./047-p1-reproducibility-guide.md) | P1：单篇文献的复现指南、逐字引用校验与缺失信息清单（READ-17） |
 | [home-next-steps.md](./home-next-steps.md) | HOME-09：首页规则派生的下一步科研建议 |
+| [research-pulse.md](./research-pulse.md) | HOME-13：工作区 Research Pulse 确定性风险信号、可选 AI 解释与会话内反馈 |
 | [047-p2-mock-review-committee.md](./047-p2-mock-review-committee.md) | P2 模拟审稿委员会（WRITE-12） |
 | [047-p3-tensor-formula.md](./047-p3-tensor-formula.md) | P3：单篇文献的张量维度与公式推导（READ-20） |
 | [auto-survey.md](./auto-survey.md) | P1 基于选定已解析文献的自动综述与证据核对（LIT-13） |

@@ -630,6 +630,15 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
             return message_reply(text=json.dumps(payload))
 
         model.responder = daily_reply
+    elif mode == "pulse":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "explanation": "记录集中出现，可能与当前研究安排有关，仍需人工核实。",
+                },
+                ensure_ascii=False,
+            )
+        )
     elif mode in ("repro", "repro_hostile"):
         mark = HOSTILE if mode == "repro_hostile" else ""
         model.default = message_reply(
