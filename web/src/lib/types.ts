@@ -602,6 +602,29 @@ export type DailyReport = {
   } | null;
 };
 
+export type ExperimentDesignItem = {
+  text: string;
+  inferred: boolean;
+  evidence: Evidence[];
+};
+
+export type ExperimentDesign = {
+  version_id: string;
+  parse_job_id: string | null;
+  generated_at: string;
+  baselines: ExperimentDesignItem[];
+  datasets: ExperimentDesignItem[];
+  metrics: ExperimentDesignItem[];
+  ablations: ExperimentDesignItem[];
+  conditions: ExperimentDesignItem[];
+  limitations: ExperimentDesignItem[];
+  dropped_items: number;
+  dropped_quotes: number;
+  dropped_citations: number;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};
+
 export type TaskDraft = {
   title: string;
   description: string;

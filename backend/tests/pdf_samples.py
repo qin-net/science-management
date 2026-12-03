@@ -68,6 +68,27 @@ def pdf_with_late_fact(fact: str = FACT) -> bytes:
     return bytes(pdf.output())
 
 
+def experiment_design_pdf() -> bytes:
+    """One line per experimental-design category, plus an unrelated page two."""
+    lines = [
+        "Baseline: ResNet-50.",
+        "Dataset: ImageNet-1K.",
+        "Metric: top-1 accuracy.",
+        "Ablation: remove the gate.",
+        "Settings: batch 256, 100 epochs.",
+        "Limitation: one dataset only.",
+    ]
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=12)
+    pdf.add_page()
+    for index, line in enumerate(lines):
+        pdf.text(40, 90 + index * 26, line)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=6)
+    pdf.text(60, 100, uuid.uuid4().hex)
+    return bytes(pdf.output())
+
+
 def outline_pdf() -> bytes:
     reader = PdfReader(io.BytesIO(text_pdf(pages=3)))
     writer = PdfWriter()

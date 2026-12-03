@@ -112,6 +112,54 @@ def _markup(reply: Reply, source: str) -> Reply:
 
 HOSTILE = "<img src=x onerror=window.__pwned=1>"
 
+EXPERIMENT_CATEGORIES = (
+    "baselines",
+    "datasets",
+    "metrics",
+    "ablations",
+    "conditions",
+    "limitations",
+)
+EXPERIMENT_KEYWORDS = {
+    "baselines": "baseline",
+    "datasets": "dataset",
+    "metrics": "metric",
+    "ablations": "ablation",
+    "conditions": "settings",
+    "limitations": "limitation",
+}
+
+
+def experiment_design_reply(body: dict) -> ModelReply:
+    """Copy an exact quote out of the block that names each category, as the real model must."""
+    out: dict[str, list[dict]] = {name: [] for name in EXPERIMENT_CATEGORIES}
+    content = body["messages"][0]["content"]
+    try:
+        root = ET.fromstring(f"<root>{content}</root>")
+    except ET.ParseError:
+        return message_reply(text=json.dumps(out))
+    blocks = [(element.get("n"), element.text or "") for element in root.iter("block")]
+    for category, keyword in EXPERIMENT_KEYWORDS.items():
+        for number, text in blocks:
+            if number and keyword in text.lower():
+                out[category].append(
+                    {
+                        "text": text,
+                        "inferred": False,
+                        "evidence": [{"block_number": int(number), "quote": text}],
+                    }
+                )
+                break
+    if out["conditions"]:
+        out["conditions"].append(
+            {
+                "text": "推断：实验可能只用了一张 GPU。",
+                "inferred": True,
+                "evidence": [],
+            }
+        )
+    return message_reply(text=json.dumps(out))
+
 
 def echo_glossary(body: dict) -> ModelReply:
     """Translate block 1 as the glossary targets it was sent, so the browser can see them."""
@@ -314,6 +362,8 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         model.default = message_reply(
             text=json.dumps({"author_stated": [], "model_inferred": []})
         )
+    elif mode == "experiment_design":
+        model.responder = experiment_design_reply
     elif mode == "motivation_empty":
         model.default = message_reply(
             text=json.dumps({"author_statements": [], "interpretations": []})
@@ -455,6 +505,7 @@ def write_fixtures() -> None:
         "late-fact.pdf": pdf_samples.pdf_with_late_fact(),
         "unicode-range.pdf": pdf_samples.unicode_annotation_pdf(),
         "figures.pdf": pdf_samples.figure_pdf(),
+        "experiment.pdf": pdf_samples.experiment_design_pdf(),
         "outline.pdf": pdf_samples.outline_pdf(),
         "rotate-0.pdf": pdf_samples.transformed_pdf(),
         "rotate-90.pdf": pdf_samples.transformed_pdf(rotate=90),
