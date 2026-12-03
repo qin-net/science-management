@@ -30,8 +30,12 @@ from tests.test_ask import (
     calls_in_db,
     parsed_paper,
     sent_blocks,
-    sent_question,
 )
+
+
+def sent_question(model_api, index: int = 0) -> str:
+    content = model_api.calls[index].body["messages"][0]["content"]
+    return content.split("<question>", 1)[1].split("</question>", 1)[0]
 
 
 def generate(account: Account, project_id: str, paper_id: str, **body):
@@ -41,6 +45,7 @@ def generate(account: Account, project_id: str, paper_id: str, **body):
 
 
 def reply(model_api, **over) -> None:
+    usage = {key: over.pop(key) for key in ("input_tokens", "output_tokens") if key in over}
     payload = {
         "filename": "method.py",
         "code": (
@@ -58,7 +63,7 @@ def reply(model_api, **over) -> None:
         "reported_results": [],
     }
     payload.update(over)
-    model_api.queue_reply(message_reply(text=json.dumps(payload)))
+    model_api.queue_reply(message_reply(text=json.dumps(payload), **usage))
 
 
 def empty_payload(**over) -> dict:

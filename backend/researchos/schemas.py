@@ -3564,10 +3564,17 @@ class RawCodeAssist(BaseModel):
 class PaperCodeRequest(Strict):
     """One parsed paper, optionally narrowed to specific block ids, plus output languages."""
 
-    block_ids: list[uuid.UUID] | None = None
-    refresh: bool = False
+    block_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=40)
+    refresh: StrictBool = False
     code_language: Literal["python"] = "python"
     notes_language: Literal["zh", "en"] = "zh"
+
+    @field_validator("block_ids")
+    @classmethod
+    def unique_block_ids(cls, value: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+        if value is not None and len(set(value)) != len(value):
+            raise ValueError("block ids must not repeat")
+        return value
 
 
 class PaperCodeDetailOut(BaseModel):
