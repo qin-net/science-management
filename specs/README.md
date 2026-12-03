@@ -6,6 +6,8 @@
 | --- | --- |
 | [REQUIREMENTS.md](./REQUIREMENTS.md) | 需求映射表：每个功能 ID 的阶段、状态、证据 |
 | [DECISIONS.md](./DECISIONS.md) | 技术决策记录，含偏离开发文档的原因 |
+| [DEVELOPMENT-DAG.md](./DEVELOPMENT-DAG.md) | 子任务依赖、冲突、并行批次、会话和合并步骤 |
+| [task-graph.toml](./task-graph.toml) | 可供 `scripts/spec_graph.py` 验证和 dry-run 的子任务清单 |
 | [000-foundation.md](./000-foundation.md) | 阶段 0：工程底座 |
 | [001-p0-workspace-paper-import.md](./001-p0-workspace-paper-import.md) | P0.1 / P0.2：工作区与 PDF 导入纵向切片 |
 | [002-p0-literature-search.md](./002-p0-literature-search.md) | P0.3：文献检索（arXiv、OpenAlex、Crossref）与元数据导入 |
@@ -81,3 +83,5 @@
 ## 检查
 
 `scripts/check_requirements.py` 校验开发文档中的每个功能 ID 都出现在映射表里，且状态词合法，防止需求被悄悄删掉。
+
+增改编号规格或需求时，用 `python scripts/spec_graph.py --check` 检查任务图覆盖。

@@ -1,0 +1,928 @@
+# ResearchOS scheduling inventory. See specs/DEVELOPMENT-DAG.md.
+version = 1
+
+[[node]]
+id = "base.platform"
+title = "可启动底座与工作区、PDF 版本和定位"
+status = "baseline"
+kind = "baseline"
+depends_on = []
+requirements = ["READ-01", "READ-02", "AUDIT-11", "TEAM-01"]
+specs = ["000", "001"]
+
+[[node]]
+id = "base.search"
+title = "三源检索、自然语言检索及语义排序"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.platform"]
+requirements = ["LIT-01", "LIT-02", "LIT-03", "LIT-08", "LIT-10"]
+specs = ["002", "016", "040"]
+
+[[node]]
+id = "base.notes"
+title = "版本化笔记与文本区间批注"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.platform", "base.search"]
+requirements = ["READ-08"]
+specs = ["003", "011"]
+
+[[node]]
+id = "base.tasks"
+title = "项目任务、看板与独立日期排期"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.platform"]
+requirements = ["PROJ-02", "PROJ-03"]
+specs = ["004", "042"]
+
+[[node]]
+id = "base.home"
+title = "驾驶舱、活动和组会倒计时"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.tasks", "base.notes"]
+requirements = ["HOME-01", "HOME-03", "HOME-06", "HOME-07", "HOME-10"]
+specs = ["005", "009", "010"]
+
+[[node]]
+id = "base.citations"
+title = "稳定引用键及 BibTeX/RIS"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.platform", "base.search"]
+requirements = ["READ-10"]
+specs = ["006"]
+
+[[node]]
+id = "base.read-ai"
+title = "带出处问答、贡献、动机、翻译与术语表"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.platform", "base.notes"]
+requirements = ["READ-06", "READ-11", "READ-12", "READ-21", "AUDIT-02"]
+specs = ["007", "008", "012", "013", "014"]
+
+[[node]]
+id = "base.personalization"
+title = "人工确认任务草案与用户记忆"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.tasks", "base.read-ai", "base.search"]
+requirements = ["HOME-03", "BRAIN-06"]
+specs = ["015", "017"]
+
+[[node]]
+id = "base.figures"
+title = "PDF 原图与图注定位"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.platform"]
+requirements = ["READ-04"]
+specs = ["018"]
+
+[[node]]
+id = "base.evidence"
+title = "运行、版本化证据和产物记录"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.platform"]
+requirements = ["MATRIX-05"]
+specs = ["019"]
+
+[[node]]
+id = "base.analysis"
+title = "文献分析、公开线索和运行历史"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.evidence", "base.search", "base.read-ai"]
+requirements = ["LIT-09"]
+specs = ["020", "037", "038"]
+
+[[node]]
+id = "base.matrix"
+title = "固定维度矩阵与单元格出处"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.evidence"]
+requirements = ["MATRIX-01", "MATRIX-05"]
+specs = ["021"]
+
+[[node]]
+id = "base.plans"
+title = "可证伪假设与版本化方案"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.evidence"]
+requirements = ["BRAIN-02"]
+specs = ["022", "023"]
+
+[[node]]
+id = "base.writing"
+title = "人工大纲、稿件版本与引用检查"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.evidence", "base.citations"]
+requirements = ["WRITE-06", "WRITE-08"]
+specs = ["024"]
+
+[[node]]
+id = "base.delivery"
+title = "周报、PPTX 和版本化成果包"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.home"]
+requirements = ["MEET-01", "MEET-02", "MEET-03", "EXTRA-10"]
+specs = ["025", "026", "027", "029"]
+
+[[node]]
+id = "base.radar"
+title = "来源快照、范围和首页汇总"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.search", "base.home"]
+requirements = ["HOME-08", "EXTRA-03"]
+specs = ["028", "030", "031"]
+
+[[node]]
+id = "base.experiments"
+title = "运行、输入版本、附件、清单和指标"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.platform"]
+requirements = ["LAB-12", "LAB-13", "LAB-21", "EXTRA-08"]
+specs = ["032", "033", "034", "035", "036"]
+
+[[node]]
+id = "base.materials"
+title = "统一项目资料索引"
+status = "baseline"
+kind = "baseline"
+depends_on = ["base.plans", "base.writing", "base.delivery", "base.experiments"]
+requirements = ["PROJ-01"]
+specs = ["039"]
+
+[[node]]
+id = "read.csl-contract"
+title = "冻结 CSL 导出契约"
+status = "queued"
+kind = "contract"
+depends_on = ["base.citations"]
+requirements = ["READ-10"]
+priority = 0
+touches = ["specs/read-csl-contract.md"]
+resources = []
+needs = []
+acceptance = "确定首个许可可用的 CSL 样式、元数据与错误映射、接口及中文黄金样例。明确 BibTeX/RIS 回归和 Zotero/EndNote 实测口径。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+
+[[node]]
+id = "analysis.eval-contract"
+title = "冻结文献 Agent 质量评估契约"
+status = "queued"
+kind = "contract"
+depends_on = ["base.analysis"]
+requirements = ["LIT-09"]
+priority = 1
+touches = ["specs/analysis-eval-contract.md"]
+resources = []
+needs = []
+acceptance = "定义候选模型对照、离线样例、选工具与证据质量计分、预算和外发边界。至少覆盖不出网、私有问题、错引和仅有公开线索。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+
+[[node]]
+id = "read.annotation-contract"
+title = "冻结 PDF 区间高亮契约"
+status = "queued"
+kind = "contract"
+depends_on = ["base.notes"]
+requirements = ["READ-08"]
+priority = 0
+touches = ["specs/pdf-annotation-contract.md"]
+resources = []
+needs = []
+acceptance = "指定 Unicode 字符偏移到 PDF 页坐标的映射、换版失效和不可靠坐标的降级。用中英文、跨行及代理对样例界定验收。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+
+[[node]]
+id = "read.structure-contract"
+title = "明确 Docling 结构识别验收"
+status = "queued"
+kind = "contract"
+depends_on = ["base.platform", "base.figures"]
+requirements = ["READ-02", "READ-04"]
+priority = 0
+touches = ["specs/pdf-structure-contract.md"]
+resources = []
+needs = []
+acceptance = "用现有适配器和许可记录设计章节、表格、图表对照样本。定义无 Docling 或遇到扫描件时的行为及源位置回查。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+
+[[node]]
+id = "proj.dependencies-contract"
+title = "冻结任务依赖与里程碑契约"
+status = "queued"
+kind = "contract"
+depends_on = ["base.tasks", "base.personalization"]
+requirements = ["PROJ-04", "HOME-03", "HOME-07"]
+priority = 1
+touches = ["specs/task-dependencies-contract.md"]
+resources = []
+needs = []
+acceptance = "定义项目内任务边、环检测、并发更新、删除或归档规则和只读可视化；明确本切片是否保存 AI 草案关系。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+
+[[node]]
+id = "writing.claim-contract"
+title = "冻结论断与原文版本映射"
+status = "queued"
+kind = "contract"
+depends_on = ["base.writing", "base.matrix", "base.plans"]
+requirements = ["MATRIX-05", "WRITE-08"]
+priority = 1
+touches = ["specs/claim-evidence-contract.md"]
+resources = []
+needs = []
+acceptance = "定义句子或论断、原文版本、页块与失效提示，确定证据不足及换版场景，并给出带权限边界的验收样例。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+
+[[node]]
+id = "delivery.gantt-contract"
+title = "冻结组会甘特图交付契约"
+status = "queued"
+kind = "contract"
+depends_on = ["base.tasks", "base.delivery"]
+requirements = ["MEET-05"]
+priority = 1
+touches = ["specs/meeting-gantt-contract.md"]
+resources = []
+needs = []
+acceptance = "定义只读日期快照、载体、无日期任务与缺件标记，验证不对项目任务写入。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+
+[[node]]
+id = "lab.runner-contract"
+title = "冻结外部实验复跑的最小边界"
+status = "queued"
+kind = "contract"
+depends_on = ["base.experiments"]
+requirements = ["LAB-09", "EXTRA-08"]
+priority = 2
+touches = ["specs/lab-runner-contract.md"]
+resources = []
+needs = []
+acceptance = "只确定固定样例复跑的输入版本、停止条件、预算、隔离边界与产物验收；运行器实施单独立规格。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+
+[[node]]
+id = "042.verify"
+title = "042 远程或 CI 复验"
+status = "queued"
+kind = "verify"
+depends_on = ["base.tasks"]
+requirements = ["PROJ-03"]
+priority = 1
+touches = []
+resources = ["pytest:shared-postgres", "port:3100", "port:8100", "port:8101"]
+needs = ["linux-ci"]
+acceptance = "对候选集成 SHA 记录 check.sh 与 Chromium 同轮结果，核对 S13 所需的迁移证据。"
+verify = [{ cwd = ".", argv = ["bash", "scripts/check.sh"] }, { cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "task-timeline.spec.ts"] }]
+
+[[node]]
+id = "read.csl-backend"
+title = "实现 CSL 引用文本导出"
+status = "queued"
+kind = "impl"
+depends_on = ["read.csl-contract"]
+requirements = ["READ-10"]
+priority = 0
+touches = ["backend/researchos/citations.py", "backend/researchos/api/papers.py", "backend/tests/test_citations.py", "backend/pyproject.toml", "backend/uv.lock"]
+resources = ["pytest:shared-postgres"]
+needs = []
+acceptance = "新增黄金样例通过，权限、子集导出、原有格式及稳定引用键回归通过。"
+verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_citations.py"] }]
+
+[[node]]
+id = "read.csl-ui"
+title = "为格式化引用增加导出入口"
+status = "queued"
+kind = "impl"
+depends_on = ["read.csl-contract"]
+requirements = ["READ-10"]
+priority = 0
+touches = ["web/src/components/ExportCitations.tsx"]
+resources = []
+needs = []
+acceptance = "前端按已冻结格式契约编写，UI 复用下载逻辑，错误可见且原入口保留。"
+verify = [{ cwd = "web", argv = ["npm", "run", "typecheck"] }]
+
+[[node]]
+id = "read.csl-e2e"
+title = "验收真实引用下载"
+status = "queued"
+kind = "test"
+depends_on = ["read.csl-backend", "read.csl-ui"]
+requirements = ["READ-10"]
+priority = 0
+touches = ["web/e2e/export.spec.ts"]
+resources = ["port:3100", "port:8100", "port:8101"]
+needs = []
+acceptance = "Chromium 核对实际输出，记录桌面导入实测环境和结果或缺口。"
+verify = [{ cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "export.spec.ts"] }]
+
+[[node]]
+id = "analysis.eval-fixtures"
+title = "编写文献 Agent 评测样例"
+status = "queued"
+kind = "test"
+depends_on = ["analysis.eval-contract"]
+requirements = ["LIT-09"]
+priority = 1
+touches = ["backend/tests/fixtures/analysis_eval.json", "backend/tests/test_analysis_eval.py"]
+resources = ["pytest:shared-postgres"]
+needs = []
+acceptance = "固定含反例的评测集，离线可重放并独立核查工具、证据和失败路径。"
+verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_analysis_eval.py", "tests/test_literature_analysis.py"] }]
+
+[[node]]
+id = "analysis.regression"
+title = "复验文献 Agent 与交付链的隔离行为"
+status = "queued"
+kind = "verify"
+depends_on = ["analysis.eval-fixtures", "base.plans", "base.delivery"]
+requirements = ["LIT-09"]
+priority = 1
+touches = []
+resources = ["port:3100", "port:8100", "port:8101"]
+needs = []
+acceptance = "记录受控样例规格和实际输出。真实模型评测单独安排，离线结果只证明回归。"
+verify = [{ cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "analysis.spec.ts", "matrix.spec.ts", "research-plans.spec.ts", "weekly-report.spec.ts"] }]
+
+[[node]]
+id = "proj.timeline-regression"
+title = "覆核 042 迁移及任务 API"
+status = "queued"
+kind = "verify"
+depends_on = ["base.tasks"]
+requirements = ["PROJ-03"]
+priority = 1
+touches = []
+resources = ["pytest:shared-postgres"]
+needs = ["isolated-postgres"]
+acceptance = "记录任务用例与迁移漂移检查。全量和浏览器证据由 042.verify 汇总。"
+verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_task_schedule.py", "tests/test_tasks.py", "tests/test_foundation.py::test_models_and_migrations_do_not_drift"] }]
+
+[[node]]
+id = "platform.storage"
+title = "对象存储部署验收与故障恢复"
+status = "draft"
+kind = "scope"
+depends_on = ["base.platform"]
+requirements = ["READ-01"]
+priority = 0
+acceptance = "先核对未取回的远程 S3 切片和可用对象存储，再冻结授权、校验、恢复与损坏场景。"
+
+[[node]]
+id = "platform.accounts"
+title = "账号恢复、停用与权限撤销"
+status = "draft"
+kind = "scope"
+depends_on = ["base.platform"]
+requirements = ["AUDIT-11"]
+priority = 0
+acceptance = "确定回收边界和会话失效，覆盖密码恢复/停用滥用防护。OIDC 放在团队契约。"
+
+[[node]]
+id = "read.annotation-render"
+title = "接入页级精细高亮"
+status = "draft"
+kind = "scope"
+depends_on = ["read.annotation-contract"]
+requirements = ["READ-08"]
+priority = 0
+acceptance = "按坐标契约拆文本映射、阅读器绘制和浏览器验证。"
+
+[[node]]
+id = "read.structure-verify"
+title = "结构解析、表格与图表的真实样例验证"
+status = "draft"
+kind = "scope"
+depends_on = ["read.structure-contract"]
+requirements = ["READ-02", "READ-04"]
+priority = 0
+acceptance = "先跑 Docling 样例，再按差异拆解析适配、阅读器和验证。"
+
+[[node]]
+id = "read.summary-cache"
+title = "带版本与失效规则的贡献总结"
+status = "draft"
+kind = "scope"
+depends_on = ["base.read-ai"]
+requirements = ["READ-11"]
+priority = 0
+acceptance = "拆缓存键与权限/额度验证、多篇入口与对照测试。"
+
+[[node]]
+id = "read.conversations"
+title = "多轮和多篇的带证据问答"
+status = "draft"
+kind = "scope"
+depends_on = ["base.read-ai", "base.evidence"]
+requirements = ["READ-21", "AUDIT-02"]
+priority = 0
+acceptance = "拆会话数据、检索与证据、阅读器交互；保留版本溯源。"
+
+[[node]]
+id = "home.metrics"
+title = "按可解释口径补齐驾驶舱"
+status = "draft"
+kind = "scope"
+depends_on = ["base.home", "base.notes"]
+requirements = ["HOME-01", "HOME-06"]
+priority = 0
+acceptance = "先定义进度、风险、阅读与覆盖的真实数据口径，再拆聚合、展示和回归。"
+
+[[node]]
+id = "home.notifications"
+title = "会议提醒、重复与日历交互"
+status = "draft"
+kind = "scope"
+depends_on = ["base.home"]
+requirements = ["HOME-10", "AUDIT-05", "AUDIT-08"]
+priority = 0
+acceptance = "拆通知与计划契约、显式同意、时区、调度和幂等校验。"
+
+[[node]]
+id = "proj.dependencies"
+title = "任务依赖图与项目里程碑"
+status = "draft"
+kind = "scope"
+depends_on = ["proj.dependencies-contract"]
+requirements = ["PROJ-04", "HOME-03", "HOME-07"]
+priority = 1
+acceptance = "按同一契约拆依赖/环检测 API、里程碑面板、首页投影和集成验证。"
+
+[[node]]
+id = "proj.progress"
+title = "风险、进度和目标拆解"
+status = "draft"
+kind = "scope"
+depends_on = ["proj.dependencies", "home.metrics"]
+requirements = ["PROJ-05", "PROJ-06"]
+priority = 1
+acceptance = "拆计算口径、用户确认的目标分解、项目视图及权限检查。"
+
+[[node]]
+id = "analysis.live-eval"
+title = "条件具备时做真实模型对照"
+status = "draft"
+kind = "scope"
+depends_on = ["analysis.eval-fixtures"]
+requirements = ["LIT-09"]
+priority = 1
+acceptance = "用获准样本与预算核验工具调用质量，然后决定图编排和来源扩展。"
+
+[[node]]
+id = "lit.sources"
+title = "新增 Semantic Scholar、PubMed、DBLP"
+status = "draft"
+kind = "scope"
+depends_on = ["base.search"]
+requirements = ["LIT-04", "LIT-05", "LIT-06"]
+priority = 1
+acceptance = "一源一适配器与契约测试，注册表变更集中；逐源确认授权和在线配额。"
+
+[[node]]
+id = "lit.graph"
+title = "引用网络与相关论文"
+status = "draft"
+kind = "scope"
+depends_on = ["base.search", "base.evidence"]
+requirements = ["LIT-11", "LIT-12"]
+priority = 1
+acceptance = "拆引用源契约、关系标准化、网络展示、作者与方法候选验证。"
+
+[[node]]
+id = "lit.review"
+title = "可审阅的带出处综述"
+status = "draft"
+kind = "scope"
+depends_on = ["analysis.live-eval", "writing.claim"]
+requirements = ["LIT-13", "MATRIX-04"]
+priority = 1
+acceptance = "拆分证据筛选、综述草稿与人工确认；单列缺全文和冲突证据。"
+
+[[node]]
+id = "read.details"
+title = "阅读分析扩展"
+status = "draft"
+kind = "scope"
+depends_on = ["base.read-ai", "base.figures"]
+requirements = ["READ-03", "READ-05", "READ-07", "READ-09", "READ-13", "READ-14", "READ-15", "READ-16", "READ-17", "READ-18"]
+priority = 1
+acceptance = "分公式、引文、双语、朗读、实验数据和解读；逐项限定解析覆盖和验收样本。"
+
+[[node]]
+id = "matrix.dimensions"
+title = "自定义维度与演进时间线"
+status = "draft"
+kind = "scope"
+depends_on = ["base.matrix"]
+requirements = ["MATRIX-02", "MATRIX-03"]
+priority = 1
+acceptance = "拆维度结构、矩阵编辑、时间线投影和浏览器验证。"
+
+[[node]]
+id = "writing.claim"
+title = "写作和矩阵的原文句子与论断证据"
+status = "draft"
+kind = "scope"
+depends_on = ["writing.claim-contract"]
+requirements = ["MATRIX-05", "WRITE-08"]
+priority = 1
+acceptance = "按契约拆句子映射 API、读写界面及引用失效验证。"
+
+[[node]]
+id = "brain.graph"
+title = "知识关系的最小建模与查阅"
+status = "draft"
+kind = "scope"
+depends_on = ["base.plans", "base.evidence"]
+requirements = ["BRAIN-01", "BRAIN-02", "BRAIN-03", "BRAIN-04"]
+priority = 1
+acceptance = "先做证据可回查的节点和关系，再做列表、检索、2D 展示。"
+
+[[node]]
+id = "brain.memory"
+title = "项目、知识与决策记忆"
+status = "draft"
+kind = "scope"
+depends_on = ["base.personalization", "base.evidence"]
+requirements = ["BRAIN-07", "BRAIN-08", "BRAIN-10"]
+priority = 1
+acceptance = "拆可见性、来源、更新与删除，提醒接通知契约。"
+
+[[node]]
+id = "writing.editor"
+title = "富文本、LaTeX、结构与文档导出"
+status = "draft"
+kind = "scope"
+depends_on = ["base.writing"]
+requirements = ["WRITE-01", "WRITE-03", "WRITE-04", "WRITE-06", "WRITE-15"]
+priority = 1
+acceptance = "先冻结稿件中间格式，分编辑器、模板、转换及版本贯通验证。"
+
+[[node]]
+id = "writing.ai"
+title = "受控的项目资料协同写作"
+status = "draft"
+kind = "scope"
+depends_on = ["writing.claim", "base.writing"]
+requirements = ["WRITE-05", "WRITE-07", "WRITE-11"]
+priority = 1
+acceptance = "先定可许可路线与格式，按草稿生成、表述编辑、样式检查拆分。"
+
+[[node]]
+id = "delivery.gantt"
+title = "组会成果包的可回查甘特图"
+status = "draft"
+kind = "scope"
+depends_on = ["delivery.gantt-contract"]
+requirements = ["MEET-05"]
+priority = 1
+acceptance = "拆快照生成、PPT/归档渲染与验证；路线图和关系图各开切片。"
+
+[[node]]
+id = "delivery.themes"
+title = "可编辑 PPT 主题与兼容"
+status = "draft"
+kind = "scope"
+depends_on = ["base.delivery"]
+requirements = ["MEET-03", "MEET-06", "AUDIT-04"]
+priority = 1
+acceptance = "分样式和 Office 兼容矩阵、中文和文字边界验证。"
+
+[[node]]
+id = "delivery.formats"
+title = "扩充成果物与交付 manifest"
+status = "draft"
+kind = "scope"
+depends_on = ["writing.editor", "base.delivery"]
+requirements = ["EXTRA-10"]
+priority = 2
+acceptance = "按稿件、数据和实验产物拆打包及校验，按权限和同版本重下载验收。"
+
+[[node]]
+id = "radar.schedule"
+title = "可订阅雷达和新来源"
+status = "draft"
+kind = "scope"
+depends_on = ["base.radar"]
+requirements = ["HOME-08", "EXTRA-03"]
+priority = 1
+acceptance = "拆调度、通知和来源适配；部分失败保留最近完整基线。"
+
+[[node]]
+id = "home.assistant"
+title = "日报、写作进度、科研建议和截稿"
+status = "draft"
+kind = "scope"
+depends_on = ["base.home", "base.writing"]
+requirements = ["HOME-02", "HOME-04", "HOME-09", "HOME-11", "EXTRA-01"]
+priority = 1
+acceptance = "按独立首页卡片拆数据与 UI；模型建议需出处和确认。"
+
+[[node]]
+id = "lab.opportunities"
+title = "方向与机会报告"
+status = "draft"
+kind = "scope"
+depends_on = ["base.matrix", "base.plans"]
+requirements = ["LAB-01", "LAB-03"]
+priority = 1
+acceptance = "拆资料投影、机会报告和专家人工样例核查。"
+
+[[node]]
+id = "agent.browser"
+title = "浏览器适配与来源证据"
+status = "draft"
+kind = "scope"
+depends_on = ["base.analysis"]
+requirements = ["AUDIT-01"]
+priority = 1
+acceptance = "定义浏览边界、来源版本和失败状态，单列验证。"
+
+[[node]]
+id = "agent.projects"
+title = "显式确认后更新项目"
+status = "draft"
+kind = "scope"
+depends_on = ["base.materials"]
+requirements = ["AUDIT-07"]
+priority = 1
+acceptance = "按提案、人工确认、权限和并发审计验收。"
+
+[[node]]
+id = "lit.licensed"
+title = "IEEE/ACM 接入验证"
+status = "draft"
+kind = "scope"
+depends_on = ["base.search"]
+requirements = ["LIT-07"]
+priority = 2
+acceptance = "先验证许可与身份接入，再按来源独立拆工作。"
+
+[[node]]
+id = "lab.design"
+title = "研究空白、实验设计与评价模板"
+status = "draft"
+kind = "scope"
+depends_on = ["base.plans", "base.experiments"]
+requirements = ["LAB-02", "LAB-04", "LAB-05"]
+priority = 2
+acceptance = "按假设、对照、指标及无运行条件拆方案与验证。"
+
+[[node]]
+id = "lab.runner"
+title = "受控 Runner、Notebook 与 Git/资源注册"
+status = "draft"
+kind = "scope"
+depends_on = ["lab.runner-contract"]
+requirements = ["LAB-06", "LAB-07", "LAB-08", "LAB-09", "LAB-10", "LAB-11", "LAB-12", "AUDIT-06"]
+priority = 2
+acceptance = "先独立跑固定允许的样例，分环境、取消、限额、日志和产物。"
+
+[[node]]
+id = "lab.snapshots"
+title = "数据与环境快照和复跑验证"
+status = "draft"
+kind = "scope"
+depends_on = ["lab.runner", "base.experiments"]
+requirements = ["LAB-21", "EXTRA-08"]
+priority = 2
+acceptance = "固定输入签名与快照，验收清单校验和可重放样例。"
+
+[[node]]
+id = "lab.statistics"
+title = "统计与性能图表"
+status = "draft"
+kind = "scope"
+depends_on = ["base.experiments"]
+requirements = ["LAB-13", "MEET-04"]
+priority = 2
+acceptance = "分单位、统计方法、图表和真实样例，将图表导出单独验证。"
+
+[[node]]
+id = "lab.pipeline"
+title = "实验节点图与编辑"
+status = "draft"
+kind = "scope"
+depends_on = ["lab.runner"]
+requirements = ["LAB-19", "LAB-20", "LAB-22", "AUDIT-03"]
+priority = 2
+acceptance = "先跑真实状态只读图，再加有验证的输入输出和拖拽配置。"
+
+[[node]]
+id = "lab.optimization"
+title = "优化与实验预算预警"
+status = "draft"
+kind = "scope"
+depends_on = ["lab.runner", "lab.statistics"]
+requirements = ["LAB-14", "LAB-17"]
+priority = 2
+acceptance = "分预算状态、单目标对照和多目标报告，记录成本和中止证据。"
+
+[[node]]
+id = "home.monitoring"
+title = "实验进度、风险与机会"
+status = "draft"
+kind = "scope"
+depends_on = ["lab.runner", "proj.progress"]
+requirements = ["HOME-05", "HOME-13"]
+priority = 2
+acceptance = "以真实运行/证据事件驱动汇总，与风险行为分别验收。"
+
+[[node]]
+id = "brain.consistency"
+title = "实验记忆及跨证据一致性"
+status = "draft"
+kind = "scope"
+depends_on = ["lab.statistics", "writing.claim"]
+requirements = ["BRAIN-09", "BRAIN-12", "BRAIN-13", "BRAIN-14", "WRITE-09", "WRITE-10"]
+priority = 2
+acceptance = "按实验、稿件、假设分别定义比对口径和证据缺失提示。"
+
+[[node]]
+id = "writing.review"
+title = "审稿、质量报告、投稿与发表"
+status = "draft"
+kind = "scope"
+depends_on = ["writing.editor", "writing.claim"]
+requirements = ["WRITE-12", "WRITE-13", "WRITE-14", "WRITE-16", "AUDIT-10"]
+priority = 2
+acceptance = "分审阅、修改回复与成果登记；报告可审阅、可溯源。"
+
+[[node]]
+id = "meet.transcript"
+title = "组会录音、转写和确认事项"
+status = "draft"
+kind = "scope"
+depends_on = ["base.delivery"]
+requirements = ["MEET-07", "MEET-08", "MEET-09", "MEET-10", "MEET-11"]
+priority = 2
+acceptance = "先同意与样本，分转写、时间戳、纪要、人工确认和 PPT 提问。"
+
+[[node]]
+id = "proj.adjust"
+title = "动态重排与风险处理"
+status = "draft"
+kind = "scope"
+depends_on = ["proj.progress", "lab.runner"]
+requirements = ["PROJ-07", "PROJ-08"]
+priority = 2
+acceptance = "拆提案、人工确认、审计和对照验证。"
+
+[[node]]
+id = "team.access"
+title = "实验室成员、角色与授权"
+status = "draft"
+kind = "scope"
+depends_on = ["base.platform", "platform.accounts"]
+requirements = ["TEAM-01", "TEAM-02", "WRITE-02"]
+priority = 2
+acceptance = "先确定兼容的角色和权限撤销，再拆成员、协作和权限测试。"
+
+[[node]]
+id = "team.resources"
+title = "团队资料、反馈与日报"
+status = "draft"
+kind = "scope"
+depends_on = ["team.access", "base.materials"]
+requirements = ["TEAM-03", "TEAM-04", "TEAM-05"]
+priority = 2
+acceptance = "分共享资料权限、反馈事件、日报与跨空间验证。"
+
+[[node]]
+id = "project.time-machine"
+title = "可审计的版本回看与恢复"
+status = "draft"
+kind = "scope"
+depends_on = ["base.evidence", "base.materials"]
+requirements = ["EXTRA-02"]
+priority = 2
+acceptance = "先实现差异回看，再做带预览、确认和审计的恢复。"
+
+[[node]]
+id = "agent.benchmark"
+title = "Agent 执行优化和评测"
+status = "draft"
+kind = "scope"
+depends_on = ["analysis.live-eval"]
+requirements = ["AUDIT-09"]
+priority = 2
+acceptance = "先固定评测基线，再比较候选执行策略、成本和可回放数据。"
+
+[[node]]
+id = "explore.profile"
+title = "科研画像、合作推荐与数字分身"
+status = "draft"
+kind = "scope"
+depends_on = ["team.resources", "brain.memory"]
+requirements = ["HOME-12", "TEAM-06", "EXTRA-04", "EXTRA-09"]
+priority = 3
+acceptance = "各自立项，限定同意、样本、质量基线和退出条件。"
+
+[[node]]
+id = "explore.knowledge"
+title = "3D 星图、Idea Galaxy、冲突与辩论"
+status = "draft"
+kind = "scope"
+depends_on = ["brain.graph", "brain.consistency"]
+requirements = ["BRAIN-05", "BRAIN-11", "EXTRA-05", "EXTRA-07"]
+priority = 3
+acceptance = "分别设计离线样本、出处和错误分析。"
+
+[[node]]
+id = "explore.reader"
+title = "方法动画、维度与推导"
+status = "draft"
+kind = "scope"
+depends_on = ["read.details"]
+requirements = ["READ-19", "READ-20"]
+priority = 3
+acceptance = "分别以固定教材级样例、数值对照和中止条件验收。"
+
+[[node]]
+id = "explore.autolab"
+title = "AutoML、主动学习、自主实验及 Paper-to-Code"
+status = "draft"
+kind = "scope"
+depends_on = ["lab.optimization", "lab.snapshots"]
+requirements = ["LAB-15", "LAB-16", "LAB-18", "EXTRA-06"]
+priority = 3
+acceptance = "每项单独设固定基线、运行预算和人工确认。"
+
+[[node]]
+id = "explore.defense"
+title = "语音答辩与论证反馈"
+status = "draft"
+kind = "scope"
+depends_on = ["meet.transcript", "writing.review"]
+requirements = ["MEET-12", "MEET-13"]
+priority = 3
+acceptance = "在自愿提供的样本中分别测语音轮次与反馈准确性。"
+
+[[node]]
+id = "eng.pytest-isolation"
+title = "隔离并行 pytest 的库名和数据目录"
+status = "queued"
+kind = "impl"
+depends_on = ["base.platform"]
+requirements = []
+priority = 1
+touches = ["backend/tests/conftest.py", "backend/tests/test_agent_foundation.py", "backend/tests/test_foundation.py"]
+resources = ["pytest:shared-postgres"]
+needs = ["isolated-postgres"]
+acceptance = "只在专用测试 PostgreSQL 上验收。为两个并行会话分配互异的主库、空库、迁移用库与数据目录，验证并行重建、失败后的清理及迁移漂移检查。保留现有单会话入口。"
+verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_foundation.py", "tests/test_agent_foundation.py"] }]
+
+[[node]]
+id = "eng.migration-lane"
+title = "迁移链单头接入约定"
+status = "draft"
+kind = "scope"
+depends_on = ["base.platform"]
+requirements = []
+priority = 0
+acceptance = "为新迁移定义唯一 ID 与父版本分配。实测出现等待时再拆实施节点。"
+
+[[node]]
+id = "eng.reader-panels"
+title = "按需抽出阅读器面板"
+status = "draft"
+kind = "scope"
+depends_on = ["base.platform"]
+requirements = []
+priority = 1
+acceptance = "以实际写集冲突为触发，先抽待改面板并回归定位、权限和加载。"
+
+[[node]]
+id = "eng.backend-domains"
+title = "按需拆模型与 Schema 域"
+status = "draft"
+kind = "scope"
+depends_on = ["base.platform"]
+requirements = []
+priority = 1
+acceptance = "按读写热点保留导入兼容与 Base.metadata，单独验证迁移无漂移。"
+
+[[node]]
+id = "eng.e2e-isolation"
+title = "按需参数化端口与浏览器夹具"
+status = "draft"
+kind = "scope"
+depends_on = ["base.platform"]
+requirements = []
+priority = 1
+acceptance = "先用单 E2E 通道采集等待，排队明显后拆三端口、数据目录和控制服务。"
