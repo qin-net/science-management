@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { MockReview } from "@/components/MockReview";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
 import type { BlocksPage, PapersPage } from "@/lib/types";
@@ -559,6 +560,7 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
         {compareWith && current && compareWith !== current && <Compare key={`${compareWith}:${current}`} base={base} before={compareWith} after={current} />}
         <FormatCheck key={latest.version_no} projectId={projectId} version={latest} />
       </>}
+      <MockReview key={`mock-review-${current ?? "none"}`} base={base} version={current ?? null} />
       <div className="row">
         {canWrite && <button type="button" onClick={() => setEditing({ version: latest ?? null })}>{latest ? "修订当前稿件" : "新建稿件"}</button>}
         <button type="button" onClick={() => void items.reload()}>刷新稿件</button>

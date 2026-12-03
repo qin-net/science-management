@@ -443,6 +443,54 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         )
     elif mode == "repro_empty":
         model.default = message_reply(text=json.dumps({"items": [], "missing": []}))
+    elif mode in ("mock_review", "mock_review_bad"):
+        if mode == "mock_review_bad":
+            model.default = message_reply(text="{not json")
+        else:
+            def review(persona: str, severity: str, summary: str, anchors: list[dict]) -> dict:
+                return {
+                    "persona": persona,
+                    "summary": summary,
+                    "strengths": [f"{persona} 优点"],
+                    "weaknesses": [f"{persona} 不足"],
+                    "questions": [f"{persona} 需要作者回答的问题"],
+                    "severity": severity,
+                    "anchors": anchors,
+                }
+
+            grounded = [
+                {"section_id": "draft", "section_title": "草稿", "quote": "Seed claim"}
+            ]
+            model.default = message_reply(
+                text=json.dumps(
+                    {
+                        "reviewers": [
+                            review(
+                                "innovation",
+                                "major",
+                                "贡献与已有工作的差异需要更清楚。",
+                                grounded,
+                            ),
+                            review("method", "major", "对照与假设说明不足。", grounded),
+                            review("experiment", "minor", "缺少消融实验。", grounded),
+                            review("writing", "minor", "章节衔接可以更清晰。", grounded),
+                            review(
+                                "ethics",
+                                "none",
+                                "数据与代码可用性未说明。",
+                                grounded
+                                + [
+                                    {
+                                        "section_id": "draft",
+                                        "section_title": "草稿",
+                                        "quote": "This sentence is not in the manuscript.",
+                                    }
+                                ],
+                            ),
+                        ]
+                    }
+                )
+            )
     else:
         raise ValueError(f"unknown model mode {mode}")
 

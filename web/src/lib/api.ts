@@ -53,6 +53,7 @@ const MESSAGES: Record<string, string> = {
   selection_not_in_version: "所选文本不属于这一稿件版本，请先保存或刷新后再试",
   selection_too_long: "所选文本过长（最多 4000 字），请分段处理",
   selection_changed: "所选文本已变化，请重新选择后再生成建议",
+  empty_manuscript: "当前稿件版本没有可审阅的大纲或草稿",
   invalid_assignee: "负责人必须是这个工作区的成员",
   nothing_to_export: "没有带标题的文献可以导出",
   too_many: "文献太多，一次最多导出 500 篇",

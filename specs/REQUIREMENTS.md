@@ -109,7 +109,7 @@
 | WRITE-09 | 结构、逻辑、创新论证、全文一致性 | P2 | 未做 |  |
 | WRITE-10 | 实验数据一致性 | P2 | 未做 |  |
 | WRITE-11 | 图表/格式规范检查 | P1 | 进行中 | specs/manuscript-format-check.md：确定性规则、只读项目级接口和写作面板；远端 pytest/Chromium 验收待执行 |
-| WRITE-12 | 模拟审稿委员会 | P2 | 未做 |  |
+| WRITE-12 | 模拟审稿委员会 | P2 | 进行中 | specs/047 已实现五角色结构化评审、锚点校验与确定性聚合、前端评审面板和 pytest/Playwright 用例；远端验收待补 |
 | WRITE-13 | 论文质量报告与修改建议 | P2 | 未做 |  |
 | WRITE-14 | 投稿与审稿回复 | P2 | 未做 |  |
 | WRITE-15 | DOCX/PDF/TEX 导出 | P1 | 进行中 | 远端 API 和 Chromium 实际下载、读回保存版本对应的 DOCX 与 TEX。缺少编译器时 PDF 明确报告不可用；真实 PDF 编译仍需隔离 XeLaTeX 环境。 |
