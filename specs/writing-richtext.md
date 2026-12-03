@@ -1,6 +1,6 @@
 # WRITE-01：Word 风格富文本、表格、图片与公式（结构化块编辑）
 
-关联 [024](024-p1-writing-workspace.md)、[006](006-p0-citation-export.md)、[018](018-p0-paper-figures.md)、[034](034-p2-experiment-artifacts.md)、[manuscript-format-check](manuscript-format-check.md)。本切片在既有稿件版本内增加一个带版本号的**结构化块文档**，用显式表单编辑标题、段落、表格、图片、公式、引用与证据块；不引入 Tiptap 或其它新依赖，不承诺复刻 Word 的精确排版。
+关联 [024](024-p1-writing-workspace.md)、[006](006-p0-citation-export.md)、[018](018-p0-paper-figures.md)、[034](034-p2-experiment-artifacts.md)、[manuscript-format-check](manuscript-format-check.md)。本切片在既有稿件版本内增加一个带版本号的**结构化块文档**，以 Tiptap 作为编辑引擎，用自定义节点编辑标题、段落、表格、图片、公式、引用与证据块，并序列化为既有的 `rich_doc` JSON；不承诺复刻 Word 的精确排版。
 
 ## 1. 问题、目标、范围 / 非目标、需求映射
 
@@ -9,7 +9,7 @@
 **目标**：
 
 - 在 `ManuscriptVersion.content` JSONB 内保存一个有版本号、有序、带稳定块 ID 的富文本文档，不新增迁移。
-- 为每个块类型提供显式、可访问的编辑表单；支持添加、删除、上下移动、表格行列增删。
+- 以 Tiptap 为编辑引擎，为每个块类型提供显式、可访问的自定义节点编辑视图；支持添加、删除、上下移动、表格行列增删。
 - 服务端在写入时确定性校验块结构、大小上限，以及引用键、证据原文、图片引用是否属于本项目真实数据。
 - 读取历史版本和缺少富文本的旧版本时保持兼容；导出路径不改变。
 - 提供预览模式；公式只存储 LaTeX 文本并显示为文本预览，不编译、不渲染数学公式。
@@ -24,7 +24,7 @@
 **非目标**：
 
 - 不实现 Word 精确排版、分页、页眉页脚、字体度量或 DOCX 往返保真；富文本暂不进入 DOCX/PDF/TEX 导出（仍导出 `outline`、`draft` 与引用来源）。
-- 不引入 Tiptap/ProseMirror 或任何编辑器依赖；没有 contentEditable，全部是显式表单。
+- 不做自由格式的 ProseMirror 文档、Markdown 往返或其它服务端可接受的块类型；Tiptap 文档只包含本规格的七个自定义块节点。
 - 不编译 LaTeX、不生成公式图片、不做公式语义检查。
 - 不执行单元格公式；表格单元格只是纯文本。
 - 不做协同编辑、评论、批注或实时冲突合并；版本冲突仍以 409 拒绝。
@@ -39,7 +39,7 @@
 写作工作区在存在稿件版本时显示“富文本稿件”面板：
 
 1. 面板通过 `GET .../manuscript/versions/{number}/rich-doc` 读取该版本；`rich_doc` 为 `null` 时显示空态“还没有富文本内容”。
-2. 有写权限时，用户选择块类型并点击“添加块”。每个块以 `data-testid="rich-block"` 卡片展示，可按块类型填写字段。
+2. 有写权限时，用户选择块类型并点击“添加块”，前端通过 Tiptap 命令在文末插入对应自定义节点。每个节点以 `data-testid="rich-block"` 卡片展示，可按块类型填写字段。
 3. 标题块选择 1–6 级；段落块为多行文本；表格卡片可增加/删除行列并编辑单元格；公式块输入 LaTeX 文本，预览中仅以代码文本显示；引用块从项目文献的真实引用键中选择；证据块选择文献、页码、原文片段并编辑逐字引文；图片块选择文献图表或实验附件并填写图注。
 4. 每块提供“上移”“下移”“移除”；新块追加在末尾，顺序即保存顺序。
 5. 用户点击“保存富文本新版本”，前端 `PUT .../versions/{number}/rich-doc`。服务端校验后创建新的不可变 `ManuscriptVersion`，返回新版本号与完整稿件。
@@ -116,6 +116,17 @@
 - 文档最多 100 个块，字符串总量最多 60000 字符。
 - 所有文本禁止 NUL 与控制字符（段落允许换行、制表符）。
 
+#### 3.1.1 Tiptap 自定义节点与序列化
+
+编辑器引擎是 `@tiptap/react`、`@tiptap/pm` 与 `@tiptap/starter-kit`。Tiptap 文档的顶层只允许七个自定义原子节点，与 `rich_doc` 块类型一一对应：`richHeading`、`richParagraph`、`richTable`、`richImage`、`richFormula`、`richCitation`、`richEvidence`。节点属性就是对应块的字段（`type` 由节点类型隐含），因此 `editor.getJSON()` 与 `rich_doc` 之间的序列化不改变字段名、顺序、上限或服务端语义。
+
+- `heading` / `paragraph`：节点视图分别编辑标题级别与文字、段落文本。
+- `table`：节点视图保留增加/删除行列与纯文本单元格编辑，不执行公式。
+- `formula`：自定义节点保存 LaTeX 文本，节点视图显示文本预览，不编译、不渲染。
+- `citation`：自定义节点视图提供项目引用键选择器。
+- `evidence`：自定义节点视图提供“文献 + 页码 + 原文片段 + 逐字引文”选择器，并即时提示非逐字子串。
+- `image`：自定义节点视图保留文献图表与实验附件两个选择器。
+
 旧版本没有 `rich_doc` 时，读取保持 `rich_doc: null`；既有 `outline`、`draft`、`citations`、`chapters`、导出和版本对比行为不变。
 
 ### 3.2 接口
@@ -191,7 +202,7 @@
 ## 5. 技术决策与风险
 
 - **存入现有 JSONB，不新增迁移。** `ManuscriptVersion.content` 已是不可变快照；复用它的版本语义和权限路径，避免迁移与并发风险。schema 版本字段为未来的不兼容变更留出空间。
-- **不使用 Tiptap。** 依赖未安装且本切片不允许新增依赖；显式表单更易做确定性校验、可访问性和测试。
+- **Tiptap 只做编辑引擎。** 按 `ResearchOS开发文档.md` 的写作复用表使用 `@tiptap/react`、`@tiptap/pm` 与 `@tiptap/starter-kit`，以七个自定义节点和 React 节点视图实现交互；文档仍序列化为既有 `rich_doc`，服务端校验、版本语义和导出路径不变。编辑器通过 `ssr: false` 动态导入，避免在 Next.js App Router 服务端触碰 DOM。
 - **图片引用需要定位字段。** 图表 ID 存在 `paper_versions.figures` JSONB 内，缺少独立外键，因此图块额外保存 `paper_id`、`version_id`，附件块保存 `run_id`；这三者是定位与跨项目校验所必需。
 - **证据逐字子串。** 只接受原文块文本的连续子串，避免大小写折叠或空白规范化掩盖差异；客户端可在选择片段时用原文预填。
 - **不承诺 Word 排版。** 结构化块和预览是语义编辑，不是 DOCX 渲染；导出仍是既有 WRITE-15 的纯文本路径，风险在规格和非目标中明确。
@@ -203,7 +214,7 @@
 1. 写本规格并登记到 `specs/README.md`，更新 `REQUIREMENTS.md` 的 WRITE-01 行（进行中，远端验收待补）。
 2. 实现 `backend/researchos/manuscript_rich_doc.py`：块联合类型、上下限、中文校验消息、旧值安全读取。
 3. 在 `backend/researchos/api/manuscripts.py` 增加 GET/PUT 版本级路由、引用校验、`_show` 兼容字段与普通写路径继承。
-4. 新增 `web/src/components/ManuscriptRichDoc.tsx` 并在 `Manuscript.tsx` 增加一处导入和面板渲染。
+4. 新增 `web/src/components/ManuscriptRichDoc.tsx`（`ssr: false` 动态加载包装）与 `web/src/components/ManuscriptRichDocEditor.tsx`（Tiptap 自定义节点编辑器），并在 `Manuscript.tsx` 保留原有的一处导入和面板渲染入口。
 5. 新增 `backend/tests/test_manuscript_rich_doc.py` 与 `web/e2e/writing-richtext.spec.ts`。
 6. 本地运行 `python -m compileall -q backend`、`python scripts/check_requirements.py`、`cd web && npx tsc --noEmit`；不运行 pytest 或 Playwright。
 
@@ -212,6 +223,12 @@
 ## 7. 验收证据
 
 2026-12-03：按规格新增结构化块 schema、版本级 GET/PUT、真实引用校验、写作面板、后端 pytest 与 Playwright 用例。本地实际命令与结果：
+
+- `python -m compileall -q backend`：退出 0。
+- `cd web && npx tsc --noEmit`：退出 0，无 TypeScript 错误。
+- `python scripts/check_requirements.py`：`requirements: 152 ids, 152 rows, 0 problems`。
+
+2026-12-03（后续）：按 §写作复用表把编辑器 UI 从手写表单替换为 Tiptap 自定义节点编辑器；`rich_doc` schema、后端 API、服务端校验、保存与版本行为保持不变。重新执行静态检查：
 
 - `python -m compileall -q backend`：退出 0。
 - `cd web && npx tsc --noEmit`：退出 0，无 TypeScript 错误。
