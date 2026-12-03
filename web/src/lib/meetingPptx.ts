@@ -1,5 +1,6 @@
 import PptxGenJS from "pptxgenjs";
 import type { MeetingGanttArchiveSnapshot, MeetingGanttSnapshot } from "./meetingGanttSnapshot";
+import { DEFAULT_MEETING_THEME, MEETING_THEMES, type MeetingThemeId } from "./meetingThemes";
 import { addDays, daysBetween, shortDate } from "./taskDates";
 import { STATUS_LABELS } from "./taskLabels";
 
@@ -18,7 +19,6 @@ const SECTIONS = [
   ["next_steps", "下周计划"],
   ["discussion", "待讨论事项"],
 ] as const;
-const FONT = "Microsoft YaHei";
 const COLUMNS = 40;
 const LINES = 10;
 const GANTT_ROWS = 8;
@@ -60,13 +60,16 @@ function pages(value: string): string[] {
 type AddSlide = (heading: string, content?: string) => ReturnType<PptxGenJS["addSlide"]>;
 type Schedule = MeetingGanttSnapshot | MeetingGanttArchiveSnapshot;
 
-function addGanttSlides(pptx: PptxGenJS, slide: AddSlide, snapshot: Schedule) {
+function addGanttSlides(
+  pptx: PptxGenJS, slide: AddSlide, snapshot: Schedule, theme: (typeof MEETING_THEMES)[MeetingThemeId],
+) {
   const { window, scheduled, undated, outsideWindow, omittedTaskCount } = snapshot;
   const days = daysBetween(window.start, window.due) + 1;
   const columnX = 4.15;
   const dayWidth = 8.3 / days;
   const pages = Math.max(1, Math.ceil(scheduled.length / GANTT_ROWS));
-  const base = { fontFace: FONT, lang: "zh-CN", margin: 0 };
+  const base = { fontFace: theme.bodyFont, lang: "zh-CN", margin: 0 };
+  const barColors = theme.gantt.bars ?? STATUS_COLORS;
   const timestamp = "generatedAt" in snapshot
     ? `采集于 ${snapshot.generatedAt}`
     : `来源更新于 ${snapshot.sourceUpdatedAt}`;
@@ -81,16 +84,19 @@ function addGanttSlides(pptx: PptxGenJS, slide: AddSlide, snapshot: Schedule) {
   for (let page = 0; page < pages; page += 1) {
     const items = scheduled.slice(page * GANTT_ROWS, (page + 1) * GANTT_ROWS);
     const item = slide(pages > 1 ? `任务排期快照（${page + 1}/${pages}）` : "任务排期快照");
-    item.addText(summary, { ...base, x: 0.85, y: 1.31, w: 11.6, h: 0.27, fontSize: 11, color: "405575" });
+    item.addText(summary, {
+      ...base, x: 0.85, y: 1.31, w: 11.6, h: 0.27, fontSize: 11, color: theme.secondary,
+    });
     if (items.length) {
       for (let day = 0; day < days; day += 1) {
         const x = columnX + day * dayWidth;
         item.addShape(pptx.ShapeType.rect, {
           x, y: 1.96, w: dayWidth, h: items.length * 0.52,
-          fill: { color: day % 2 ? "EDF2F8" : "F8FAFD" }, line: { color: "DDE6F0", width: 0.4 },
+          fill: { color: day % 2 ? theme.gantt.alternateDay : theme.gantt.day },
+          line: { color: theme.gantt.border, width: 0.4 },
         });
         item.addText(shortDate(addDays(window.start, day)), {
-          ...base, x, y: 1.66, w: dayWidth, h: 0.24, fontSize: 11, align: "center", color: "405575",
+          ...base, x, y: 1.66, w: dayWidth, h: 0.24, fontSize: 11, align: "center", color: theme.secondary,
         });
       }
       items.forEach((task, index) => {
@@ -103,23 +109,23 @@ function addGanttSlides(pptx: PptxGenJS, slide: AddSlide, snapshot: Schedule) {
         const start = daysBetween(window.start, task.visible.start);
         const duration = daysBetween(task.visible.start, task.visible.due) + 1;
         item.addText(taskTitle(task.title), {
-          ...base, x: 0.85, y, w: 3.15, h: 0.24, fontSize: 11, bold: true, fit: "shrink", color: "182842",
+          ...base, x: 0.85, y, w: 3.15, h: 0.24, fontSize: 11, bold: true, fit: "shrink", color: theme.body,
         });
         item.addText(detail, {
-          ...base, x: 0.85, y: y + 0.25, w: 3.15, h: 0.2, fontSize: 9, color: "405575",
+          ...base, x: 0.85, y: y + 0.25, w: 3.15, h: 0.2, fontSize: 9, color: theme.secondary,
         });
         item.addShape(pptx.ShapeType.rect, {
           x: columnX + dayWidth * start + 0.07, y: y + 0.1, w: dayWidth * duration - 0.14, h: 0.3,
-          fill: { color: STATUS_COLORS[task.status] }, line: { color: STATUS_COLORS[task.status], width: 0 },
+          fill: { color: barColors[task.status] }, line: { color: barColors[task.status], width: 0 },
         });
       });
     } else {
       item.addText("本次采集在周报范围内没有排期任务。", {
-        ...base, x: 0.85, y: 2.15, w: 11.6, h: 0.4, fontSize: 16, color: "182842",
+        ...base, x: 0.85, y: 2.15, w: 11.6, h: 0.4, fontSize: 16, color: theme.body,
       });
     }
     item.addText(`任务排期${timestamp.replace("T", " ").replace(/:\d{2}(\.\d+)?Z$/, " UTC")}`, {
-      ...base, x: 0.85, y: 6.59, w: 11.6, h: 0.23, fontSize: 10, color: "405575",
+      ...base, x: 0.85, y: 6.59, w: 11.6, h: 0.23, fontSize: 10, color: theme.secondary,
     });
     item.addNotes([provenance, ...items.map((task) =>
       `${task.id} · 第 ${task.version} 版 · ${safeText(task.title)} · ${STATUS_LABELS[task.status]} · 开始 ${task.start_date ?? "未设"} · 期限 ${task.due_date ?? "未设"}`,
@@ -134,24 +140,32 @@ function addGanttSlides(pptx: PptxGenJS, slide: AddSlide, snapshot: Schedule) {
 
 export function buildMeetingPptx(
   report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: Schedule,
+  themeId: MeetingThemeId = DEFAULT_MEETING_THEME,
 ) {
   if (schedule && (schedule.reportId !== report.id || schedule.reportVersion !== report.version ||
     schedule.window.start !== report.period.start || schedule.window.due !== report.period.end)) {
     throw new Error("The task schedule belongs to a different weekly report version or period.");
   }
   const pptx = new PptxGenJS();
+  const theme = MEETING_THEMES[themeId];
   pptx.layout = "LAYOUT_WIDE";
   pptx.title = "项目组会汇报";
   const period = `${report.period.start} 至 ${report.period.end} · ${report.period.timezone} · 周报第 ${report.version} 版`;
   const slide: AddSlide = (heading, content) => {
     const item = pptx.addSlide();
-    item.background = { color: "F4F7FC" };
-    const base = { x: 0.85, w: 11.6, fontFace: FONT, lang: "zh-CN", margin: 0 };
-    item.addText(heading, { ...base, y: 0.55, h: 0.65, fontSize: 30, bold: true, color: "123055" });
-    if (content !== undefined) item.addText(safeText(content), {
-      ...base, y: 1.55, h: 5.05, fontSize: 19, valign: "top", color: "182842", breakLine: false,
+    item.background = { color: theme.background };
+    for (const { x, y, w, h, color } of theme.decoration) {
+      item.addShape(pptx.ShapeType.rect, { x, y, w, h, fill: { color }, line: { transparency: 100 } });
+    }
+    const base = { x: 0.85, w: 11.6, fontFace: theme.bodyFont, lang: "zh-CN", margin: 0 };
+    item.addText(heading, {
+      ...base, fontFace: theme.headingFont, y: 0.55, h: 0.65, fontSize: theme.headingSize,
+      bold: true, color: theme.heading,
     });
-    item.addText(period, { ...base, y: 6.95, h: 0.25, fontSize: 11, color: "405575" });
+    if (content !== undefined) item.addText(safeText(content), {
+      ...base, y: 1.55, h: 5.05, fontSize: 19, valign: "top", color: theme.body, breakLine: false,
+    });
+    item.addText(period, { ...base, y: 6.95, h: 0.25, fontSize: 11, color: theme.secondary });
     return item;
   };
   slide("项目组会汇报", `报告范围：${period}\n\n来源：已保存的项目周报。系统事件与人工记录分开呈现。`);
@@ -161,7 +175,7 @@ export function buildMeetingPptx(
   if (report.sources.length) {
     activity.addNotes(report.sources.map((event) => `${event.id} · ${label(event.event_type)} · ${event.created_at}`).join("\n"));
   }
-  if (schedule) addGanttSlides(pptx, slide, schedule);
+  if (schedule) addGanttSlides(pptx, slide, schedule, theme);
   for (const [key, heading] of SECTIONS) {
     const chunks = pages(report.sections[key]);
     chunks.forEach((body, i) => slide(chunks.length > 1 ? `${heading}（${i + 1}/${chunks.length}）` : heading, body));
@@ -171,11 +185,13 @@ export function buildMeetingPptx(
 
 export async function downloadMeetingPptx(
   report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: MeetingGanttSnapshot,
+  themeId: MeetingThemeId = DEFAULT_MEETING_THEME,
 ) {
-  const deck = buildMeetingPptx(report, label, schedule);
+  const deck = buildMeetingPptx(report, label, schedule, themeId);
   const suffix = schedule ? "-schedule" : "";
+  const themeSuffix = themeId === DEFAULT_MEETING_THEME ? "" : `-${themeId}`;
   await deck.writeFile({
-    fileName: `meeting-${report.period.start}-${report.period.end}-v${report.version}${suffix}.pptx`,
+    fileName: `meeting-${report.period.start}-${report.period.end}-v${report.version}${themeSuffix}${suffix}.pptx`,
     compression: true,
   });
 }

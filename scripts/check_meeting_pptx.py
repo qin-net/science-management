@@ -1,15 +1,26 @@
 """Check the actual editable slide and notes XML emitted by the meeting export."""
 
+import argparse
 import re
-import sys
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main",
       "p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
 
+THEMES = {
+    # background, title, body, heading font, native accent, to-do schedule bar
+    "minimal-academic": ("F4F7FC", "123055", "182842", "Microsoft YaHei", None, "5D7189"),
+    "dark-tech": ("0D1724", "E7F7FC", "E4EDF6", "Microsoft YaHei", "56DCEA", "A3B7CE"),
+    "nature": ("FAF6ED", "642D3E", "332D2B", "SimSun", "954458", "5D7189"),
+    "ieee": ("FFFFFF", "FFFFFF", "162844", "Microsoft YaHei", "083671", "5D7189"),
+    "modern-business": ("EAF4EF", "153E34", "1B342D", "Microsoft YaHei", "207D5F", "5D7189"),
+}
 
-def check(path: str, schedule: bool = False, report_version: int = 1) -> None:
+
+def check(
+    path: str, schedule: bool = False, report_version: int = 1, theme: str = "minimal-academic"
+) -> None:
     with ZipFile(path) as deck:
         slides = [ET.fromstring(deck.read(name)) for name in deck.namelist()
                   if re.fullmatch(r"ppt/slides/slide\d+\.xml", name)]
@@ -18,6 +29,23 @@ def check(path: str, schedule: bool = False, report_version: int = 1) -> None:
     assert len(slides) >= 6
     assert all(slide.findall(".//p:sp/p:txBody", NS) for slide in slides)
     assert all(not slide.findall(".//p:pic", NS) for slide in slides)
+    background, title, body, font, accent, todo_bar = THEMES[theme]
+    for slide in slides:
+        color = slide.find("./p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr", NS)
+        assert color is not None and color.attrib["val"] == background
+    cover = slides[0]
+    cover_text = cover.findall(".//p:sp/p:txBody", NS)
+    cover_title, cover_body = cover_text[:2]
+    assert "项目组会汇报" in [node.text for node in cover_title.findall(".//a:t", NS)]
+    assert title in {node.attrib["val"] for node in cover_title.findall(".//a:srgbClr", NS)}
+    assert font in {node.attrib["typeface"] for node in cover_title.findall(".//a:latin", NS)}
+    assert body in {node.attrib["val"] for node in cover_body.findall(".//a:srgbClr", NS)}
+    if accent:
+        assert any(
+            shape.find("./a:prstGeom[@prst='rect']", NS) is not None
+            and shape.find(f"./a:solidFill/a:srgbClr[@val='{accent}']", NS) is not None
+            for shape in cover.findall(".//p:sp/p:spPr", NS)
+        )
     text = "\n".join(node.text or "" for slide in slides for node in slide.findall(".//a:t", NS))
     assert f"周报第 {report_version} 版" in text
     if report_version == 1:
@@ -46,7 +74,7 @@ def check(path: str, schedule: bool = False, report_version: int = 1) -> None:
         bars = []
         for shape in chart[0].findall(".//p:sp/p:spPr", NS):
             color = shape.find("./a:solidFill/a:srgbClr", NS)
-            if color is not None and color.attrib.get("val") == "5D7189":
+            if color is not None and color.attrib.get("val") == todo_bar:
                 geometry = shape.find("./a:prstGeom", NS)
                 bounds = shape.find("./a:xfrm/a:ext", NS)
                 assert geometry is not None and geometry.attrib["prst"] == "rect"
@@ -58,4 +86,9 @@ def check(path: str, schedule: bool = False, report_version: int = 1) -> None:
 
 
 if __name__ == "__main__":
-    check(sys.argv[1], "--schedule" in sys.argv[2:])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("path")
+    parser.add_argument("--schedule", action="store_true")
+    parser.add_argument("--theme", choices=THEMES, default="minimal-academic")
+    args = parser.parse_args()
+    check(args.path, args.schedule, theme=args.theme)

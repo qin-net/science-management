@@ -5,6 +5,7 @@ import { type FormEvent, useState } from "react";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
 import type { MeetingReport } from "@/lib/meetingPptx";
+import { DEFAULT_MEETING_THEME, MEETING_THEME_NAMES, type MeetingThemeId } from "@/lib/meetingThemes";
 import type { TasksPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
@@ -64,6 +65,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
   const [exporting, setExporting] = useState<"deck" | "bundle" | "archive" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [includeSchedule, setIncludeSchedule] = useState(false);
+  const [theme, setTheme] = useState<MeetingThemeId>(DEFAULT_MEETING_THEME);
 
   const archiveUrl = versionUrl.replace("/weekly-report?", "/weekly-report/archive?");
   const archive = useResource(async () => {
@@ -83,7 +85,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
       if (kind === "deck") {
         const { downloadMeetingPptx } = await import("@/lib/meetingPptx");
         if (!includeSchedule) {
-          await downloadMeetingPptx(saved, label);
+          await downloadMeetingPptx(saved, label, undefined, theme);
           return;
         }
         const page = await api<TasksPage>(`/projects/${projectId}/tasks?limit=${GANTT_TASK_LIMIT}`, {
@@ -102,7 +104,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
           tasks: page.items,
           totalTaskCount: page.total,
         });
-        await downloadMeetingPptx(saved, label, snapshot);
+        await downloadMeetingPptx(saved, label, snapshot, theme);
       } else {
         const { buildDeliveryBundle, downloadDeliveryBundle } = await import("@/lib/deliveryBundle");
         const scheduleFile = includeSchedule
@@ -157,6 +159,13 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
       <input type="checkbox" checked={includeSchedule} disabled={exporting !== null}
         onChange={(event) => setIncludeSchedule(event.target.checked)} />
       在组会 PPTX 和成果包中附带任务排期
+    </label>
+    <label className="row">
+      组会 PPTX 风格（仅独立导出）
+      <select value={theme} disabled={exporting !== null}
+        onChange={(event) => setTheme(event.target.value as MeetingThemeId)}>
+        {Object.entries(MEETING_THEME_NAMES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
     </label>
     <button type="button" disabled={exporting !== null} onClick={() => void exportReport("deck")}>
       {exporting === "deck" ? "正在导出组会 PPTX" : "导出组会 PPTX"}
