@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
+import { MatrixTrend } from "@/components/MatrixTrend";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 import type { BlocksPage } from "@/lib/types";
@@ -290,6 +291,7 @@ export function LiteratureMatrix({ projectId, canWrite }: { projectId: string; c
         {offset > 0 && <button type="button" onClick={() => setOffset((n) => Math.max(0, n - LIMIT))}>上一页</button>}
         {data.data?.has_more && <button type="button" onClick={() => setOffset((n) => n + LIMIT)}>下一页</button>}
       </div>
+      <MatrixTrend projectId={projectId} />
     </section>
   );
 }

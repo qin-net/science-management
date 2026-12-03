@@ -608,3 +608,42 @@ export type PaperFigure = {
 };
 
 export type PaperFigures = { parsed: boolean; extracted: boolean; items: PaperFigure[] };
+
+/** Matrix trend timeline (specs/matrix-trend-timeline). Derived from papers + matrix cells. */
+export type TrendSource = {
+  block_id: string;
+  version_id: string;
+  page_no: number;
+  status: "current" | "superseded_version" | "superseded_parse" | "missing";
+};
+
+export type TrendLabel = {
+  dimension: "method" | "dataset" | "innovation";
+  text: string;
+  truncated: boolean;
+  cell_version: number;
+  source: TrendSource | null;
+};
+
+export type TrendPaper = {
+  paper_id: string;
+  title: string | null;
+  year: number | null;
+  venue: string | null;
+  labels: TrendLabel[];
+};
+
+export type TrendBucket = { year: number | null; count: number; papers: TrendPaper[] };
+
+export type TrendTimeline = {
+  buckets: TrendBucket[];
+  first_appearances: {
+    method: { text: string; year: number }[];
+    dataset: { text: string; year: number }[];
+  };
+  total_papers: number;
+  included_papers: number;
+  limit: number;
+  truncated: boolean;
+  empty_reason: "no_papers" | "no_years" | null;
+};

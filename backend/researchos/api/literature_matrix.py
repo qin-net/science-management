@@ -1,11 +1,12 @@
 """Project-scoped, manually maintained literature comparison cells."""
 
 import uuid
-from typing import Literal
+from datetime import datetime
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from researchos.agent_records import EvidenceStatus
@@ -71,6 +72,63 @@ class MatrixPage(BaseModel):
     rows: list[MatrixRow]
     has_more: bool
     dimensions: list[DimensionOut]
+
+
+TIMELINE_LIMIT = 300
+# Labels are display summaries of manually entered cells, never generated trend claims.
+LABEL_CHARS = 200
+TIMELINE_DIMENSIONS = ("method", "dataset", "innovation")
+TrendDimension = Literal["method", "dataset", "innovation"]
+
+
+class TrendSource(BaseModel):
+    block_id: uuid.UUID
+    version_id: uuid.UUID
+    page_no: int
+    status: EvidenceStatus
+
+
+class TrendLabel(BaseModel):
+    dimension: TrendDimension
+    text: str
+    truncated: bool
+    cell_version: int
+    source: TrendSource | None
+
+
+class TrendPaper(BaseModel):
+    paper_id: uuid.UUID
+    title: str | None
+    year: int | None
+    venue: str | None
+    labels: list[TrendLabel]
+
+
+class TrendBucket(BaseModel):
+    year: int | None
+    count: int
+    papers: list[TrendPaper]
+
+
+class FirstAppearance(BaseModel):
+    text: str
+    year: int
+
+
+class TrendFirstAppearances(BaseModel):
+    method: list[FirstAppearance]
+    dataset: list[FirstAppearance]
+
+
+class TrendTimeline(BaseModel):
+    buckets: list[TrendBucket]
+    first_appearances: TrendFirstAppearances
+    total_papers: int
+    included_papers: int
+    limit: int
+    truncated: bool
+    # Explicit empty/partial states: no papers at all, or papers but no known year.
+    empty_reason: Literal["no_papers", "no_years"] | None
 
 
 def _output(
@@ -170,6 +228,212 @@ def get_matrix(
             render_dimension(item) for item in list_for_project(db, project_id)
         ],
     )
+
+
+def _trend_label(dimension: str, raw: str) -> tuple[str, str, bool] | None:
+    """Return (display text, normalized key, truncated) or None for an empty cell.
+
+    Method and dataset use the first non-empty line; innovation is collapsed to one line.
+    The normalized key is the full text before display truncation, casefolded and trimmed,
+    so two different long labels cannot be merged by a shared 200-character prefix.
+    """
+    text = raw.strip()
+    if not text:
+        return None
+    if dimension in ("method", "dataset"):
+        line = next((part.strip() for part in text.splitlines() if part.strip()), "")
+        if not line:
+            return None
+        normalized = line.casefold()
+        display = line
+    else:
+        collapsed = " ".join(text.split())
+        if not collapsed:
+            return None
+        normalized = collapsed.casefold()
+        display = collapsed
+    return display[:LABEL_CHARS], normalized, len(display) > LABEL_CHARS
+
+
+def _trend_source(
+    cell: LiteratureMatrixCell,
+    versions: dict[uuid.UUID, tuple[uuid.UUID | None, uuid.UUID | None]],
+    known: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID, str]],
+) -> TrendSource | None:
+    raw = cell.source
+    if raw is None:
+        return None
+    version_id, parse_job = versions.get(cell.paper_id, (None, None))
+    block = known.get(uuid.UUID(raw["block_id"]))
+    expected = (
+        uuid.UUID(raw["version_id"]),
+        uuid.UUID(raw["parse_job_id"]),
+        raw["content_hash"],
+    )
+    if block != expected:
+        state: EvidenceStatus = "missing"
+    elif raw["version_id"] != str(version_id):
+        state = "superseded_version"
+    elif raw["parse_job_id"] != str(parse_job):
+        state = "superseded_parse"
+    else:
+        state = "current"
+    return TrendSource(
+        block_id=uuid.UUID(raw["block_id"]),
+        version_id=uuid.UUID(raw["version_id"]),
+        page_no=raw["page_no"],
+        status=state,
+    )
+
+
+@router.get("/timeline", response_model=TrendTimeline)
+def get_timeline(
+    project_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> TrendTimeline:
+    """Chronology derived only from project papers and their manually entered matrix cells.
+
+    Unknown years are a separate bucket at the end. A first-appearance year is the earliest
+    known year in which a normalized cell text occurs; unknown-year papers do not contribute.
+    """
+    require_project(db, user, project_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    total = (
+        db.scalar(select(func.count()).select_from(Paper).where(Paper.project_id == project_id))
+        or 0
+    )
+    rows = db.execute(
+        select(
+            Paper.id,
+            Paper.title,
+            Paper.year,
+            Paper.venue,
+            Paper.created_at,
+            Paper.current_version_id,
+        )
+        .where(Paper.project_id == project_id)
+        .order_by(Paper.created_at, Paper.id)
+        .limit(TIMELINE_LIMIT + 1)
+    ).all()
+    truncated = len(rows) > TIMELINE_LIMIT
+    selected = rows[:TIMELINE_LIMIT]
+    paper_ids = [row.id for row in selected]
+    versions = {
+        ident: (version, parse)
+        for ident, version, parse in db.execute(
+            select(PaperVersion.paper_id, PaperVersion.id, PaperVersion.current_parse_job_id)
+            .join(Paper, Paper.current_version_id == PaperVersion.id)
+            .where(Paper.project_id == project_id, Paper.id.in_(paper_ids))
+        )
+    }
+    cells = list(
+        db.scalars(
+            select(LiteratureMatrixCell).where(
+                LiteratureMatrixCell.paper_id.in_(paper_ids),
+                LiteratureMatrixCell.dimension.in_(TIMELINE_DIMENSIONS),
+            )
+        )
+    )
+    by_cell = {(cell.paper_id, cell.dimension): cell for cell in cells}
+    block_ids = [uuid.UUID(cell.source["block_id"]) for cell in cells if cell.source]
+    known = {
+        ident: (version, parse, digest)
+        for ident, version, parse, digest in db.execute(
+            select(
+                PaperBlock.id,
+                PaperBlock.paper_version_id,
+                PaperBlock.parse_job_id,
+                PaperBlock.content_hash,
+            ).where(PaperBlock.project_id == project_id, PaperBlock.id.in_(block_ids))
+        )
+    }
+
+    records: list[
+        tuple[int | None, datetime, uuid.UUID, TrendPaper, dict[str, tuple[str, str]]]
+    ] = []
+    for ident, title, year, venue, created_at, _ in selected:
+        labels: list[TrendLabel] = []
+        keys: dict[str, tuple[str, str]] = {}
+        for dimension in TIMELINE_DIMENSIONS:
+            cell = by_cell.get((ident, dimension))
+            if cell is None:
+                continue
+            parsed = _trend_label(dimension, cell.text)
+            if parsed is None:
+                continue
+            display, normalized, clipped = parsed
+            labels.append(
+                TrendLabel(
+                    dimension=cast(TrendDimension, dimension),
+                    text=display,
+                    truncated=clipped,
+                    cell_version=cell.version,
+                    source=_trend_source(cell, versions, known),
+                )
+            )
+            if dimension in ("method", "dataset"):
+                keys[dimension] = (display, normalized)
+        records.append(
+            (
+                year,
+                created_at,
+                ident,
+                TrendPaper(
+                    paper_id=ident, title=title, year=year, venue=venue, labels=labels
+                ),
+                keys,
+            )
+        )
+
+    buckets: dict[int | None, list[TrendPaper]] = {}
+    for year, _, _, paper, _ in records:
+        buckets.setdefault(year, []).append(paper)
+    ordered_years: list[int | None] = []
+    ordered_years.extend(sorted(year for year in buckets if year is not None))
+    if None in buckets:
+        ordered_years.append(None)
+    bucket_out = [
+        TrendBucket(year=year, count=len(buckets[year]), papers=buckets[year])
+        for year in ordered_years
+    ]
+
+    # Earliest known year wins; ties follow the stable paper order (created_at, paper id).
+    first: dict[str, dict[str, tuple[int, str]]] = {"method": {}, "dataset": {}}
+    for year, _, _, _, keys in sorted(
+        (record for record in records if record[0] is not None),
+        key=lambda record: (record[0], record[1], record[2]),
+    ):
+        for dimension, (display, normalized) in keys.items():
+            if normalized not in first[dimension]:
+                first[dimension][normalized] = (year, display)  # type: ignore[arg-type]
+    appearances = TrendFirstAppearances(
+        method=_appearance_list(first["method"]),
+        dataset=_appearance_list(first["dataset"]),
+    )
+    known_years = [year for year in buckets if year is not None]
+    empty_reason: Literal["no_papers", "no_years"] | None = (
+        "no_papers" if total == 0 else ("no_years" if not known_years else None)
+    )
+    return TrendTimeline(
+        buckets=bucket_out,
+        first_appearances=appearances,
+        total_papers=total,
+        included_papers=len(selected),
+        limit=TIMELINE_LIMIT,
+        truncated=truncated,
+        empty_reason=empty_reason,
+    )
+
+
+def _appearance_list(items: dict[str, tuple[int, str]]) -> list[FirstAppearance]:
+    return [
+        FirstAppearance(text=text, year=year)
+        for _, (year, text) in sorted(
+            items.items(), key=lambda item: (item[1][0], item[1][1].casefold(), item[1][1])
+        )
+    ]
 
 
 def _lock_paper(db: Session, project_id: uuid.UUID, paper_id: uuid.UUID) -> Paper:

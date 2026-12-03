@@ -875,3 +875,48 @@ button.note-quote.jump {
   white-space: nowrap;
 }
 .task-node-label span { color: var(--muted); font-size: 0.75rem; }
+
+/* Matrix trend timeline (specs/matrix-trend-timeline). Native CSS only, no chart runtime. */
+.trend-axis {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 0;
+}
+.trend-year {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 2.8rem;
+  padding: 4px 6px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.trend-year:hover:not(:disabled) { background: var(--panel-raised); }
+.trend-year.selected { border-color: var(--cyan); background: var(--panel-raised); }
+.trend-year .trend-bar {
+  display: block;
+  width: 1.4rem;
+  min-height: 6px;
+  border-radius: 4px 4px 0 0;
+  background: var(--cyan);
+  opacity: 0.55;
+}
+.trend-year.selected .trend-bar { opacity: 1; }
+.trend-count { color: var(--muted); font-size: 0.75rem; }
+.trend-tag {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.8rem;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.trend-tag a { font-size: 0.75rem; }
+.trend-bucket.selected summary { color: var(--cyan); }
