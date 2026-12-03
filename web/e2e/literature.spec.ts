@@ -118,6 +118,48 @@ test("PubMed is independently selectable and returns a link to the original reco
   expect((await control(page, "/seen?source=pubmed")).count).toBe(2);
 });
 
+test("DBLP can be selected in search and Radar, with incompatible year inputs explained", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  const literature = page.getByTestId("literature-search");
+  const picker = literature.getByRole("group", { name: "检索来源" });
+  await expect(picker.getByRole("checkbox", { name: "DBLP" })).not.toBeChecked();
+  for (const source of ["arXiv", "OpenAlex", "Crossref"]) {
+    await picker.getByRole("checkbox", { name: source }).uncheck();
+  }
+  await picker.getByRole("checkbox", { name: "DBLP" }).check();
+  const year = literature.getByLabel("起始年份");
+  const submit = literature.getByRole("button", { name: "检索", exact: true });
+  await year.fill("2020");
+  await expect(literature.getByText(/DBLP 不支持年份范围/)).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await year.fill("");
+  await search(page, "bibliographic index");
+  await expect(status(page, "dblp")).toHaveAttribute("data-status", "ok");
+  await expect(status(page, "crossref")).toHaveCount(0);
+  const first = literature.getByTestId("search-result").filter({ hasText: "Synthetic DBLP lead." });
+  await expect(first).toContainText("来源：DBLP");
+  await expect(first.getByRole("link", { name: "来源页面" }))
+    .toHaveAttribute("href", "https://dblp.org/rec/conf/fixture/ChenG23");
+
+  const radar = page.getByRole("region", { name: "文献雷达" });
+  const radarPicker = radar.getByRole("group", { name: "雷达来源" });
+  for (const source of ["arXiv", "OpenAlex", "Crossref"]) {
+    await radarPicker.getByRole("checkbox", { name: source }).uncheck();
+  }
+  await radarPicker.getByRole("checkbox", { name: "DBLP" }).check();
+  await radar.getByLabel("雷达关键词").fill("bibliographic index");
+  const radarYear = radar.getByLabel("起始年份");
+  const capture = radar.getByRole("button", { name: "采集检索快照" });
+  await radarYear.fill("2020");
+  await expect(radar.getByText(/DBLP 不支持年份范围/)).toBeVisible();
+  await expect(capture).toBeDisabled();
+  await expect(radar.getByRole("button", { name: "保存追踪范围" })).toBeDisabled();
+  await radarYear.fill("");
+  await capture.click();
+  await expect(radar.getByText(/DBLP · 成功/)).toBeVisible();
+});
+
 test("J2: failing sources say why while the working source still shows results", async ({
   page,
 }) => {

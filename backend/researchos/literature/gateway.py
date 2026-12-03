@@ -1,7 +1,7 @@
 """One guarded call to one source: cache, cross-process pacing, cooldown, quota, retry.
 
-Pacing state lives in PostgreSQL so that several API processes share it. arXiv, Crossref and PubMed
-are serialized with a session-level advisory lock held for the whole request; the lock is
+Pacing state lives in PostgreSQL so that several API processes share it. arXiv, Crossref, PubMed
+and DBLP are serialized with a session-level advisory lock held for the whole request. The lock is
 tied to the connection, so a crashed process releases it. Everything here runs on a dedicated
 autocommit connection, so no transaction is open during the network call.
 """
@@ -23,11 +23,18 @@ from researchos.literature.types import BadResponse, Record, SourceOutcome
 
 log = logging.getLogger("researchos.literature")
 
-LOCK_KEYS = {"arxiv": 740_001, "crossref": 740_002, "pubmed": 740_003}
-NAMES = {"arxiv": "arXiv", "openalex": "OpenAlex", "crossref": "Crossref", "pubmed": "PubMed"}
+LOCK_KEYS = {"arxiv": 740_001, "crossref": 740_002, "pubmed": 740_003, "dblp": 740_004}
+NAMES = {
+    "arxiv": "arXiv",
+    "openalex": "OpenAlex",
+    "crossref": "Crossref",
+    "pubmed": "PubMed",
+    "dblp": "DBLP",
+}
 OPENALEX_SPACING = 0.2
 DEFAULT_COOLDOWN = 60.0
 DEFAULT_CROSSREF_INTERVAL = 1.0
+DBLP_INTERVAL = 2.0
 DEFAULT_SEARCH_COST_USD = 0.001
 RETRY_PAUSE = 0.3
 
@@ -148,6 +155,8 @@ def _interval(settings: Settings, source: str, learned: float | None) -> float:
         return learned or DEFAULT_CROSSREF_INTERVAL
     if source == "pubmed":
         return http.PUBMED_SPACING
+    if source == "dblp":
+        return DBLP_INTERVAL
     return OPENALEX_SPACING
 
 

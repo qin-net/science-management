@@ -20,6 +20,7 @@ const SOURCE_NAMES: Record<SourceName, string> = {
   openalex: "OpenAlex",
   crossref: "Crossref",
   pubmed: "PubMed",
+  dblp: "DBLP",
 };
 const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as SourceName[];
 const DEFAULT_SOURCES: SourceName[] = ["arxiv", "openalex", "crossref"];
@@ -278,6 +279,7 @@ export function LiteratureSearch({
   const [remoteSemantic, setRemoteSemantic] = useState(false);
   const [sources, setSources] = useState<SourceName[]>(DEFAULT_SOURCES);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const dblpHasYears = sources.includes("dblp") && Boolean(yearFrom || yearTo);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -296,7 +298,7 @@ export function LiteratureSearch({
   }
 
   async function runSearch(words: string, from: string, to: string, useRemote = false) {
-    if (!sources.length) return;
+    if (!sources.length || (sources.includes("dblp") && (from || to))) return;
     const body: Record<string, unknown> = { query: words.trim(), sources };
     if (useRemote) body.remote_semantic = true;
     for (const [field, value] of [["year_from", from], ["year_to", to]]) {
@@ -386,7 +388,7 @@ export function LiteratureSearch({
               onChange={(event) => setYearTo(event.target.value)}
             />
           </label>
-          <button className="primary" disabled={searching || !sources.length}>
+          <button className="primary" disabled={searching || !sources.length || dblpHasYears}>
             {searching ? "检索中…" : "检索"}
           </button>
         </div>
@@ -406,6 +408,9 @@ export function LiteratureSearch({
               rel="noreferrer" className="small">NCBI 使用声明</a>
           )}
         </fieldset>
+        {sources.includes("dblp") && (
+          <p className="muted small" role="status">DBLP 不支持年份范围。检索前请清除年份或取消选择 DBLP。</p>
+        )}
         <div className="stack">
           <label className="row small">
             <input

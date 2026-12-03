@@ -520,6 +520,7 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
         "OPENALEX_BASE_URL": f"{upstream.url}/openalex",
         "CROSSREF_BASE_URL": f"{upstream.url}/crossref",
         "PUBMED_BASE_URL": f"{upstream.url}/pubmed",
+        "DBLP_BASE_URL": f"{upstream.url}/dblp",
         "OPENALEX_API_KEY": "",
         "SEARCH_SOURCE_TIMEOUT_SECONDS": "2",
         "SEARCH_MAX_WAIT_SECONDS": "3",

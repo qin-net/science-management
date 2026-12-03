@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sources"
-SOURCES = ("arxiv", "openalex", "crossref", "pubmed")
+SOURCES = ("arxiv", "openalex", "crossref", "pubmed", "dblp")
 
 ARXIV_HEAD = (
     '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom" '
@@ -98,6 +98,12 @@ def default_pubmed(seen: Seen) -> Reply:
     return _json_404("not found")
 
 
+def default_dblp(seen: Seen) -> Reply:
+    if seen.path == "/dblp/search/publ/api":
+        return Reply(body=_fixture("dblp-search.json"), headers={"Content-Type": "application/json"})
+    return _json_404("not found")
+
+
 Handler = Callable[[Seen], Reply]
 
 
@@ -108,6 +114,7 @@ class FakeUpstream:
             "openalex": default_openalex,
             "crossref": default_crossref,
             "pubmed": default_pubmed,
+            "dblp": default_dblp,
         }
         self.seen: dict[str, list[Seen]] = {name: [] for name in SOURCES}
         self.lock = threading.Lock()

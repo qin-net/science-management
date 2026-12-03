@@ -7,7 +7,9 @@ import { api, ApiFailure, sendJson } from "@/lib/api";
 import type { SourceName, SourceReport } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
-const SOURCES = { arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex", pubmed: "PubMed" };
+const SOURCES = {
+  arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex", pubmed: "PubMed", dblp: "DBLP",
+};
 const NAMES = Object.keys(SOURCES) as SourceName[];
 const DEFAULT_SOURCES: SourceName[] = ["arxiv", "crossref", "openalex"];
 
@@ -157,6 +159,7 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
+  const dblpHasYears = sources.includes("dblp") && Boolean(from || to);
   const current = snapshots.data?.find((sample) => sample.id === selected) ?? snapshots.data?.[0];
 
   function useScope(scope: Snapshot["scope"]) {
@@ -168,7 +171,7 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
   }
 
   async function perform(action: "sample" | "save" | "delete", watchId?: string) {
-    if (busy || (action !== "delete" && (!query.trim() || !sources.length))) return;
+    if (busy || (action !== "delete" && (!query.trim() || !sources.length || dblpHasYears))) return;
     setBusy(true);
     setError(null);
     try {
@@ -215,13 +218,20 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
             rel="noreferrer" className="small">NCBI 使用声明</a>
         )}
       </fieldset>
+      {sources.includes("dblp") && (
+        <p className="muted small" role="status">DBLP 不支持年份范围。采样前请清除年份或取消选择 DBLP。</p>
+      )}
       <div className="row">
         <label>起始年份<input type="number" min={1500} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label>结束年份<input type="number" min={1500} value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <label>每源上限<input type="number" min={1} max={25} required value={limit || ""} onChange={(e) => setLimit(e.target.valueAsNumber || 0)} /></label>
       </div>
-      <button type="submit" disabled={busy || !query.trim() || !sources.length}>{busy ? "正在处理" : "采集检索快照"}</button>
-      <button type="submit" value="watch" disabled={busy || !query.trim() || !sources.length}>保存追踪范围</button>
+      <button type="submit" disabled={busy || !query.trim() || !sources.length || dblpHasYears}>
+        {busy ? "正在处理" : "采集检索快照"}
+      </button>
+      <button type="submit" value="watch" disabled={busy || !query.trim() || !sources.length || dblpHasYears}>
+        保存追踪范围
+      </button>
     </form>}
     {watches.error && <ErrorNotice error={watches.error} onRetry={watches.reload} />}
     {!!watches.data?.length && <ul aria-label="已保存追踪范围">{watches.data.map((watch) => <li key={watch.id}>

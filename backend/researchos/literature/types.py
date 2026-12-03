@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, field
 
 DEFAULT_SOURCES = ("arxiv", "openalex", "crossref")
-SOURCES = (*DEFAULT_SOURCES, "pubmed")
+SOURCES = (*DEFAULT_SOURCES, "pubmed", "dblp")
 
 
 @dataclass

@@ -77,7 +77,7 @@ def _search_one(settings: Settings, source: str, q: dict, *, retry: bool = True)
         key,
         settings.search_cache_ttl_seconds,
         request,
-        lambda body: http.parse_search(source, body),
+        lambda body: http.parse_search(source, body, limit=q["limit"]),
         retry=retry,
     )
 

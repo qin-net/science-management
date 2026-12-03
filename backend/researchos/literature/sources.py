@@ -138,6 +138,14 @@ def build_search(
         if settings.contact_email:
             params["email"] = settings.contact_email
         return Request(f"{settings.pubmed_base_url.rstrip('/')}/esearch.fcgi", params, headers)
+    if source == "dblp":
+        if year_from is not None or year_to is not None:
+            return None
+        return Request(
+            f"{settings.dblp_base_url.rstrip('/')}/search/publ/api",
+            {"q": query, "format": "json", "h": limit, "c": 0},
+            headers,
+        )
     params = {"query.bibliographic": query, "select": CROSSREF_SELECT, "rows": limit}
     filters = []
     if year_from is not None:
@@ -250,13 +258,17 @@ def retry_after_seconds(headers: httpx.Headers, default: float) -> float:
     return default
 
 
-def parse_search(source: str, body: bytes) -> tuple[list[Record], int | None]:
+def parse_search(
+    source: str, body: bytes, *, limit: int = 25
+) -> tuple[list[Record], int | None]:
     if source == "arxiv":
         return parsers.parse_arxiv(body)
     if source == "openalex":
         return parsers.parse_openalex_search(body)
     if source == "pubmed":
         raise BadResponse("PubMed results require matching document summaries")
+    if source == "dblp":
+        return parsers.parse_dblp_search(body, limit)
     return parsers.parse_crossref_search(body)
 
 

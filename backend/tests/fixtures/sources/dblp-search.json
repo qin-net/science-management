@@ -1,0 +1,31 @@
+{
+  "result": {
+    "status": {"@code": "200", "text": "OK"},
+    "hits": {
+      "@total": "3",
+      "@sent": "3",
+      "hit": [
+        {
+          "info": {
+            "authors": {"author": [{"@pid": "80/902", "text": "Rui Chen"}, "A. García"]},
+            "title": "Synthetic DBLP lead.",
+            "venue": "Fixture Conf",
+            "year": "2023",
+            "doi": "10.1038/nature14539",
+            "ee": "https://publisher.invalid/private-paper",
+            "access": "closed",
+            "key": "conf/fixture/ChenG23"
+          }
+        },
+        {
+          "info": {
+            "authors": {"author": {"@pid": "11/000", "text": "R. Singh"}},
+            "title": "Synthetic DBLP record without a DOI.",
+            "key": "journals/fixture/Singh24"
+          }
+        },
+        {"info": {"title": "Excess fixture hit", "key": "conf/fixture/Excess24"}}
+      ]
+    }
+  }
+}

@@ -38,6 +38,8 @@ def _validated(payload: SearchIn) -> dict:
     sources = list(DEFAULT_SOURCES) if payload.sources is None else payload.sources
     if not sources or len(set(sources)) != len(sources) or not set(sources) <= set(SOURCES):
         raise _invalid("sources must be a non-empty list of distinct known sources", "sources")
+    if "dblp" in sources and (payload.year_from is not None or payload.year_to is not None):
+        raise _invalid("DBLP does not support publication year ranges in this search", "sources")
     ceiling = datetime.now(UTC).year + 1
     for name in ("year_from", "year_to"):
         value = getattr(payload, name)

@@ -318,3 +318,75 @@ def _pubmed_item(uid: str, item: dict) -> Record:
         arxiv_id=arxiv_id_from_doi(doi),
         landing_url=f"https://pubmed.ncbi.nlm.nih.gov/{uid}/",
     )
+
+
+# --- DBLP --------------------------------------------------------------------------
+
+
+def parse_dblp_search(body: bytes, limit: int) -> tuple[list[Record], int | None]:
+    result = _json(body, "DBLP").get("result")
+    if not isinstance(result, dict):
+        raise BadResponse("DBLP returned no search result")
+    status = result.get("status")
+    if isinstance(status, dict) and status.get("@code") not in ("200", 200):
+        raise BadResponse("DBLP reported a search error")
+    hits = result.get("hits")
+    if not isinstance(hits, dict):
+        raise BadResponse("DBLP response has no publication hits")
+    raw_total = hits.get("@total")
+    if isinstance(raw_total, str) and re.fullmatch(r"[0-9]{1,10}", raw_total):
+        raw_total = int(raw_total)
+    total = _int(raw_total)
+    if total is None or total > 2_147_483_647:
+        raise BadResponse("DBLP returned an invalid hit count")
+    if total == 0:
+        return [], 0
+
+    items = hits.get("hit")
+    if isinstance(items, dict):
+        items = [items]
+    if not isinstance(items, list):
+        raise BadResponse("DBLP response has no publication list")
+    records = [
+        _dblp_item(info)
+        for hit in items[:limit]
+        if isinstance(hit, dict) and isinstance((info := hit.get("info")), dict)
+    ]
+    if not records:
+        raise BadResponse("DBLP returned no usable publication records")
+    return records, total
+
+
+def _dblp_item(info: dict) -> Record:
+    authors = info.get("authors")
+    people = authors.get("author") if isinstance(authors, dict) else None
+    if not isinstance(people, list):
+        people = [people]
+    names = [
+        name
+        for person in people
+        if (name := plain(person.get("text") if isinstance(person, dict) else person, 500))
+    ]
+    year = info.get("year")
+    if isinstance(year, str) and re.fullmatch(r"[0-9]{4}", year):
+        year = int(year)
+    doi = normalize_doi(plain(info.get("doi"), 255))
+    key = info.get("key")
+    landing = None
+    if (
+        isinstance(key, str)
+        and len(key) <= 255
+        and re.fullmatch(r"(?:[A-Za-z0-9_.:-]+/)+[A-Za-z0-9_.:-]+", key)
+        and all(segment not in (".", "..") for segment in key.split("/"))
+    ):
+        landing = f"https://dblp.org/rec/{key}"
+    return Record(
+        source="dblp",
+        title=plain(info.get("title"), 2000),
+        authors=names,
+        year=_year(year),
+        venue=plain(info.get("venue"), 1000),
+        doi=doi,
+        arxiv_id=arxiv_id_from_doi(doi),
+        landing_url=landing,
+    )

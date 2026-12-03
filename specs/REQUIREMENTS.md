@@ -30,7 +30,7 @@
 | LIT-03 | Crossref 检索与 DOI | P0 | 完成 | `specs/002` 第 7 节：检索、DOI 导入、DOI 核验。polite pool 未验证，见 7.3 |
 | LIT-04 | Semantic Scholar | P1 | 未做 |  |
 | LIT-05 | PubMed | P1 | 进行中 | 可选 PubMed、PMID 原页、DOI 融合和来源报告在远端离线与 Chromium 验收通过；显式 PMID/PMCID 字段和真实在线验收待补。 |
-| LIT-06 | DBLP | P1 | 未做 |  |
+| LIT-06 | DBLP | P1 | 进行中 | 可选 DBLP 检索与雷达采样已实现，边界与验收见 [DBLP 接入规格](./dblp-source.md)。 |
 | LIT-07 | IEEE/ACM | P2 | 未做 |  |
 | LIT-08 | 自然语言检索 | P0 | 完成 | `specs/016` 第 7 节：一句话描述解析成主题、领域、年份与中英文关键词，原描述与解析存为检索记录；点关键词走三源检索；真实模型实测一次。限制：领域不过滤、不跨关键词合并（D-029） |
 | LIT-09 | 研究问题驱动多轮检索 | P1 | 进行中 | specs/020、037：后台多轮 PDF 补查、可选一次 Crossref 公开检索、证据报告与独立阅读线索；specs/038：项目页分析历史分页与空/错误状态；未做更多来源、自动导入、LangGraph 或真实模型选工具质量评估 |
