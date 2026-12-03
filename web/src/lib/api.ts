@@ -181,7 +181,10 @@ const MESSAGES: Record<string, string> = {
   retrieval_not_ready: "部分论文的索引尚不可用，请稍后重试或缩小论文范围",
   retrieval_busy: "本地论文检索繁忙，请稍后重试",
   paperqa_unavailable: "论文问答组件暂不可用",
-  summary_in_progress: "已有成员正在生成这份总结，请稍后再试",
+  summary_in_progress: "已有成员正在生成这份内容，请稍后再试",
+  method_not_generated: "尚无成员为这个 PDF 版本生成方法动画",
+  template_config_invalid:
+    "模型给出的方法配置没有通过模板的维度或边校验，无法渲染，请重试或换一篇文献",
   summary_source_changed: "文献版本或解析结果有更新，请重新生成总结",
   version_not_parsed: "这个 PDF 版本尚未解析，无法生成复现指南，请等待解析完成",
   version_changed: "这个 PDF 版本已重新解析，请重新生成分析",

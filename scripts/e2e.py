@@ -1089,7 +1089,10 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                             "experiment_ids": [],
                             "dataset_ids": [],
                         },
-
+                    ]
+                }
+            )
+        )
     elif mode == "quality":
         def quality_claim(
             category: str,
@@ -1177,6 +1180,126 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                 )
 
             model.responder = debate_reply
+    elif mode in ("method_animation", "method_animation_drop"):
+        fields = [
+            {"field": "blocks", "value": "4", "quote": "Marker text", "block_number": 1},
+            {"field": "d_model", "value": "512", "quote": "Marker text", "block_number": 1},
+            {"field": "heads", "value": "8", "quote": "Marker text", "block_number": 1},
+            {"field": "ffn_ratio", "value": "4.0", "quote": "Marker text", "block_number": 1},
+        ]
+        if mode == "method_animation_drop":
+            fields.append(
+                {
+                    "field": "dropout",
+                    "value": "0.1",
+                    "quote": "This quote is not in the paper.",
+                    "block_number": 1,
+                }
+            )
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "template": "transformer_stack",
+                    "reason": "",
+                    "closest_templates": [],
+                    "fields": fields,
+                }
+            )
+        )
+    elif mode == "method_animation_sorting":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "template": "sorting_algorithm",
+                    "reason": "",
+                    "closest_templates": [],
+                    "fields": [
+                        {
+                            "field": "algorithm",
+                            "value": "quick_sort",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                        {
+                            "field": "size",
+                            "value": "8",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                        {
+                            "field": "order",
+                            "value": "ascending",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                        {
+                            "field": "pivot",
+                            "value": "middle",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                    ],
+                }
+            )
+        )
+    elif mode == "method_animation_unsupported":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "template": "unsupported",
+                    "reason": "这篇论文的方法是图模型，不在标准模板范围内。",
+                    "closest_templates": ["cnn_chain"],
+                    "fields": [],
+                }
+            )
+        )
+    elif mode == "method_animation_empty":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "template": "transformer_stack",
+                    "reason": "",
+                    "closest_templates": [],
+                    "fields": [],
+                }
+            )
+        )
+    elif mode == "method_animation_invalid":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "template": "transformer_stack",
+                    "reason": "",
+                    "closest_templates": [],
+                    "fields": [
+                        {
+                            "field": "blocks",
+                            "value": "4",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                        {
+                            "field": "d_model",
+                            "value": "10",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                        {
+                            "field": "heads",
+                            "value": "4",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                        {
+                            "field": "ffn_ratio",
+                            "value": "4.0",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                    ],
+                }
+            )
+        )
     elif mode in ("mock_review", "mock_review_bad"):
         if mode == "mock_review_bad":
             model.default = message_reply(text="{not json")

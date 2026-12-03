@@ -17,6 +17,7 @@ import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
 import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
 import { ReferencePanel } from "@/components/ReferencePanel";
+import { MethodAnimationPanel } from "@/components/MethodAnimationPanel";
 import { MotivationPanel } from "@/components/MotivationPanel";
 import { ExperimentDataPanel } from "@/components/ExperimentDataPanel";
 import { ExperimentDesignPanel } from "@/components/ExperimentDesignPanel";
@@ -1172,6 +1173,28 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               projectId={projectId}
               paperId={paperId}
               versionId={version.id}
+              onLocate={(evidence) => {
+                if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                  return false;
+                }
+                const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                if (!target) {
+                  return false;
+                }
+                setRange(null);
+                pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                return true;
+              }}
+            />
+            <MethodAnimationPanel
+              key={`method-animation-${version.id}:${version.current_parse_job_id}`}
+              projectId={projectId}
+              paperId={paperId}
+              versionId={version.id}
+              canGenerate={
+                !readOnly && (role === "member" || role === "admin" || role === "owner")
+              }
+              parsed={blocks.data ? Boolean(blocks.data.parsed) : null}
               onLocate={(evidence) => {
                 if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
                   return false;

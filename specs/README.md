@@ -103,6 +103,7 @@
 | [reading-speech.md](./reading-speech.md) | P1：PDF 阅读器文本块语音朗读（READ-09） |
 | [read-bilingual.md](./read-bilingual.md) | P1：按解析块对齐的全文双语对照与缺失译文生成（READ-07） |
 | [reading-mindmap.md](./reading-mindmap.md) | P1：按章节或页码生成的文献结构思维导图（READ-16） |
+| [read-method-animation.md](./read-method-animation.md) | P3：标准方法模板配置、逐字证据、React Flow/SVG 步骤播放（READ-19） |
 | [limitations-analysis.md](./limitations-analysis.md) | P1：单篇文献的局限与潜在方向，作者陈述与 AI 推断分组（READ-15） |
 | [read-experiment-data.md](./read-experiment-data.md) | P1：单篇文献的实验数据抽取，表格/数值逐字校验与图中估读标注（READ-14） |
 | [extra-paper-code.md](./extra-paper-code.md) | P3：论文到代码草稿，逐字核验依据、补全假设与可核验结果分离（EXTRA-06） |

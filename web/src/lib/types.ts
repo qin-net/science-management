@@ -3510,3 +3510,72 @@ export type CodeTestRunPage = {
   items: CodeTestRun[];
   has_more: boolean;
 };
+
+
+export type MethodTemplateInfo = {
+  id: string;
+  title: string;
+  description: string;
+};
+
+export type MethodField = {
+  key: string;
+  label: string;
+  value: string;
+  evidence: Evidence[];
+};
+
+export type MethodDiagramNode = {
+  id: string;
+  kind: string;
+  label: string;
+  detail: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type MethodDiagramEdge = {
+  id: string;
+  source: string;
+  target: string;
+  label: string | null;
+};
+
+export type MethodDiagram = {
+  kind: "flow" | "svg_bars";
+  nodes: MethodDiagramNode[];
+  edges: MethodDiagramEdge[];
+  bars: { count: number; order: "ascending" | "descending" } | null;
+};
+
+export type MethodStep = {
+  index: number;
+  title: string;
+  detail: string;
+  active_nodes: string[];
+  active_edges: string[];
+  highlight: number[];
+};
+
+export type MethodAnimation = {
+  status: "ok" | "unsupported" | "empty";
+  version_id: string;
+  generated_at: string;
+  language: "zh" | "en";
+  template: MethodTemplateInfo | null;
+  config: Record<string, unknown> | null;
+  fields: MethodField[];
+  diagram: MethodDiagram | null;
+  steps: MethodStep[];
+  reason: string | null;
+  hints: MethodTemplateInfo[];
+  missing_fields: string[];
+  dropped_fields: number;
+  dropped_citations: number;
+  dropped_quotes: number;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+  cached: boolean;
+};
