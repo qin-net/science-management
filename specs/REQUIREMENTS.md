@@ -98,10 +98,10 @@
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
-| WRITE-01 | Word 风格富文本/表格/图片/公式 | P1 | 进行中 | specs/writing-richtext.md：结构化块文档存入既有 ManuscriptVersion.content JSONB，版本级 GET/PUT、真实引用/证据/图片校验与预览面板；不承诺 Word 精确排版，远端 pytest/Chromium 验收待补 |
-| WRITE-02 | 批注与共同编辑 | P2 | 未做 |  |
-| WRITE-03 | LaTeX 编辑与 PDF 预览 | P1 | 进行中 | specs/manuscript-latex：版本化 UTF-8 源码、member+ 保存与 409 冲突、viewer/归档只读、确定性离线 lint（行/列）、编译无沙箱时显式 `compiler_unavailable` 且不生成 PDF；本地静态检查通过，远端 pytest/Chromium 验收待补。 |
-| WRITE-04 | BibTeX/公式补全/模板切换 | P1 | 进行中 | specs/manuscript-latex：引用键来自项目已保存文献（编辑沿用冲突规则）、固定公式目录、三模板显式参数映射/前导预览与 422 校验、写作面板补全；本地静态检查通过，远端验收待补。 |
+| WRITE-01 | Word 风格富文本/表格/图片/公式 | P1 | 未做 |  |
+| WRITE-02 | 批注与共同编辑 | P2 | 进行中 | 版本级批注线程（服务端校验原文区间）、回复/解决/作者编辑，以及每稿件 Yjs 文档房间、事件日志、轮询回退和版本化快照已实现（specs/write-collab-comments）；本地静态检查通过，远端验收待补。 |
+| WRITE-03 | LaTeX 编辑与 PDF 预览 | P1 | 未做 |  |
+| WRITE-04 | BibTeX/公式补全/模板切换 | P1 | 未做 |  |
 | WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 阻塞 | PaperAgent 无许可证，见 D-010；LangGraph 组装路线待 P1.4 |
 | WRITE-06 | 大纲、相关工作、方法、实验章节 | P1 | 进行中 | specs/024 已实现人工大纲和草稿版本；人工切片浏览器已通过；章节结构待做 |
 | WRITE-07 | 学术表达润色/中英翻译 | P1 | 进行中 | specs/writing-polish 已实现选区润色/中英翻译、术语与引用标记校验、客户端替换；远端验收待补 |

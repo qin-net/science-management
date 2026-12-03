@@ -2946,3 +2946,81 @@ export type FlowRunDetail = FlowRunSummary & {
 };
 
 export type FlowRunPage = { items: FlowRunSummary[]; has_more: boolean };
+
+// --- WRITE-02: manuscript comments and collaboration ----------------------------------------
+
+export type ManuscriptComment = {
+  id: string;
+  thread_id: string;
+  author_id: string;
+  author_name: string;
+  body: string;
+  version: number;
+  created_at: string;
+  edited_at: string | null;
+};
+
+export type ManuscriptCommentThread = {
+  id: string;
+  manuscript_id: string;
+  version_no: number;
+  field: "title" | "outline" | "draft";
+  start: number;
+  end: number;
+  quote: string;
+  status: "open" | "resolved";
+  version: number;
+  created_by: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  comments: ManuscriptComment[];
+};
+
+export type ManuscriptCommentThreadPage = {
+  items: ManuscriptCommentThread[];
+  total: number;
+};
+
+export type CollabEvent = {
+  seq: number;
+  kind: "update" | "awareness";
+  actor_id: string;
+  actor_name: string;
+  data: string;
+  created_at: string;
+};
+
+export type CollabPoll = {
+  transport: "poll";
+  events: CollabEvent[];
+  cursor: number;
+  has_more: boolean;
+  truncated: boolean;
+};
+
+export type CollabStatus = {
+  transport: string;
+  websocket_path: string;
+  poll_path: string;
+  cursor: number;
+  snapshot_version: number;
+};
+
+export type CollabSnapshot = {
+  version_no: number;
+  manuscript_id: string;
+  sha256: string;
+  size_bytes: number;
+  created_by: string;
+  created_by_name: string;
+  created_at: string;
+  data: string | null;
+};
+
+export type CollabSnapshotPage = {
+  items: CollabSnapshot[];
+  latest_version: number;
+};

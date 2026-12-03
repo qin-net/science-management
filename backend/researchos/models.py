@@ -2377,3 +2377,143 @@ class ExperimentFlowRunNode(Base):
     duration_ms: Mapped[int | None] = mapped_column(BigInteger)
     failure_reason: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = timestamp()
+
+
+class ManuscriptCommentThread(Base):
+    """A version-scoped comment thread anchored to an exact manuscript range (WRITE-02)."""
+
+    __tablename__ = "manuscript_comment_threads"
+    __table_args__ = (
+        CheckConstraint("version_no >= 1", name="ck_manuscript_comment_thread_version_no"),
+        CheckConstraint(
+            "field in ('title','outline','draft')", name="ck_manuscript_comment_thread_field"
+        ),
+        CheckConstraint(
+            "start_offset >= 0 and end_offset > start_offset",
+            name="ck_manuscript_comment_thread_range",
+        ),
+        CheckConstraint(
+            "char_length(quote) between 1 and 2000",
+            name="ck_manuscript_comment_thread_quote",
+        ),
+        CheckConstraint(
+            "status in ('open','resolved')", name="ck_manuscript_comment_thread_status"
+        ),
+        CheckConstraint("version >= 1", name="ck_manuscript_comment_thread_version"),
+        Index(
+            "ix_manuscript_comment_threads_scope",
+            "project_id",
+            "manuscript_id",
+            "version_no",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    manuscript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscripts.id", ondelete="CASCADE")
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    field: Mapped[str] = mapped_column(String(16))
+    start_offset: Mapped[int] = mapped_column(Integer)
+    end_offset: Mapped[int] = mapped_column(Integer)
+    quote: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp()
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ManuscriptComment(Base):
+    """One comment or reply inside a manuscript thread."""
+
+    __tablename__ = "manuscript_comments"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(body) between 1 and 5000", name="ck_manuscript_comment_body"
+        ),
+        CheckConstraint("version >= 1", name="ck_manuscript_comment_version"),
+        Index(
+            "ix_manuscript_comments_thread_created",
+            "thread_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscript_comment_threads.id", ondelete="CASCADE")
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = timestamp()
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ManuscriptCollabEvent(Base):
+    """An opaque Yjs update or awareness payload in a manuscript room's event log."""
+
+    __tablename__ = "manuscript_collab_events"
+    __table_args__ = (
+        UniqueConstraint("manuscript_id", "seq", name="uq_manuscript_collab_event_seq"),
+        CheckConstraint("seq >= 1", name="ck_manuscript_collab_event_seq"),
+        CheckConstraint(
+            "kind in ('update','awareness')", name="ck_manuscript_collab_event_kind"
+        ),
+        CheckConstraint(
+            "size_bytes between 1 and 262144", name="ck_manuscript_collab_event_size"
+        ),
+        Index("ix_manuscript_collab_events_room_seq", "manuscript_id", "seq"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    manuscript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscripts.id", ondelete="CASCADE")
+    )
+    seq: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(16))
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    payload: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = timestamp()
+
+
+class ManuscriptCollabSnapshot(Base):
+    """A client-encoded Yjs state saved as a restorable, versioned manuscript document."""
+
+    __tablename__ = "manuscript_collab_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "manuscript_id", "version_no", name="uq_manuscript_collab_snapshot_version"
+        ),
+        CheckConstraint("version_no >= 1", name="ck_manuscript_collab_snapshot_version"),
+        CheckConstraint(
+            "size_bytes between 1 and 1048576", name="ck_manuscript_collab_snapshot_size"
+        ),
+        Index(
+            "ix_manuscript_collab_snapshots_room_version",
+            "manuscript_id",
+            "version_no",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    manuscript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscripts.id", ondelete="CASCADE")
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)

@@ -1097,4 +1097,61 @@ button.note-quote.jump {
   .flow-editor-grid { grid-template-columns: 1fr; }
   .flow-palette, .flow-inspector { max-height: none; }
   .flow-io-grid { grid-template-columns: 1fr; }
+/* WRITE-02: manuscript comments and the collaborative editor. */
+.comment-thread {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  background: var(--panel);
+}
+.comment-thread.active {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan) inset;
+}
+.comment-thread .quote-button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+  background: var(--panel-raised);
+}
+.comment-thread .comment-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+.comment-thread .comment-list > li {
+  border-left: 2px solid var(--line);
+  padding-left: 0.6rem;
+}
+#comment-preview mark,
+[data-testid="comment-preview"] mark {
+  background: color-mix(in srgb, var(--amber) 32%, transparent);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.collab-editor {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 0.6rem 0.8rem;
+}
+.collab-editor .ProseMirror {
+  min-height: 160px;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.collab-editor .ProseMirror p {
+  margin: 0.35rem 0;
+}
+.collab-editor .ProseMirror:focus {
+  outline: 1px solid var(--cyan);
+  border-radius: 6px;
 }

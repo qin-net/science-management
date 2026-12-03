@@ -3609,3 +3609,164 @@ class PaperCodeOut(BaseModel):
     generated_at: datetime
     cached: bool
     usage: AskUsageOut
+
+
+# --- WRITE-02: manuscript comments and Yjs collaboration ---------------------------------------
+
+
+class ManuscriptCommentOut(BaseModel):
+    id: uuid.UUID
+    thread_id: uuid.UUID
+    author_id: uuid.UUID
+    author_name: str
+    body: str
+    version: int
+    created_at: datetime
+    edited_at: datetime | None
+
+
+class ManuscriptThreadOut(BaseModel):
+    id: uuid.UUID
+    manuscript_id: uuid.UUID
+    version_no: int
+    field: Literal["title", "outline", "draft"]
+    start: int
+    end: int
+    quote: str
+    status: Literal["open", "resolved"]
+    version: int
+    created_by: uuid.UUID
+    created_by_name: str
+    created_at: datetime
+    updated_at: datetime
+    resolved_by: uuid.UUID | None
+    resolved_at: datetime | None
+    comments: list[ManuscriptCommentOut]
+
+
+class ManuscriptThreadPage(BaseModel):
+    items: list[ManuscriptThreadOut]
+    total: int
+
+
+class ManuscriptThreadCreate(Strict):
+    version_no: int = Field(ge=1, le=2147483647, strict=True)
+    field: Literal["title", "outline", "draft"]
+    start: int = Field(ge=0, strict=True)
+    end: int = Field(gt=0, strict=True)
+    quote: str = Field(min_length=1, max_length=2000)
+    body: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("end")
+    @classmethod
+    def end_after_start(cls, value: int, info) -> int:
+        start = info.data.get("start")
+        if isinstance(start, int) and value <= start:
+            raise ValueError("end must be greater than start")
+        return value
+
+    @field_validator("quote", "body")
+    @classmethod
+    def valid_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        value.encode("utf-8")
+        return value
+
+    @model_validator(mode="after")
+    def body_not_blank(self) -> "ManuscriptThreadCreate":
+        if not self.body.strip():
+            raise ValueError("body must not be blank")
+        return self
+
+
+class ManuscriptReplyCreate(Strict):
+    body: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("body")
+    @classmethod
+    def valid_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        value.encode("utf-8")
+        return value
+
+    @model_validator(mode="after")
+    def body_not_blank(self) -> "ManuscriptReplyCreate":
+        if not self.body.strip():
+            raise ValueError("body must not be blank")
+        return self
+
+
+class ManuscriptThreadPatch(Strict):
+    status: Literal["open", "resolved"]
+    expected_version: int = Field(ge=1, strict=True)
+
+
+class ManuscriptCommentPatch(Strict):
+    body: str = Field(min_length=1, max_length=5000)
+    expected_version: int = Field(ge=1, strict=True)
+
+    @field_validator("body")
+    @classmethod
+    def valid_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        value.encode("utf-8")
+        return value
+
+    @model_validator(mode="after")
+    def body_not_blank(self) -> "ManuscriptCommentPatch":
+        if not self.body.strip():
+            raise ValueError("body must not be blank")
+        return self
+
+
+class CollabEventIn(Strict):
+    kind: Literal["update", "awareness"]
+    data: str = Field(min_length=1, max_length=400000)
+
+
+class CollabEventOut(BaseModel):
+    seq: int
+    kind: Literal["update", "awareness"]
+    actor_id: uuid.UUID
+    actor_name: str
+    data: str
+    created_at: datetime
+
+
+class CollabPollOut(BaseModel):
+    transport: Literal["poll"]
+    events: list[CollabEventOut]
+    cursor: int
+    has_more: bool
+    truncated: bool
+
+
+class CollabStatusOut(BaseModel):
+    transport: str
+    websocket_path: str
+    poll_path: str
+    cursor: int
+    snapshot_version: int
+
+
+class CollabSnapshotIn(Strict):
+    data: str = Field(min_length=1, max_length=1400000)
+
+
+class CollabSnapshotOut(BaseModel):
+    version_no: int
+    manuscript_id: uuid.UUID
+    sha256: str
+    size_bytes: int
+    created_by: uuid.UUID
+    created_by_name: str
+    created_at: datetime
+    data: str | None = None
+
+
+class CollabSnapshotPage(BaseModel):
+    items: list[CollabSnapshotOut]
+    latest_version: int

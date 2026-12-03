@@ -83,6 +83,7 @@ from researchos.api import (
     translations,
     weekly_reports,
     workspaces,
+    write_collab,
 )
 from researchos.config import get_settings
 from researchos.errors import install_error_handlers
@@ -208,12 +209,15 @@ def create_app() -> FastAPI:
         time_machine,
         shared_literature,
         lab_notebook,
+        write_collab,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
         if module is lab_notebook:
             app.include_router(
                 module.gpu_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)]
             )
+    # WebSockets carry the session cookie directly; csrf_guard only handles HTTP methods.
+    app.include_router(write_collab.ws_router, prefix="/api/v1")
     app.include_router(
         manuscripts.project_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)]
     )

@@ -6,6 +6,7 @@ import { ManuscriptLatex } from "@/components/ManuscriptLatex";
 import { ManuscriptRichDoc } from "@/components/ManuscriptRichDoc";
 import { MockReview } from "@/components/MockReview";
 import { QualityReport } from "@/components/QualityReport";
+import { WriteCollab } from "@/components/WriteCollab";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
 import type { BlocksPage, PapersPage } from "@/lib/types";
@@ -444,9 +445,17 @@ function Editor({ base, projectId, version, close, saved }: {
   </form>;
 }
 
-function History({ base, number, projectId }: { base: string; number: number; projectId: string }) {
+function History({ base, number, projectId, canWrite }: {
+  base: string; number: number; projectId: string; canWrite: boolean;
+}) {
   const item = useResource(() => api<Version>(`${base}/versions/${number}`), `${base}:${number}`);
-  return <>{item.loading && <Loading />}{item.error && <ErrorNotice error={item.error} onRetry={item.reload} />}{item.data && <Content version={item.data} projectId={projectId} base={base} />}</>;
+  return <>{item.loading && <Loading />}{item.error && <ErrorNotice error={item.error} onRetry={item.reload} />}{item.data && <>
+    <Content version={item.data} projectId={projectId} base={base} />
+    <WriteCollab key={`write-collab-${item.data.manuscript_id}-${item.data.version_no}`}
+      projectId={projectId} manuscriptId={item.data.manuscript_id}
+      versionNo={item.data.version_no} title={item.data.title}
+      outline={item.data.outline} draft={item.data.draft} canWrite={canWrite} />
+  </>}</>;
 }
 
 function Compare({ base, before, after }: { base: string; before: number; after: number }) {
@@ -555,7 +564,13 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
           {items.data.versions.filter((item) => item.version_no !== latest.version_no).map(({ version_no }) => <option key={version_no} value={version_no}>第 {version_no} 版</option>)}
           {number && !items.data.versions.some((item) => item.version_no === number) && <option value={number}>第 {number} 版</option>}
         </select></label>
-        {number ? <History key={number} base={base} number={number} projectId={projectId} /> : <Content version={latest} projectId={projectId} base={base} />}
+        {number ? <History key={number} base={base} number={number} projectId={projectId} canWrite={canWrite} /> : <>
+          <Content version={latest} projectId={projectId} base={base} />
+          <WriteCollab key={`write-collab-${latest.manuscript_id}-${latest.version_no}`}
+            projectId={projectId} manuscriptId={latest.manuscript_id}
+            versionNo={latest.version_no} title={latest.title}
+            outline={latest.outline} draft={latest.draft} canWrite={canWrite} />
+        </>}
         {latest.version_no > 1 && <label>与另一版本比较<select value={compareWith ?? ""} onChange={(e) => setCompareWith(Number(e.target.value) || null)}>
           <option value="">选择版本</option>
           {[...new Set([latest.version_no, ...items.data.versions.map((item) => item.version_no), ...(compareWith ? [compareWith] : [])])].filter((v) => v !== current).map((v) => <option value={v} key={v}>第 {v} 版</option>)}
