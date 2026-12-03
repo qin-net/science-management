@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
-from researchos import citations, events, storage
+from researchos import bibliography, citations, events, storage
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -343,7 +343,7 @@ EXPORT_LIMIT = 500
 @router.get("/papers/export")
 def export_papers(
     project_id: uuid.UUID,
-    format: Literal["bibtex", "ris"],
+    format: Literal["bibtex", "ris", "apa", "gbt7714-2015", "gbt7714-2025"],
     paper_id: list[uuid.UUID] | None = Query(default=None),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -366,15 +366,18 @@ def export_papers(
     titled = [paper for paper in papers if paper.title and paper.title.strip()]
     if not titled:
         raise ApiError(422, "nothing_to_export", "no paper with a title to export")
-    text = citations.bibtex(titled) if format == "bibtex" else citations.ris(titled)
-    media, extension = (
-        (citations.BIBTEX_TYPE, "bib") if format == "bibtex" else (citations.RIS_TYPE, "ris")
-    )
+    if format == "bibtex":
+        text, media, filename = citations.bibtex(titled), citations.BIBTEX_TYPE, "references.bib"
+    elif format == "ris":
+        text, media, filename = citations.ris(titled), citations.RIS_TYPE, "references.ris"
+    else:
+        text = bibliography.format_bibliography(titled, format)
+        media, filename = "text/plain; charset=utf-8", f"references-{format}.txt"
     return Response(
         content=text.encode("utf-8"),
         media_type=media,
         headers={
-            "Content-Disposition": f'attachment; filename="references.{extension}"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Content-Type-Options": "nosniff",
             "X-Export-Count": str(len(titled)),
             "X-Export-Skipped": str(len(papers) - len(titled)),

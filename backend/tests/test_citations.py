@@ -1,19 +1,26 @@
 """Citation export (specs/006 section 4, E1-E10). Real PostgreSQL; files are read back with
 independent parsers (bibtexparser, rispy), not with the code that wrote them."""
 
+import os
 import re
+import shutil
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from threading import Barrier
 
 import bibtexparser
+import httpx
+import pytest
 import rispy
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from researchos.config import get_settings
 from researchos.db import get_engine
+from researchos.main import app
 from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
 from tests.pdf_samples import text_pdf
@@ -125,10 +132,10 @@ def test_e3_ris_reads_back_with_every_field(owner: Account):
     response, records = ris(owner, project)
     assert len(records) == 2
     newest, full = records  # newest first
-    assert newest["primary_title"] == "Second paper" and newest["authors"] == ["Ada Lovelace"]
+    assert newest["primary_title"] == "Second paper" and newest["authors"] == ["Lovelace, Ada"]
     assert full["type_of_reference"] == "GEN"
     assert full["primary_title"] == "Attention Is All You Need"
-    assert full["authors"] == FULL["authors"]
+    assert full["authors"] == ["Vaswani, Ashish", "Shazeer, Noam", "Parmar, Niki"]
     assert full["year"] == "2017"
     assert full["secondary_title"] == "NeurIPS"
     assert full["doi"] == "10.5555/3295222.3295349"
@@ -172,7 +179,7 @@ def test_e4_hostile_text_cannot_end_a_record_or_start_another(owner: Account):
     assert response.text.count("ER  - ") == 2 and response.text.count("TY  - ") == 2
     odd = next(r for r in records if "evil" in r["primary_title"])
     assert odd["primary_title"] == "Braces } and { @article{evil, title = {x}} ER - TY - GEN"
-    assert odd["authors"] == NASTY["authors"]
+    assert odd["authors"] == ["A} B", "C\\D {", "李雷", "Álvarez, José"]
     assert "TY - JOUR" in odd["notes_abstract"]  # folded into the abstract line, not a new record
 
 
@@ -488,3 +495,91 @@ def test_long_legacy_keys_fit_without_truncating_valid_keys(owner: Account):
         "anonnd" + title + "a",
         "anonnd" + title,
     ]
+
+# --- Section 9: CSL output and Zotero importer ----------------------------------------------
+
+
+def test_c1_csl_bibliographies_keep_metadata_and_use_the_selected_style(owner: Account):
+    if not shutil.which(get_settings().pandoc_binary):
+        pytest.skip("Pandoc is not installed")
+    project = owner.new_project()["id"]
+    first = new_paper(owner, project, **FULL)
+    last = new_paper(owner, project, title="中文原文与 <em>标签</em> & 符号", authors=["王小明"])
+    new_paper(owner, project)
+
+    path = export_url(project)
+    apa = owner.client.get(path, params={"format": "apa"})
+    assert apa.status_code == 200, apa.text
+    assert apa.headers["content-disposition"] == 'attachment; filename="references-apa.txt"'
+    assert apa.headers["content-type"] == "text/plain; charset=utf-8"
+    assert apa.headers["x-content-type-options"] == "nosniff"
+    assert apa.headers["x-export-count"] == "2"
+    assert apa.headers["x-export-skipped"] == "1"
+    assert "Vaswani, A., Shazeer, N., & Parmar, N. (2017)." in apa.text
+    assert "https://doi.org/10.5555/3295222.3295349" in apa.text
+    assert "王小明" in apa.text and "(n.d.)" in apa.text
+    assert "中文原文与 <em>标签</em> & 符号" in apa.text
+    assert FULL["abstract"] not in apa.text
+
+    viewer = add_member(owner, "viewer")
+    for format in ("gbt7714-2025", "gbt7714-2015"):
+        params = {"format": format, "paper_id": [first, last]}
+        response = viewer.client.get(path, params=params)
+        assert response.status_code == 200, response.text
+        filename = f'references-{format}.txt'
+        assert response.headers["content-disposition"] == f'attachment; filename="{filename}"'
+        assert response.headers["x-export-skipped"] == "0"
+        assert response.text.startswith("[1] ")
+        assert "王小明" in response.text.partition("[2]")[0]
+        assert "Attention Is All You Need" in response.text.partition("[2]")[2]
+        assert response.content == viewer.client.get(path, params=params).content
+
+
+def test_c2_csl_empty_invalid_forbidden_and_unavailable(owner: Account, settings):
+    settings.set(pandoc_binary="researchos-missing-pandoc-test")
+    project = owner.new_project()["id"]
+    path = export_url(project)
+    assert owner.client.get(path, params={"format": "apa"}).status_code == 422
+    assert owner.client.get(path, params={"format": "unknown"}).status_code == 422
+    paper = new_paper(owner, project, **FULL)
+    outsider = sign_up()
+    assert outsider.client.get(path, params={"format": "apa"}).status_code == 404
+    theirs = outsider.new_project()["id"]
+    params = {"format": "gbt7714-2025", "paper_id": [paper]}
+    assert outsider.client.get(export_url(theirs), params=params).status_code == 404
+    with TestClient(app) as client:
+        assert client.get(path, params={"format": "apa"}).status_code == 401
+    result = owner.client.get(path, params={"format": "apa"})
+    assert result.status_code == 503
+    assert "citation_renderer_unavailable" in result.text
+    assert len(bib(owner, project)[1]) == 1
+
+
+@pytest.mark.parametrize("export_format", ["bibtex", "ris"])
+def test_c4_zotero_imports_real_exchange_files(owner: Account, export_format: str):
+    server = os.environ.get("TEST_ZOTERO_URL")
+    if not server:
+        pytest.skip("set TEST_ZOTERO_URL to an isolated Zotero Translation Server")
+    project = owner.new_project()["id"]
+    new_paper(owner, project, **FULL)
+    new_paper(owner, project, title="中文书目", authors=["王小明"], year=2025)
+    exported = owner.client.get(export_url(project), params={"format": export_format})
+    assert exported.status_code == 200, exported.text
+
+    with httpx.Client(timeout=10, trust_env=False) as client:
+        imported = client.post(
+            f"{server.rstrip('/')}/import",
+            content=exported.content,
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+        )
+    assert imported.status_code == 200, imported.text
+    items = {item["title"]: item for item in imported.json()}
+    assert len(items) == 2 and "中文书目" in items, imported.text
+    english = items[FULL["title"]]
+    assert [(creator["lastName"], creator["firstName"]) for creator in english["creators"]] == [
+        ("Vaswani", "Ashish"),
+        ("Shazeer", "Noam"),
+        ("Parmar", "Niki"),
+    ]
+    assert str(FULL["year"]) in english["date"]
+    assert FULL["doi"] in f"{english.get('DOI', '')}\n{english.get('extra', '')}"

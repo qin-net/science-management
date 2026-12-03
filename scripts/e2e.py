@@ -579,6 +579,7 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
             "E2E_FIXTURES": str(FIXTURES),
             "E2E_PYTHON": sys.executable,
             "E2E_CONTROL": f"http://127.0.0.1:{CONTROL_PORT}",
+            "E2E_PANDOC": shutil.which(env.get("PANDOC_BINARY", "pandoc")) or "",
             "E2E_REAL_PAPER": str(pdf_samples.REAL_PAPER)
             if pdf_samples.REAL_PAPER.exists()
             else "",

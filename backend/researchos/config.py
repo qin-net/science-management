@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     allow_registration: bool = True
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    pandoc_binary: str = "pandoc"
+
     parser_default: str = "pdfium"
     parse_timeout_seconds: int = Field(default=600, gt=0)
     parse_max_attempts: int = Field(default=3, gt=0)
