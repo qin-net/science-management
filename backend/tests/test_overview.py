@@ -180,6 +180,7 @@ def test_project_progress_excludes_cancelled_and_counts_each_waiting_task_once(o
         "waiting_tasks": 1,
         "overdue_tasks": 1,
         "empty_reason": None,
+        "milestones": {"accepted": 0, "planned": 0, "overdue": 0},
     }
     move(owner, project, unfinished, status="done")
     # A cancelled prerequisite continues to count as waiting.
@@ -206,6 +207,7 @@ def test_progress_distinguishes_empty_cancelled_archived_and_revoked_access(owne
             "waiting_tasks": 0,
             "overdue_tasks": 0,
             "empty_reason": reason,
+            "milestones": {"accepted": 0, "planned": 0, "overdue": 0},
         }
     assert card(data, retired)["progress"] is None
     assert card(data, retired)["tasks"]["done"] == 1

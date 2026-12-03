@@ -68,7 +68,7 @@ def test_invalid_permissions_and_identifiers_never_reach_upstream(owner, outside
     assert owner.client.post(f"{wrong_project}/citation-network").status_code == 404
 
     private = owner.upload(project, single_page_pdf("Unpublished private manuscript"))
-    assert private.status_code == 201, private.text
+    assert private.status_code == 202, private.text
     uri = f"/api/v1/projects/{project}/papers/{private.json()['id']}/citation-network"
     missing = owner.client.post(uri)
     assert missing.status_code == 422
