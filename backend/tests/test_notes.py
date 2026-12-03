@@ -589,6 +589,112 @@ def ranged(
     )
 
 
+def cross_block_payload(paper: str, version: str, first: dict, last: dict) -> dict:
+    return {
+        "body": "跨块批注",
+        "paper_id": paper,
+        "anchor": {
+            "version_id": version,
+            "block_id": first["id"],
+            "start": 7,
+            "end_block_id": last["id"],
+            "end": 6,
+        },
+    }
+
+
+def test_cross_block_anchor_keeps_exact_quotes_on_reparse_and_fails_closed(owner: Account):
+    project = owner.new_project()["id"]
+    paper, version, blocks = parsed_paper(owner, project, pages=3)
+    first, middle, last = blocks[:3]
+    notes_url = api(project, "/notes")
+    payload = cross_block_payload(paper, version, first, last)
+    response = owner.client.post(notes_url, json=payload)
+    assert response.status_code == 201, response.text
+    note = response.json()
+    anchor = note["anchor"]
+    expected = ["text 1", "Marker text 2", "Marker"]
+    assert anchor["status"] == "located" and anchor["block_id"] == first["id"]
+    assert anchor["quote"] == expected[0] and anchor["range"] == [7, len(first["text"])]
+    assert [part["quote"] for part in anchor["segments"]] == expected
+    assert [part["page_no"] for part in anchor["segments"]] == [1, 2, 3]
+    assert [part["block_id"] for part in anchor["segments"]] == [
+        first["id"],
+        middle["id"],
+        last["id"],
+    ]
+    assert all(part["range_bbox"] for part in anchor["segments"])
+
+    viewer = add_member(owner, "viewer")
+    assert viewer.client.post(notes_url, json=payload).status_code == 403
+    assert viewer.client.get(notes_url).json()["items"][0]["anchor"] == anchor
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE paper_blocks SET char_boxes = NULL WHERE id = :id"), {"id": middle["id"]}
+        )
+    fallback = viewer.client.get(notes_url).json()["items"][0]["anchor"]
+    assert fallback["status"] == "located"
+    assert [bool(part["range_bbox"]) for part in fallback["segments"]] == [True, False, True]
+
+    reparse(owner, project, paper, version)
+    latest = viewer.client.get(notes_url).json()["items"][0]["anchor"]
+    assert latest["status"] == "located" and latest["parse_job_id"] != anchor["parse_job_id"]
+    assert [part["quote"] for part in latest["segments"]] == expected
+    assert latest["block_id"] != first["id"]
+    assert owner.client.post(notes_url, json=payload).status_code == 422
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE paper_blocks SET text = 'different text' WHERE id = :id"),
+            {"id": latest["segments"][1]["block_id"]},
+        )
+    stale = viewer.client.get(notes_url).json()["items"][0]["anchor"]
+    assert stale["status"] == "stale" and stale["block_id"] is None
+    assert [part["quote"] for part in stale["segments"]] == expected
+    assert all(
+        part["block_id"] is None and part["bbox"] is None and part["range_bbox"] is None
+        for part in stale["segments"]
+    )
+
+
+def test_cross_block_anchor_rejects_invalid_endpoints_and_unreadable_intermediate_block(
+    owner: Account,
+):
+    project = owner.new_project()["id"]
+    paper, version, blocks = parsed_paper(owner, project, pages=17)
+    first, middle, last = blocks[:3]
+    other_project = owner.new_project("Other paper project")["id"]
+    _, _, other = parsed_paper(owner, other_project)
+    notes_url = api(project, "/notes")
+    payload = cross_block_payload(paper, version, first, last)
+    for given in (
+        {"end_block_id": first["id"]},
+        {"end_block_id": blocks[16]["id"]},
+        {"end_block_id": other[0]["id"]},
+        {"block_id": last["id"], "end_block_id": first["id"]},
+        {"start": None, "end": None},
+        {"start": len(first["text"])},
+        {"end": len(last["text"]) + 1},
+        {"quote": "not a source quote"},
+    ):
+        anchor = {**payload["anchor"], **given}
+        response = owner.client.post(notes_url, json={**payload, "anchor": anchor})
+        assert response.status_code == 422, response.text
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE paper_blocks SET text = repeat('x', 20001) WHERE id = :id"),
+            {"id": middle["id"]},
+        )
+    assert owner.client.post(notes_url, json=payload).status_code == 422
+
+    with get_engine().begin() as conn:
+        conn.execute(text("UPDATE paper_blocks SET text = '' WHERE id = :id"), {"id": middle["id"]})
+    assert owner.client.post(notes_url, json=payload).status_code == 422
+    assert count_notes() == 0
+
+
 def marker_block(blocks):
     block = next(b for b in blocks if "Marker text" in b["text"])
     return block, block["text"].index("Marker")

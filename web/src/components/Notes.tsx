@@ -15,9 +15,16 @@ const KIND_LABELS = { project: "项目笔记", paper: "无来源", annotation: "
 // or version to anchor to, and the server checks both again.
 export type AnnotationTarget = { versionId: string; blockId: string; pageNo: number };
 
-// A selection inside one block (specs/011). Offsets are characters of that block's own text, and
-// the server cuts the quote from the block itself.
-export type TextSelection = AnnotationTarget & { start: number; end: number };
+// The server takes the exact text from the endpoint blocks and all intervening blocks.
+export type TextSelection = AnnotationTarget & {
+  start: number;
+  end: number;
+  through?: { blockId: string; pageNo: number };
+};
+
+function pageLabel(first: number, last = first): string {
+  return first === last ? `第 ${first} 页` : `第 ${first}–${last} 页`;
+}
 
 function Anchor({
   note,
@@ -32,18 +39,22 @@ function Anchor({
   if (!anchor) {
     return null;
   }
-  const where = `第 ${anchor.page_no} 页 · v${anchor.version_no}`;
+  const sections = anchor.segments;
+  const where = `${pageLabel(anchor.page_no, sections?.at(-1)?.page_no)} · v${anchor.version_no}`;
   const older = currentVersionNo !== null && anchor.version_no !== currentVersionNo;
   // A ranged note quotes only its range; a whole-block one still quotes the whole block.
-  const quote = anchor.quote ?? anchor.text;
+  const quote = sections?.map((segment) => segment.quote).join("\n") ?? anchor.quote ?? anchor.text;
   return (
     <div className="stack" data-testid="note-anchor" data-status={anchor.status}>
       <span className="muted small" data-testid="note-where">
         {where}
         {older ? "（来自旧版本）" : ""}
-        {anchor.range ? " · 部分文字" : ""}
-        {anchor.range && anchor.status === "located" && !anchor.range_bbox &&
-          (anchor.bbox ? " · 仅定位到整块" : " · 仅定位到本页")}
+        {sections ? ` · 跨 ${sections.length} 个文本块` : anchor.range ? " · 部分文字" : ""}
+        {anchor.range && anchor.status === "located" && (
+          sections
+            ? sections.some((segment) => !segment.range_bbox) && " · 部分文字仅在解析文本中高亮"
+            : !anchor.range_bbox && (anchor.bbox ? " · 仅定位到整块" : " · 仅定位到本页")
+        )}
       </span>
       {anchor.status === "located" && onJump ? (
         <button className="note-quote jump" data-testid="note-jump" onClick={() => onJump(note)}>
@@ -255,6 +266,7 @@ export function Notes({
           block_id: selection.blockId,
           start: selection.start,
           end: selection.end,
+          ...(selection.through && { end_block_id: selection.through.blockId }),
         };
       } else if (anchored === "block" && target) {
         payload.anchor = { version_id: target.versionId, block_id: target.blockId };
@@ -302,7 +314,7 @@ export function Notes({
                 disabled={busy}
                 onClick={() => void create("selection")}
               >
-                批注所选文字（第 {selection.pageNo} 页）
+                批注所选文字（{pageLabel(selection.pageNo, selection.through?.pageNo)}）
               </button>
             )}
             {target && (

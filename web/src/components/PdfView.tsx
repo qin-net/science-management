@@ -31,7 +31,7 @@ export function PdfView({
   page,
   highlight,
   annotationBoxes,
-  pendingRange,
+  pendingBoxes,
   geometry,
   onSelectRange,
   onSelectionStart,
@@ -42,9 +42,9 @@ export function PdfView({
   page: number;
   highlight: Block | null;
   annotationBoxes: { id: string; box: PdfBox }[];
-  pendingRange: PdfBox | null;
+  pendingBoxes: { id: string; box: PdfBox }[];
   geometry: GlyphGeometry[];
-  onSelectRange: (blockId: string, start: number, end: number) => void;
+  onSelectRange: (blockId: string, start: number, end: number, endBlockId: string) => void;
   onSelectionStart: () => void;
   onPageChange: (page: number) => void;
   onOutline: (outline: ReaderOutline | null) => void;
@@ -160,9 +160,8 @@ export function PdfView({
             {annotationBoxes.map(({ id, box }) => (
               <PdfHighlight key={id} box={box} kind="annotation" />
             ))}
-            {pendingRange ? <PdfHighlight box={pendingRange} kind="preview" /> : box && (
-              <PdfHighlight box={box} />
-            )}
+            {pendingBoxes.map(({ id, box }) => <PdfHighlight key={id} box={box} kind="preview" />)}
+            {pendingBoxes.length === 0 && box && <PdfHighlight box={box} />}
             {geometry.length > 0 && (
               <PdfSelection
                 key={page}

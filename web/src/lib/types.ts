@@ -204,12 +204,9 @@ export type SearchResponse = {
 export type NoteKind = "project" | "paper" | "annotation";
 export type NoteBodyFormat = "plain" | "markdown";
 
-export type NoteAnchor = {
-  version_id: string;
-  version_no: number;
+export type NoteAnchorSegment = {
   page_no: number;
   text: string;
-  status: "located" | "stale" | "unparsed";
   block_id: string | null;
   bbox: [number, number, number, number] | null;
   granularity: "block" | "page";
@@ -218,6 +215,14 @@ export type NoteAnchor = {
   /** The text of that range, cut by the server; null for a whole-block note. */
   quote: string | null;
   range_bbox: PdfBox | null;
+};
+
+export type NoteAnchor = NoteAnchorSegment & {
+  version_id: string;
+  version_no: number;
+  status: "located" | "stale" | "unparsed";
+  parse_job_id: string | null;
+  segments: NoteAnchorSegment[] | null;
 };
 
 export type Note = {

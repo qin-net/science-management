@@ -44,6 +44,16 @@ def text_pdf(
     return bytes(pdf.output())
 
 
+def cross_block_annotation_pdf() -> bytes:
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=14)
+    pdf.text(60, 100, "First selected line")
+    pdf.text(60, 135, "The line in the middle")
+    pdf.text(60, 170, "Last selected line")
+    return bytes(pdf.output())
+
+
 FACT = "The Orion trial achieved a 71 percent success rate in validation runs."
 
 

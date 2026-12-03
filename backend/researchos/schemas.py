@@ -282,10 +282,10 @@ def _clean_note_body(value: str) -> str:
 class NoteAnchorIn(Strict):
     version_id: uuid.UUID
     block_id: uuid.UUID
-    # Character offsets into the block's own text, left-closed right-open (specs/011). Strict,
-    # so "1" is refused rather than turned into 1; whether they fit is checked against the block.
+    # Code-point offsets are half-open. If end_block_id is provided, end measures that block.
     start: StrictInt | None = None
     end: StrictInt | None = None
+    end_block_id: uuid.UUID | None = None
 
 
 class NoteCreate(Strict):
@@ -311,18 +311,23 @@ class NotePatch(Strict):
         return _clean_note_body(value)
 
 
-class NoteAnchorOut(BaseModel):
-    version_id: uuid.UUID
-    version_no: int
+class NoteAnchorSegmentOut(BaseModel):
     page_no: int
     text: str
-    status: str  # located | stale | unparsed
     block_id: uuid.UUID | None
     bbox: list[float] | None
     granularity: str
     range: list[int] | None = None
     quote: str | None = None
     range_bbox: list[float] | None = None
+
+
+class NoteAnchorOut(NoteAnchorSegmentOut):
+    version_id: uuid.UUID
+    version_no: int
+    status: str  # located | stale | unparsed
+    parse_job_id: uuid.UUID | None = None
+    segments: list[NoteAnchorSegmentOut] | None = None
 
 
 class NoteOut(BaseModel):

@@ -22,7 +22,14 @@ export function markedText(text: string, ranges: { start: number; end: number }[
   const parts: { text: string; marked: boolean }[] = [];
   let at = 0;
   for (const { start, end } of sorted) {
-    if (start < at || end > chars.length) {
+    if (start < 0 || end <= start || end > chars.length) {
+      continue;
+    }
+    if (start < at) {
+      if (end > at) {
+        parts[parts.length - 1].text += chars.slice(at, end).join("");
+        at = end;
+      }
       continue;
     }
     if (start > at) {

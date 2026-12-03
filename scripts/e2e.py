@@ -373,6 +373,7 @@ def write_fixtures() -> None:
     FIXTURES.mkdir(parents=True, exist_ok=True)
     samples = {
         "multipage.pdf": pdf_samples.text_pdf(pages=3),
+        "cross-block-annotation.pdf": pdf_samples.cross_block_annotation_pdf(),
         "late-fact.pdf": pdf_samples.pdf_with_late_fact(),
         "unicode-range.pdf": pdf_samples.unicode_annotation_pdf(),
         "figures.pdf": pdf_samples.figure_pdf(),

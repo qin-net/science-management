@@ -64,8 +64,18 @@ function hit(lines: GlyphGeometry[], event: PointerEvent<HTMLDivElement>): Hit |
   return best;
 }
 
-function bounds(start: Hit, end: Hit): [number, number] {
-  return [Math.min(start.offset, end.offset), Math.max(start.offset, end.offset) + 1];
+function selectedGlyphs(lines: GlyphGeometry[], start: Hit, end: Hit) {
+  const startIndex = lines.indexOf(start.line);
+  const endIndex = lines.indexOf(end.line);
+  if (startIndex < 0 || endIndex < 0 || Math.abs(startIndex - endIndex) >= 16) return [];
+  const reverse = startIndex > endIndex || (startIndex === endIndex && start.offset > end.offset);
+  const first = reverse ? end : start;
+  const last = reverse ? start : end;
+  return lines.slice(Math.min(startIndex, endIndex), Math.max(startIndex, endIndex) + 1).map((line) => ({
+    line,
+    start: line === first.line ? first.offset : 0,
+    end: line === last.line ? last.offset + 1 : line.boxes.length,
+  }));
 }
 
 export function PdfSelection({
@@ -75,14 +85,14 @@ export function PdfSelection({
 }: {
   lines: GlyphGeometry[];
   onStart: () => void;
-  onSelect: (blockId: string, start: number, end: number) => void;
+  onSelect: (blockId: string, start: number, end: number, endBlockId: string) => void;
 }) {
   const drag = useRef<Drag | null>(null);
-  const [preview, setPreview] = useState<PdfBox | null>(null);
+  const [preview, setPreview] = useState<{ id: string; box: PdfBox }[]>([]);
 
   function reset() {
     drag.current = null;
-    setPreview(null);
+    setPreview([]);
   }
 
   return (
@@ -102,8 +112,12 @@ export function PdfSelection({
       onPointerMove={(event) => {
         const active = drag.current;
         if (!active || active.pointer !== event.pointerId) return;
-        const end = hit([active.start.line], event);
-        setPreview(end ? rangeBounds(active.start.line.boxes, ...bounds(active.start, end)) : null);
+        const end = hit(lines, event);
+        const parts = end ? selectedGlyphs(lines, active.start, end) : [];
+        setPreview(parts.flatMap(({ line, start, end }) => {
+          const box = rangeBounds(line.boxes, start, end);
+          return box ? [{ id: line.block_id, box }] : [];
+        }));
       }}
       onPointerUp={(event) => {
         const active = drag.current;
@@ -111,14 +125,15 @@ export function PdfSelection({
         reset();
         if (Math.hypot(event.clientX - active.x, event.clientY - active.y) < 4) return;
         const end = hit(lines, event);
-        if (end && end.line.block_id === active.start.line.block_id) {
-          onSelect(end.line.block_id, ...bounds(active.start, end));
-        }
+        const parts = end ? selectedGlyphs(lines, active.start, end) : [];
+        const first = parts[0];
+        const last = parts.at(-1);
+        if (first && last) onSelect(first.line.block_id, first.start, last.end, last.line.block_id);
       }}
       onPointerCancel={reset}
       onLostPointerCapture={reset}
     >
-      {preview && <PdfHighlight box={preview} kind="preview" />}
+      {preview.map(({ id, box }) => <PdfHighlight key={id} box={box} kind="preview" />)}
     </div>
   );
 }

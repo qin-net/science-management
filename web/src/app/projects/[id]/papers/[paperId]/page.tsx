@@ -61,34 +61,63 @@ async function loadAllBlocks(base: string): Promise<BlocksPage> {
 
 export type BlockSelection = { block: Block; start: number; end: number };
 
-/** Where a point sits in the element's text, counting every text node in order. */
+/** Where a DOM selection boundary sits in the text, including between marked spans. */
 function offsetOf(element: Element, node: Node, offset: number): number | null {
-  if (!element.contains(node)) {
-    return null;
-  }
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  let total = 0;
-  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
-    if (current === node) {
-      return node.nodeType === Node.TEXT_NODE ? total + offset : null;
-    }
-    total += current.textContent?.length ?? 0;
-  }
-  return null;
+  if (!element.contains(node)) return null;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(element);
+  prefix.setEnd(node, offset);
+  return prefix.toString().length;
 }
 
-/** Character offsets of a selection inside one block, or null when it is not one block. */
-function offsetsIn(block: Block, range: Range): [number, number] | null {
-  const element = document.querySelector(`[data-block-id="${block.id}"]`);
-  if (!element) {
-    return null;
+function selectionBetween(
+  blocks: Block[], firstId: string, start: number, lastId: string, end: number,
+): BlockSelection[] | null {
+  const first = blocks.findIndex((block) => block.id === firstId);
+  const last = blocks.findIndex((block) => block.id === lastId);
+  if (first < 0 || last < first || last - first >= 16) return null;
+  const parts: BlockSelection[] = [];
+  let total = 0;
+  for (let index = first; index <= last; index++) {
+    const block = blocks[index];
+    const chars = Array.from(block.text);
+    const from = index === first ? start : 0;
+    const to = index === last ? end : chars.length;
+    if (from < 0 || from >= to || to > chars.length) return null;
+    if (first !== last) {
+      total += chars.length;
+      if (total > 20_000 || block.seq !== blocks[first].seq + index - first
+        || !chars.slice(from, to).join("").trim()) return null;
+    }
+    parts.push({ block, start: from, end: to });
   }
-  const a = offsetOf(element, range.startContainer, range.startOffset);
-  const b = offsetOf(element, range.endContainer, range.endOffset);
-  if (a === null || b === null) {
-    return null;
+  return parts;
+}
+
+function textSelection(container: Element, blocks: Block[]): BlockSelection[] | null {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  function blockElement(node: Node) {
+    return (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>("[data-block-id]");
   }
-  return codePointRange(block.text, a, b);
+  const startElement = blockElement(range.startContainer);
+  const endElement = blockElement(range.endContainer);
+  if (!startElement || !endElement || !container.contains(startElement)
+    || !container.contains(endElement)) return null;
+  const first = blocks.find((block) => block.id === startElement.dataset.blockId);
+  const last = blocks.find((block) => block.id === endElement.dataset.blockId);
+  if (!first || !last) return null;
+  const a = offsetOf(startElement, range.startContainer, range.startOffset);
+  const b = offsetOf(endElement, range.endContainer, range.endOffset);
+  if (a === null || b === null) return null;
+  if (first.id === last.id) {
+    const span = codePointRange(first.text, a, b);
+    return span ? [{ block: first, start: span[0], end: span[1] }] : null;
+  }
+  const head = codePointRange(first.text, a, first.text.length);
+  const tail = codePointRange(last.text, 0, b);
+  return head && tail ? selectionBetween(blocks, first.id, head[0], last.id, tail[1]) : null;
 }
 
 function BlockList({
@@ -104,7 +133,7 @@ function BlockList({
   annotations: { blockId: string; start: number; end: number }[];
   translations: Map<string, Translation>;
   onSelect: (block: Block) => void;
-  onRange: (selection: BlockSelection | null) => void;
+  onRange: (selection: BlockSelection[] | null) => void;
 }) {
   const pages = useMemo(() => {
     const grouped = new Map<number, Block[]>();
@@ -115,7 +144,7 @@ function BlockList({
   }, [blocks]);
 
   return (
-    <>
+    <div onMouseUp={(event) => onRange(textSelection(event.currentTarget, blocks))}>
       {pages.map(([page, items]) => (
         <div key={page}>
           <div className="block-page-label">第 {page} 页</div>
@@ -135,15 +164,6 @@ function BlockList({
                     if (event.key === "Enter" || event.key === " ") {
                       onSelect(block);
                     }
-                  }}
-                  onMouseUp={() => {
-                    const selection = window.getSelection();
-                    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-                      onRange(null);
-                      return;
-                    }
-                    const offsets = offsetsIn(block, selection.getRangeAt(0));
-                    onRange(offsets ? { block, start: offsets[0], end: offsets[1] } : null);
                   }}
                 >
                   {markedText(
@@ -182,7 +202,7 @@ function BlockList({
           )}
         </div>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -207,23 +227,20 @@ function Blocks({
   focusRange: [number, number] | null;
   notes: Note[];
   onSelect: (block: Block) => void;
-  onRange: (selection: BlockSelection | null) => void;
+  onRange: (selection: BlockSelection[] | null) => void;
 }) {
   const job = version.id === paper.current_version?.id ? paper.parse_job : null;
   // Only located, ranged anchors of the version on screen can be drawn; everything else would
   // be a guess about where the text went.
   const annotations = notes.flatMap((note) => {
     const anchor = note.anchor;
-    if (
-      !anchor ||
-      anchor.status !== "located" ||
-      !anchor.block_id ||
-      !anchor.range ||
-      anchor.version_id !== version.id
-    ) {
-      return [];
-    }
-    return [{ blockId: anchor.block_id, start: anchor.range[0], end: anchor.range[1] }];
+    if (!anchor || anchor.status !== "located" || anchor.version_id !== version.id
+      || anchor.parse_job_id !== version.current_parse_job_id) return [];
+    return (anchor.segments ?? [anchor]).flatMap((part) =>
+      part.block_id && part.range
+        ? [{ blockId: part.block_id, start: part.range[0], end: part.range[1] }]
+        : [],
+    );
   });
 
   // A link from an answer (?block=) opens the reader with that block already picked. Waits for a
@@ -238,7 +255,7 @@ function Blocks({
     if (target) {
       onSelect(target);
       if (focusRange && focusRange[1] <= Array.from(target.text).length) {
-        onRange({ block: target, start: focusRange[0], end: focusRange[1] });
+        onRange([{ block: target, start: focusRange[0], end: focusRange[1] }]);
       }
     }
   }, [focusId, focusRange, focused, blocks.data, onSelect, onRange]);
@@ -556,7 +573,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
   const [page, setPage] = useState(1);
   const [outline, setOutline] = useState<ReaderOutline | null>(null);
   const [selected, setSelected] = useState<Block | null>(null);
-  const [range, setRange] = useState<BlockSelection | null>(null);
+  const [range, setRange] = useState<BlockSelection[] | null>(null);
   const [geometry, setGeometry] = useState<SelectionGeometry | null>(null);
   const [actionError, setActionError] = useState<ApiFailure | null>(null);
   const [notesRefresh, setNotesRefresh] = useState(0);
@@ -594,13 +611,13 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
   const pageGeometry = geometryUrl && geometry && geometry.version_id === version?.id
     && geometry.parse_job_id === version.current_parse_job_id && geometry.page_no === page
     ? geometry.items : [];
-  const annotationBoxes = (notes.data?.items ?? []).flatMap(({ id, anchor }) =>
-    anchor?.version_id === version?.id && anchor?.page_no === page && anchor?.range_bbox
-      ? [{ id, box: anchor.range_bbox }] : [],
-  );
-  const rangeLine = range && pageGeometry.find((line) => line.block_id === range.block.id);
-  const pendingRange = range && rangeLine
-    ? rangeBounds(rangeLine.boxes, range.start, range.end) : null;
+  const annotationBoxes = (notes.data?.items ?? []).flatMap(({ id, anchor }) => {
+    if (!anchor || anchor.status !== "located" || anchor.version_id !== version?.id
+      || anchor.parse_job_id !== version?.current_parse_job_id) return [];
+    return (anchor.segments ?? [anchor]).flatMap((part, index) =>
+      part.page_no === page && part.range_bbox ? [{ id: `${id}:${index}`, box: part.range_bbox }] : [],
+    );
+  });
   const blocks = useResource(
     () =>
       version
@@ -608,6 +625,16 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
         : Promise.resolve({ items: [], total: 0, offset: 0, limit: 0, parsed: false }),
     parseKey,
   );
+  const activeRange = range?.every(({ block }) => blocks.data?.items.some(({ id }) => id === block.id))
+    ? range : null;
+  const firstRange = activeRange?.[0];
+  const lastRange = activeRange?.at(-1);
+  const singleRange = activeRange?.length === 1 ? firstRange : undefined;
+  const pendingBoxes = (activeRange ?? []).flatMap(({ block, start, end }) => {
+    const line = pageGeometry.find(({ block_id }) => block_id === block.id);
+    const box = line ? rangeBounds(line.boxes, start, end) : null;
+    return box ? [{ id: block.id, box }] : [];
+  });
   const [language, setLanguage] = useState<TranslationLanguage>("zh");
   const translations = useResource(
     () =>
@@ -628,31 +655,31 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
     setPage(block.page_no);
   }
 
-  function selectPdfRange(blockId: string, start: number, end: number) {
-    const block = blocks.data?.items.find((item) => item.id === blockId && item.page_no === page);
-    if (!block) return;
+  function selectPdfRange(blockId: string, start: number, end: number, endBlockId: string) {
+    const parts = selectionBetween(blocks.data?.items ?? [], blockId, start, endBlockId, end);
+    if (!parts || parts.some(({ block }) => block.page_no !== page)) return;
     window.getSelection()?.removeAllRanges();
-    setSelected(block);
-    setRange({ block, start, end });
+    setSelected(parts[0].block);
+    setRange(parts);
   }
 
   function jumpTo(note: Note, versions: Version[] | null) {
     const anchor = note.anchor;
     if (!anchor) return;
-    if (anchor.version_id !== version?.id) {
-      const target = versions?.find((item) => item.id === anchor.version_id);
-      if (!target) return;
-      switchVersion(target);
-    }
+    const target = version?.id === anchor.version_id
+      ? version : versions?.find((item) => item.id === anchor.version_id);
+    if (!target) return;
+    if (target.id !== version?.id) switchVersion(target);
+    const located = anchor.status === "located" && anchor.parse_job_id === target.current_parse_job_id;
     setRange(null);
     setPage(anchor.page_no);
-    setSelected(anchor.status === "located" && anchor.block_id ? {
+    setSelected(located && anchor.block_id ? {
       id: anchor.block_id,
       seq: 0,
       page_no: anchor.page_no,
       kind: "text_line",
       text: anchor.text,
-      bbox: anchor.range_bbox ?? anchor.bbox,
+      bbox: anchor.range_bbox ?? (anchor.segments ? null : anchor.bbox),
       granularity: anchor.granularity,
       content_hash: "",
     } : null);
@@ -791,7 +818,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               page={page}
               highlight={selected}
               annotationBoxes={annotationBoxes}
-              pendingRange={pendingRange}
+              pendingBoxes={pendingBoxes}
               geometry={blocks.data?.parsed ? pageGeometry : []}
               onSelectRange={selectPdfRange}
               onSelectionStart={() => {
@@ -881,13 +908,13 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
                 versionNo: version.version_no,
                 unavailable: blocks.loading ? "正在读取此版本的解析文本。"
                   : blocks.data?.items.length ? null : "此版本暂无可用于问答的解析文本。",
-                selection: range && blocks.data?.items.some((item) => item.id === range.block.id)
+                selection: singleRange
                   ? {
-                      blockId: range.block.id,
-                      start: range.start,
-                      end: range.end,
-                      pageNo: range.block.page_no,
-                      text: Array.from(range.block.text).slice(range.start, range.end).join(""),
+                      blockId: singleRange.block.id,
+                      start: singleRange.start,
+                      end: singleRange.end,
+                      pageNo: singleRange.block.page_no,
+                      text: Array.from(singleRange.block.text).slice(singleRange.start, singleRange.end).join(""),
                     }
                   : undefined,
                 onLocate: (evidence) => {
@@ -925,13 +952,15 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
                   : null
               }
               selection={
-                range
+                firstRange && lastRange
                   ? {
                       versionId: version.id,
-                      blockId: range.block.id,
-                      pageNo: range.block.page_no,
-                      start: range.start,
-                      end: range.end,
+                      blockId: firstRange.block.id,
+                      pageNo: firstRange.block.page_no,
+                      start: firstRange.start,
+                      end: lastRange.end,
+                      through: lastRange !== firstRange
+                        ? { blockId: lastRange.block.id, pageNo: lastRange.block.page_no } : undefined,
                     }
                   : null
               }
