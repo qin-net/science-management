@@ -1,5 +1,6 @@
 """Immutable drafts with checked source anchors; the workbench does not execute content."""
 
+import re
 import uuid
 from collections import Counter
 from difflib import unified_diff
