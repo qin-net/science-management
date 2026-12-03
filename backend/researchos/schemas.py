@@ -4741,3 +4741,482 @@ class CodeTestRunOut(BaseModel):
 class CodeTestRunPage(BaseModel):
     items: list[CodeTestRunOut]
     has_more: bool
+
+
+# --- AUDIT-09 agent evaluation ---------------------------------------------------------
+
+AgentEvalTaskKind = Literal[
+    "retrieval_qa", "matrix_writing", "experiment_repro", "ppt_meeting", "agent_flow"
+]
+AgentEvalRunStatus = Literal["running", "completed", "failed", "unavailable"]
+
+
+class AgentEvalFrozenSource(Strict):
+    source_id: StrictStr = Field(min_length=1, max_length=100)
+    text: StrictStr = Field(min_length=1, max_length=8000)
+
+
+class AgentEvalExpectedEvidence(Strict):
+    source_id: StrictStr = Field(min_length=1, max_length=100)
+    quote: StrictStr = Field(min_length=1, max_length=2000)
+
+
+class AgentEvalExpectedNumber(Strict):
+    name: StrictStr = Field(min_length=1, max_length=80)
+    value: float = Field(strict=True, allow_inf_nan=False, ge=-1e100, le=1e100)
+    tolerance: float | None = Field(
+        default=None, strict=True, allow_inf_nan=False, ge=0, le=1e100
+    )
+
+
+class AgentEvalExpectedField(Strict):
+    name: StrictStr = Field(min_length=1, max_length=80)
+    value: StrictStr = Field(max_length=2000)
+
+
+class AgentEvalLimits(Strict):
+    max_retries: StrictInt | None = Field(default=None, ge=0, le=100)
+    max_tool_errors: StrictInt | None = Field(default=None, ge=0, le=1000)
+    max_latency_ms: StrictInt | None = Field(default=None, ge=0, le=3_600_000)
+    max_tokens: StrictInt | None = Field(default=None, ge=0, le=100_000_000)
+    max_cost: float | None = Field(
+        default=None, strict=True, allow_inf_nan=False, ge=0, le=1e9
+    )
+    required_artifacts: list[StrictStr] = Field(default_factory=list, max_length=20)
+
+    @field_validator("required_artifacts")
+    @classmethod
+    def _unique_artifacts(cls, values: list[str]) -> list[str]:
+        if len(set(values)) != len(values):
+            raise ValueError("required artifacts must be unique")
+        for value in values:
+            if not value or len(value) > 200:
+                raise ValueError("each required artifact must be 1-200 characters")
+        return values
+
+
+class AgentEvalCaseIn(Strict):
+    case_key: StrictStr = Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
+    paper_version_id: uuid.UUID | None = None
+    manuscript_version_id: uuid.UUID | None = None
+    experiment_run_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
+    meeting_id: uuid.UUID | None = None
+    dataset_version_id: uuid.UUID | None = None
+    question: StrictStr | None = Field(default=None, max_length=4000)
+    outline: StrictStr | None = Field(default=None, max_length=8000)
+    goal: StrictStr | None = Field(default=None, max_length=4000)
+    frozen_sources: list[AgentEvalFrozenSource] = Field(default_factory=list, max_length=50)
+    expected_evidence: list[AgentEvalExpectedEvidence] = Field(
+        default_factory=list, max_length=50
+    )
+    expected_numbers: list[AgentEvalExpectedNumber] = Field(
+        default_factory=list, max_length=20
+    )
+    expected_fields: list[AgentEvalExpectedField] = Field(
+        default_factory=list, max_length=20
+    )
+    no_answer: StrictBool = False
+    limits: AgentEvalLimits = Field(default_factory=AgentEvalLimits)
+
+    @field_validator("experiment_run_ids")
+    @classmethod
+    def _unique_runs(cls, values: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(set(values)) != len(values):
+            raise ValueError("experiment run ids must be unique")
+        return values
+
+    @field_validator("frozen_sources")
+    @classmethod
+    def _unique_sources(
+        cls, values: list[AgentEvalFrozenSource]
+    ) -> list[AgentEvalFrozenSource]:
+        if len({item.source_id for item in values}) != len(values):
+            raise ValueError("frozen source ids must be unique")
+        return values
+
+    @field_validator("expected_evidence")
+    @classmethod
+    def _unique_evidence(
+        cls, values: list[AgentEvalExpectedEvidence]
+    ) -> list[AgentEvalExpectedEvidence]:
+        seen = {(item.source_id, item.quote) for item in values}
+        if len(seen) != len(values):
+            raise ValueError("expected evidence must not repeat")
+        return values
+
+    @field_validator("expected_numbers")
+    @classmethod
+    def _unique_number_names(
+        cls, values: list[AgentEvalExpectedNumber]
+    ) -> list[AgentEvalExpectedNumber]:
+        if len({item.name for item in values}) != len(values):
+            raise ValueError("expected number names must be unique")
+        return values
+
+    @field_validator("expected_fields")
+    @classmethod
+    def _unique_field_names(
+        cls, values: list[AgentEvalExpectedField]
+    ) -> list[AgentEvalExpectedField]:
+        if len({item.name for item in values}) != len(values):
+            raise ValueError("expected field names must be unique")
+        return values
+
+
+class AgentEvalDatasetIn(Strict):
+    name: StrictStr = Field(min_length=1, max_length=200)
+    task_kind: AgentEvalTaskKind
+    description: StrictStr = Field(default="", max_length=2000)
+    cases: list[AgentEvalCaseIn] = Field(min_length=1, max_length=100)
+
+    @field_validator("name", "description")
+    @classmethod
+    def _text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        return value
+
+    @field_validator("cases")
+    @classmethod
+    def _unique_case_keys(cls, values: list[AgentEvalCaseIn]) -> list[AgentEvalCaseIn]:
+        if len({item.case_key for item in values}) != len(values):
+            raise ValueError("case keys must be unique within a revision")
+        return values
+
+
+class AgentEvalRevisionIn(Strict):
+    note: StrictStr | None = Field(default=None, max_length=500)
+    cases: list[AgentEvalCaseIn] = Field(min_length=1, max_length=100)
+
+    @field_validator("cases")
+    @classmethod
+    def _unique_case_keys(cls, values: list[AgentEvalCaseIn]) -> list[AgentEvalCaseIn]:
+        if len({item.case_key for item in values}) != len(values):
+            raise ValueError("case keys must be unique within a revision")
+        return values
+
+
+class AgentEvalCaseOut(BaseModel):
+    id: uuid.UUID
+    position: int
+    case_key: str
+    task_kind: AgentEvalTaskKind
+    input: dict
+    input_sha256: str
+    expected_evidence: list[dict]
+    expected_numbers: list[dict]
+    expected_fields: list[dict]
+    limits: dict
+    no_answer: bool
+
+
+class AgentEvalRevisionOut(BaseModel):
+    id: uuid.UUID
+    dataset_id: uuid.UUID
+    revision_no: int
+    case_count: int
+    input_sha256: str
+    note: str | None
+    created_by: uuid.UUID
+    created_at: datetime
+    cases: list[AgentEvalCaseOut]
+
+
+class AgentEvalRevisionSummary(BaseModel):
+    id: uuid.UUID
+    revision_no: int
+    case_count: int
+    input_sha256: str
+    note: str | None
+    created_at: datetime
+
+
+class AgentEvalDatasetOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    name: str
+    task_kind: AgentEvalTaskKind
+    description: str
+    latest_revision: int
+    created_by: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    revision: AgentEvalRevisionOut
+
+
+class AgentEvalDatasetSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    task_kind: AgentEvalTaskKind
+    description: str
+    latest_revision: int
+    case_count: int
+    input_sha256: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentEvalDatasetPage(BaseModel):
+    items: list[AgentEvalDatasetSummary]
+    has_more: bool
+
+
+class AgentEvalDatasetDetail(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    name: str
+    task_kind: AgentEvalTaskKind
+    description: str
+    latest_revision: int
+    created_by: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    revisions: list[AgentEvalRevisionSummary]
+    latest: AgentEvalRevisionOut
+
+
+class AgentEvalRunIn(Strict):
+    dataset_revision_id: uuid.UUID
+    model_name: StrictStr = Field(min_length=1, max_length=200)
+    prompt_version: StrictStr = Field(min_length=1, max_length=100)
+    graph_version: StrictStr = Field(min_length=1, max_length=100)
+    tool_versions: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    optimization_steps: list[StrictStr] = Field(default_factory=list, max_length=10)
+    sample_count: StrictInt = Field(ge=1, le=100)
+
+    @field_validator("tool_versions")
+    @classmethod
+    def _tool_versions(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > 30:
+            raise ValueError("at most 30 tool versions")
+        for name, version in value.items():
+            if not name or len(name) > 80 or len(version) > 100:
+                raise ValueError("tool name must be 1-80 and version 1-100 characters")
+        return value
+
+    @field_validator("optimization_steps")
+    @classmethod
+    def _steps(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("optimization steps must not repeat")
+        if any(not item or len(item) > 64 for item in value):
+            raise ValueError("each optimization step must be 1-64 characters")
+        return value
+
+
+class AgentEvalRunOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    dataset_id: uuid.UUID
+    dataset_revision_id: uuid.UUID
+    revision_no: int
+    input_sha256: str
+    model_name: str
+    prompt_version: str
+    graph_version: str
+    tool_versions: dict
+    optimization_steps: list[str]
+    sample_count: int
+    status: AgentEvalRunStatus
+    error_code: str | None
+    error_message: str | None
+    created_by: uuid.UUID
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    submitted_results: int
+    missing_results: int
+
+
+class AgentEvalRunSummary(BaseModel):
+    id: uuid.UUID
+    dataset_id: uuid.UUID
+    dataset_revision_id: uuid.UUID
+    revision_no: int
+    model_name: str
+    prompt_version: str
+    graph_version: str
+    sample_count: int
+    status: AgentEvalRunStatus
+    submitted_results: int
+    created_by: uuid.UUID
+    created_at: datetime
+
+
+class AgentEvalRunPage(BaseModel):
+    items: list[AgentEvalRunSummary]
+    has_more: bool
+
+
+class AgentEvalCitationIn(Strict):
+    source_id: StrictStr = Field(min_length=1, max_length=100)
+    quote: StrictStr = Field(min_length=1, max_length=2000)
+    locator: StrictStr | None = Field(default=None, max_length=500)
+
+
+class AgentEvalNumberIn(Strict):
+    name: StrictStr = Field(min_length=1, max_length=80)
+    value: float = Field(strict=True, allow_inf_nan=False, ge=-1e100, le=1e100)
+
+
+class AgentEvalFieldIn(Strict):
+    name: StrictStr = Field(min_length=1, max_length=80)
+    value: StrictStr = Field(max_length=2000)
+
+
+class AgentEvalResultIn(Strict):
+    case_key: StrictStr = Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
+    observed_output: StrictStr = Field(default="", max_length=20000)
+    citations: list[AgentEvalCitationIn] = Field(default_factory=list, max_length=100)
+    numbers: list[AgentEvalNumberIn] = Field(default_factory=list, max_length=50)
+    fields: list[AgentEvalFieldIn] = Field(default_factory=list, max_length=50)
+    artifacts: list[StrictStr] = Field(default_factory=list, max_length=50)
+    no_answer_claimed: StrictBool = False
+    completed: StrictBool = False
+    tool_calls: StrictInt = Field(default=0, ge=0, le=100_000)
+    tool_errors: StrictInt = Field(default=0, ge=0, le=100_000)
+    retries: StrictInt = Field(default=0, ge=0, le=100)
+    latency_ms: StrictInt = Field(default=0, ge=0, le=3_600_000)
+    tokens: StrictInt = Field(default=0, ge=0, le=100_000_000)
+    cost: float = Field(default=0.0, strict=True, allow_inf_nan=False, ge=0, le=1e9)
+
+    @field_validator("observed_output")
+    @classmethod
+    def _output(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        return value
+
+    @field_validator("citations")
+    @classmethod
+    def _citations(cls, values: list[AgentEvalCitationIn]) -> list[AgentEvalCitationIn]:
+        seen = {(item.source_id, item.quote) for item in values}
+        if len(seen) != len(values):
+            raise ValueError("citations must not repeat")
+        return values
+
+    @field_validator("numbers")
+    @classmethod
+    def _numbers(cls, values: list[AgentEvalNumberIn]) -> list[AgentEvalNumberIn]:
+        if len({item.name for item in values}) != len(values):
+            raise ValueError("numeric value names must be unique")
+        return values
+
+    @field_validator("fields")
+    @classmethod
+    def _fields(cls, values: list[AgentEvalFieldIn]) -> list[AgentEvalFieldIn]:
+        if len({item.name for item in values}) != len(values):
+            raise ValueError("field names must be unique")
+        return values
+
+    @field_validator("artifacts")
+    @classmethod
+    def _artifacts(cls, values: list[str]) -> list[str]:
+        if len(set(values)) != len(values):
+            raise ValueError("artifacts must be unique")
+        if any(not item or len(item) > 200 for item in values):
+            raise ValueError("each artifact must be 1-200 characters")
+        return values
+
+
+class AgentEvalResultOut(BaseModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    case_id: uuid.UUID
+    case_key: str
+    observed_output: str
+    citations: list[dict]
+    numbers: list[dict]
+    fields: list[dict]
+    artifacts: list[str]
+    no_answer_claimed: bool
+    completed: bool
+    tool_calls: int
+    tool_errors: int
+    retries: int
+    latency_ms: int
+    tokens: int
+    cost: float
+    submitted_by: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentEvalResultCreated(BaseModel):
+    result: AgentEvalResultOut
+    created: bool
+
+
+class AgentEvalFinishIn(Strict):
+    status: Literal["completed", "failed", "unavailable"]
+    error_code: StrictStr | None = Field(default=None, max_length=64)
+    error_message: StrictStr | None = Field(default=None, max_length=500)
+
+
+class AgentEvalMetricAggregate(BaseModel):
+    name: str
+    label_zh: str
+    direction: Literal["higher", "lower"]
+    kind: Literal["quality", "cost"]
+    value: float | None
+    count: int
+    unverifiable: int
+    status: Literal["available", "unverifiable"]
+
+
+class AgentEvalCaseScore(BaseModel):
+    case_key: str
+    input_sha256: str
+    submitted: bool
+    status: Literal["scored", "unverifiable"]
+    metrics: dict[str, float | None]
+    numeric_checks: list[dict]
+    field_checks: list[dict]
+    unverifiable: list[str]
+    observed: dict
+
+
+class AgentEvalReport(BaseModel):
+    run_id: uuid.UUID
+    dataset_id: uuid.UUID
+    dataset_revision_id: uuid.UUID
+    revision_no: int
+    revision_input_sha256: str
+    sample_count: int
+    case_count: int
+    submitted_results: int
+    missing_results: int
+    status: AgentEvalRunStatus
+    model_name: str
+    prompt_version: str
+    graph_version: str
+    tool_versions: dict
+    optimization_steps: list[str]
+    input_versions: dict
+    metrics: list[AgentEvalMetricAggregate]
+    cost: dict
+    cases: list[AgentEvalCaseScore]
+    trace_export: dict
+    caveats: list[str]
+    no_single_score: bool
+    generated_at: datetime
+
+
+class AgentEvalCompareIn(Strict):
+    baseline_run_id: uuid.UUID
+    candidate_run_id: uuid.UUID
+
+
+class AgentEvalCompareOut(BaseModel):
+    verdict: Literal["improved", "quality_regressed", "no_quality_gain", "inconclusive"]
+    reason_zh: str
+    baseline_run_id: uuid.UUID
+    candidate_run_id: uuid.UUID
+    dataset_revision_id: uuid.UUID
+    sample_count: int
+    quality: dict[str, dict]
+    cost: dict[str, dict]
+    regressions: list[str]
+    quality_improved: bool
+    comparable_quality_metrics: int
+    trace_export: dict

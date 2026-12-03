@@ -129,6 +129,13 @@ class Settings(BaseSettings):
     code_test_runner_token: SecretStr = SecretStr("")
     code_test_runner_name: str = "test-runner"
 
+    # Agent evaluation trace-export seam (specs/agent-evaluation.md). The adapter name is
+    # recorded in the report, but this slice never uploads traces. An empty adapter or URL
+    # means the report explicitly states unavailable.
+    agent_eval_trace_adapter: str = ""
+    agent_eval_trace_url: str = ""
+    agent_eval_trace_token: SecretStr = SecretStr("")
+
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.
     anthropic_api_key: str = ""

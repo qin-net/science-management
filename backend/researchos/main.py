@@ -9,6 +9,7 @@ from starlette.datastructures import MutableHeaders
 
 from researchos import __version__
 from researchos.api import (
+    agent_evaluation,
     agent_executions,
     analytics,
     ask,
@@ -146,6 +147,7 @@ def create_app() -> FastAPI:
         auth,
         workspaces,
         projects,
+        agent_evaluation,
         analytics,
         browser,
         radar,

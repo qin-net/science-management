@@ -257,6 +257,12 @@ const MESSAGES: Record<string, string> = {
   submission_reject_reason_not_allowed: "只有被驳回的意见才能填写原因",
   submission_status_transition: "只有待提交的检查可以标记为已提交或撤回",
   experiment_consistency_too_large: "稿件版本太长，一次无法完整检查；请分段或减少内容后再试",
+  agent_eval_dataset_exists: "项目里已有同名评测数据集，请换一个名称",
+  agent_eval_case_invalid: "评测用例不合法：请检查冻结来源、引用、期望值或该任务类型必填的输入",
+  agent_eval_sample_mismatch: "样本数必须等于所选冻结版本的用例数",
+  agent_eval_run_finished: "这次评测运行已经结束，不能再提交结果或重复结束",
+  agent_eval_result_conflict: "这个用例已有不同的显式结果；如需修改，请新建一次评测运行",
+  agent_eval_not_comparable: "两次运行必须使用同一冻结数据集版本、相同样本数和相同已提交用例集合",
 };
 
 export function describeCode(code: string | null, fallback?: string | null): string {

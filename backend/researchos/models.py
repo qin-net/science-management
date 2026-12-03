@@ -3171,3 +3171,218 @@ class CodeTestRun(Base):
     created_at: Mapped[datetime] = timestamp()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+AGENT_EVAL_TASK_KINDS = (
+    "retrieval_qa",
+    "matrix_writing",
+    "experiment_repro",
+    "ppt_meeting",
+    "agent_flow",
+)
+AGENT_EVAL_RUN_STATUSES = ("running", "completed", "failed", "unavailable")
+
+
+class AgentEvalDataset(Base):
+    """A named, project-scoped evaluation dataset. Its content lives in immutable revisions."""
+
+    __tablename__ = "agent_eval_datasets"
+    __table_args__ = (
+        UniqueConstraint("project_id", "name", name="uq_agent_eval_dataset_name"),
+        CheckConstraint(
+            "task_kind in ('retrieval_qa','matrix_writing','experiment_repro',"
+            "'ppt_meeting','agent_flow')",
+            name="ck_agent_eval_dataset_kind",
+        ),
+        CheckConstraint(
+            "char_length(name) between 1 and 200", name="ck_agent_eval_dataset_name"
+        ),
+        CheckConstraint("latest_revision >= 1", name="ck_agent_eval_dataset_revision"),
+        Index("ix_agent_eval_datasets_project_created", "project_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    task_kind: Mapped[str] = mapped_column(String(32))
+    description: Mapped[str] = mapped_column(Text, default="")
+    latest_revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class AgentEvalDatasetRevision(Base):
+    """An immutable frozen set of cases. Editing always creates a new revision."""
+
+    __tablename__ = "agent_eval_dataset_revisions"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "revision_no", name="uq_agent_eval_revision_no"),
+        CheckConstraint("revision_no >= 1", name="ck_agent_eval_revision_no"),
+        CheckConstraint("case_count between 1 and 100", name="ck_agent_eval_revision_count"),
+        CheckConstraint(
+            "char_length(input_sha256) = 64", name="ck_agent_eval_revision_sha"
+        ),
+        CheckConstraint(
+            "note is null or char_length(note) <= 500", name="ck_agent_eval_revision_note"
+        ),
+        Index(
+            "ix_agent_eval_revisions_dataset_created",
+            "dataset_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_eval_datasets.id", ondelete="CASCADE")
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    revision_no: Mapped[int] = mapped_column(Integer)
+    case_count: Mapped[int] = mapped_column(Integer)
+    input_sha256: Mapped[str] = mapped_column(String(64))
+    note: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class AgentEvalCase(Base):
+    """One frozen case: exact input references, expected evidence and deterministic checks."""
+
+    __tablename__ = "agent_eval_cases"
+    __table_args__ = (
+        UniqueConstraint("revision_id", "case_key", name="uq_agent_eval_case_key"),
+        UniqueConstraint("revision_id", "position", name="uq_agent_eval_case_position"),
+        CheckConstraint("position between 0 and 99", name="ck_agent_eval_case_position"),
+        CheckConstraint(
+            "char_length(case_key) between 1 and 64", name="ck_agent_eval_case_key"
+        ),
+        CheckConstraint(
+            "char_length(input_sha256) = 64", name="ck_agent_eval_case_sha"
+        ),
+        Index("ix_agent_eval_cases_revision_position", "revision_id", "position"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    revision_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_eval_dataset_revisions.id", ondelete="CASCADE")
+    )
+    case_key: Mapped[str] = mapped_column(String(64))
+    position: Mapped[int] = mapped_column(Integer)
+    task_kind: Mapped[str] = mapped_column(String(32))
+    input: Mapped[dict] = mapped_column(JSONB)
+    input_sha256: Mapped[str] = mapped_column(String(64))
+    expected_evidence: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    expected_numbers: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    expected_fields: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    limits: Mapped[dict] = mapped_column(JSONB, default=dict)
+    no_answer: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AgentEvalRun(Base):
+    """One candidate configuration evaluated against exactly one dataset revision."""
+
+    __tablename__ = "agent_eval_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('running','completed','failed','unavailable')",
+            name="ck_agent_eval_run_status",
+        ),
+        CheckConstraint("sample_count between 1 and 100", name="ck_agent_eval_run_sample"),
+        CheckConstraint(
+            "char_length(model_name) between 1 and 200", name="ck_agent_eval_run_model"
+        ),
+        CheckConstraint(
+            "char_length(prompt_version) between 1 and 100",
+            name="ck_agent_eval_run_prompt",
+        ),
+        CheckConstraint(
+            "char_length(graph_version) between 1 and 100",
+            name="ck_agent_eval_run_graph",
+        ),
+        CheckConstraint(
+            "char_length(input_sha256) = 64", name="ck_agent_eval_run_sha"
+        ),
+        CheckConstraint(
+            "error_message is null or char_length(error_message) <= 500",
+            name="ck_agent_eval_run_message",
+        ),
+        Index("ix_agent_eval_runs_project_created", "project_id", "created_at", "id"),
+        Index("ix_agent_eval_runs_revision", "revision_id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_eval_datasets.id"))
+    revision_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_eval_dataset_revisions.id")
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    model_name: Mapped[str] = mapped_column(String(200))
+    prompt_version: Mapped[str] = mapped_column(String(100))
+    graph_version: Mapped[str] = mapped_column(String(100))
+    tool_versions: Mapped[dict] = mapped_column(JSONB, default=dict)
+    optimization_steps: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    sample_count: Mapped[int] = mapped_column(Integer)
+    input_sha256: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="running")
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = timestamp()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentEvalResult(Base):
+    """An explicitly submitted observation for one case. Nothing here is inferred."""
+
+    __tablename__ = "agent_eval_results"
+    __table_args__ = (
+        UniqueConstraint("run_id", "case_key", name="uq_agent_eval_result_case"),
+        CheckConstraint(
+            "char_length(case_key) between 1 and 64", name="ck_agent_eval_result_key"
+        ),
+        CheckConstraint(
+            "char_length(payload_sha256) = 64", name="ck_agent_eval_result_sha"
+        ),
+        CheckConstraint("tool_calls >= 0", name="ck_agent_eval_result_calls"),
+        CheckConstraint("tool_errors >= 0", name="ck_agent_eval_result_errors"),
+        CheckConstraint("retries >= 0", name="ck_agent_eval_result_retries"),
+        CheckConstraint("latency_ms >= 0", name="ck_agent_eval_result_latency"),
+        CheckConstraint("tokens >= 0", name="ck_agent_eval_result_tokens"),
+        CheckConstraint("cost >= 0", name="ck_agent_eval_result_cost"),
+        CheckConstraint(
+            "char_length(observed_output) <= 20000",
+            name="ck_agent_eval_result_output",
+        ),
+        Index("ix_agent_eval_results_run_created", "run_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_eval_runs.id", ondelete="CASCADE")
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_eval_cases.id", ondelete="CASCADE")
+    )
+    case_key: Mapped[str] = mapped_column(String(64))
+    submitted_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    observed_output: Mapped[str] = mapped_column(Text, default="")
+    citations: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    numbers: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    fields: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    artifacts: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    no_answer_claimed: Mapped[bool] = mapped_column(Boolean, default=False)
+    completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0)
+    tool_errors: Mapped[int] = mapped_column(Integer, default=0)
+    retries: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    cost: Mapped[float] = mapped_column(Float, default=0.0)
+    payload_sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)

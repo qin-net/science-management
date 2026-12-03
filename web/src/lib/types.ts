@@ -3721,3 +3721,313 @@ export type ExperimentConsistencyRequest = {
   version: number | null;
   include_model: boolean;
 };
+
+
+// --- AUDIT-09 agent evaluation ---------------------------------------------------------
+
+export type AgentEvalTaskKind =
+  | "retrieval_qa"
+  | "matrix_writing"
+  | "experiment_repro"
+  | "ppt_meeting"
+  | "agent_flow";
+
+export type AgentEvalRunStatus = "running" | "completed" | "failed" | "unavailable";
+
+export type AgentEvalFrozenSource = { source_id: string; text: string };
+
+export type AgentEvalExpectedEvidence = { source_id: string; quote: string };
+
+export type AgentEvalExpectedNumber = {
+  name: string;
+  value: number;
+  tolerance: number | null;
+};
+
+export type AgentEvalExpectedField = { name: string; value: string };
+
+export type AgentEvalLimits = {
+  max_retries: number | null;
+  max_tool_errors: number | null;
+  max_latency_ms: number | null;
+  max_tokens: number | null;
+  max_cost: number | null;
+  required_artifacts: string[];
+};
+
+export type AgentEvalCaseInput = {
+  paper_version: { id: string; version_no: number; sha256: string } | null;
+  manuscript_version: {
+    id: string;
+    version_no: number;
+    manuscript_id: string;
+  } | null;
+  experiment_runs: { id: string; created_at: string }[];
+  meeting: { id: string; version: number } | null;
+  dataset_version: {
+    id: string;
+    name: string;
+    version: string;
+    sha256: string | null;
+  } | null;
+  question: string | null;
+  outline: string | null;
+  goal: string | null;
+  frozen_sources: AgentEvalFrozenSource[];
+};
+
+export type AgentEvalCase = {
+  id: string;
+  position: number;
+  case_key: string;
+  task_kind: AgentEvalTaskKind;
+  input: AgentEvalCaseInput;
+  input_sha256: string;
+  expected_evidence: AgentEvalExpectedEvidence[];
+  expected_numbers: AgentEvalExpectedNumber[];
+  expected_fields: AgentEvalExpectedField[];
+  limits: AgentEvalLimits;
+  no_answer: boolean;
+};
+
+export type AgentEvalRevision = {
+  id: string;
+  dataset_id: string;
+  revision_no: number;
+  case_count: number;
+  input_sha256: string;
+  note: string | null;
+  created_by: string;
+  created_at: string;
+  cases: AgentEvalCase[];
+};
+
+export type AgentEvalRevisionSummary = {
+  id: string;
+  revision_no: number;
+  case_count: number;
+  input_sha256: string;
+  note: string | null;
+  created_at: string;
+};
+
+export type AgentEvalDatasetSummary = {
+  id: string;
+  name: string;
+  task_kind: AgentEvalTaskKind;
+  description: string;
+  latest_revision: number;
+  case_count: number;
+  input_sha256: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AgentEvalDataset = AgentEvalDatasetSummary & {
+  project_id: string;
+  created_by: string;
+  revision: AgentEvalRevision;
+};
+
+export type AgentEvalDatasetDetail = {
+  id: string;
+  project_id: string;
+  name: string;
+  task_kind: AgentEvalTaskKind;
+  description: string;
+  latest_revision: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  revisions: AgentEvalRevisionSummary[];
+  latest: AgentEvalRevision;
+};
+
+export type AgentEvalDatasetPage = {
+  items: AgentEvalDatasetSummary[];
+  has_more: boolean;
+};
+
+export type AgentEvalRun = {
+  id: string;
+  project_id: string;
+  dataset_id: string;
+  dataset_revision_id: string;
+  revision_no: number;
+  input_sha256: string;
+  model_name: string;
+  prompt_version: string;
+  graph_version: string;
+  tool_versions: Record<string, string>;
+  optimization_steps: string[];
+  sample_count: number;
+  status: AgentEvalRunStatus;
+  error_code: string | null;
+  error_message: string | null;
+  created_by: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  submitted_results: number;
+  missing_results: number;
+};
+
+export type AgentEvalRunSummary = {
+  id: string;
+  dataset_id: string;
+  dataset_revision_id: string;
+  revision_no: number;
+  model_name: string;
+  prompt_version: string;
+  graph_version: string;
+  sample_count: number;
+  status: AgentEvalRunStatus;
+  submitted_results: number;
+  created_by: string;
+  created_at: string;
+};
+
+export type AgentEvalRunPage = {
+  items: AgentEvalRunSummary[];
+  has_more: boolean;
+};
+
+export type AgentEvalResult = {
+  id: string;
+  run_id: string;
+  case_id: string;
+  case_key: string;
+  observed_output: string;
+  citations: { source_id: string; quote: string; locator: string | null }[];
+  numbers: { name: string; value: number }[];
+  fields: { name: string; value: string }[];
+  artifacts: string[];
+  no_answer_claimed: boolean;
+  completed: boolean;
+  tool_calls: number;
+  tool_errors: number;
+  retries: number;
+  latency_ms: number;
+  tokens: number;
+  cost: number;
+  submitted_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AgentEvalTraceExport = {
+  adapter: string;
+  status: "unavailable" | "configured_not_sent";
+  uploaded: boolean;
+  detail: string;
+};
+
+export type AgentEvalMetricAggregate = {
+  name: string;
+  label_zh: string;
+  direction: "higher" | "lower";
+  kind: "quality" | "cost";
+  value: number | null;
+  count: number;
+  unverifiable: number;
+  status: "available" | "unverifiable";
+};
+
+export type AgentEvalCaseScore = {
+  case_key: string;
+  input_sha256: string;
+  submitted: boolean;
+  status: "scored" | "unverifiable";
+  metrics: Record<string, number | null>;
+  numeric_checks: {
+    name: string;
+    expected: number;
+    observed: number | null;
+    tolerance: number | null;
+    passed: boolean;
+  }[];
+  field_checks: {
+    name: string;
+    expected: string;
+    observed: string | null;
+    passed: boolean;
+  }[];
+  unverifiable: string[];
+  observed: Record<string, unknown>;
+};
+
+export type AgentEvalReport = {
+  run_id: string;
+  dataset_id: string;
+  dataset_revision_id: string;
+  revision_no: number;
+  revision_input_sha256: string;
+  sample_count: number;
+  case_count: number;
+  submitted_results: number;
+  missing_results: number;
+  status: AgentEvalRunStatus;
+  model_name: string;
+  prompt_version: string;
+  graph_version: string;
+  tool_versions: Record<string, string>;
+  optimization_steps: string[];
+  input_versions: {
+    dataset_revision_id: string;
+    revision_no: number;
+    revision_input_sha256: string;
+    case_inputs: Record<string, string>;
+    references: Record<string, Record<string, unknown>>;
+  };
+  metrics: AgentEvalMetricAggregate[];
+  cost: {
+    measured_cases: number;
+    avg_latency_ms: number | null;
+    max_latency_ms: number | null;
+    total_tokens: number | null;
+    total_cost: number | null;
+    total_tool_calls: number | null;
+    total_tool_errors: number | null;
+    total_retries: number | null;
+  };
+  cases: AgentEvalCaseScore[];
+  trace_export: AgentEvalTraceExport;
+  caveats: string[];
+  no_single_score: boolean;
+  generated_at: string;
+};
+
+export type AgentEvalCompare = {
+  verdict: "improved" | "quality_regressed" | "no_quality_gain" | "inconclusive";
+  reason_zh: string;
+  baseline_run_id: string;
+  candidate_run_id: string;
+  dataset_revision_id: string;
+  sample_count: number;
+  quality: Record<
+    string,
+    {
+      label_zh: string;
+      direction: "higher" | "lower";
+      baseline: number;
+      candidate: number;
+      delta: number;
+      regressed: boolean;
+      improved: boolean;
+    }
+  >;
+  cost: Record<
+    string,
+    {
+      label_zh: string;
+      baseline: number | null;
+      candidate: number | null;
+      delta: number | null;
+      improved: boolean;
+    }
+  >;
+  regressions: string[];
+  quality_improved: boolean;
+  comparable_quality_metrics: number;
+  trace_export: AgentEvalTraceExport;
+};

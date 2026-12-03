@@ -95,6 +95,7 @@
 | [lab-code-workspace.md](./lab-code-workspace.md) | P2：项目代码工作区、不可变版本、AI 代码助手与 Git 补丁导出（LAB-06/07/10） |
 | [lab-flow-dag.md](./lab-flow-dag.md) | P2/P3：React Flow 实验流程 DAG、校验与版本、编译 seam、数字孪生、有界自动循环（LAB-18/19/20/22） |
 | [code-test-runs.md](./code-test-runs.md) | P2：通过外部 Runner 执行项目已有测试并记录 TestRun（AUDIT-06 / `code.test`） |
+| [agent-evaluation.md](./agent-evaluation.md) | P2–P3：五类任务的可冻结评测集、显式结果、确定性评分、报告与同版本前后比较（AUDIT-09） |
 | [research-time-machine.md](./research-time-machine.md) | P2：研究时间机器，只读事件回看与版本快照（EXTRA-02） |
 | [read-citations.md](./read-citations.md) | P1：参考文献条目、正文引文识别与确定性匹配，可选 GROBID（READ-05） |
 | [project-outcomes.md](./project-outcomes.md) | P2：论文发表与成果登记、状态历史与 DOI/链接（WRITE-16） |

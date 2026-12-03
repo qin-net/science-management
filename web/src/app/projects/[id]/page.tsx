@@ -27,6 +27,7 @@ import { MultiSummaryPanel } from "@/components/MultiSummaryPanel";
 import { Notes } from "@/components/Notes";
 import { ExperimentProtocols } from "@/components/ExperimentProtocols";
 import { ExperimentRuns } from "@/components/ExperimentRuns";
+import { EvaluationPanel } from "@/components/EvaluationPanel";
 import { LabAutoml } from "@/components/LabAutoml";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
@@ -676,6 +677,11 @@ export default function ProjectPage() {
             />
             <CodeWorkspace
               key={`code:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <EvaluationPanel
+              key={`agent-evaluation:${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />
