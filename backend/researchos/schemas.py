@@ -620,6 +620,16 @@ class EvidenceOut(BaseModel):
     range_bbox: list[float] | None = None
 
 
+class KnowledgeQuery(CitedQuestion):
+    paper_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+class KnowledgeHitOut(BaseModel):
+    evidence: EvidenceOut
+    similarity: float
+
+
 class AnswerSegmentOut(BaseModel):
     text: str
     supported: bool
@@ -644,6 +654,7 @@ class AskOut(BaseModel):
     dropped_citations: int
     model: str
     usage: AskUsageOut
+    retrieved: bool = False
 
 
 class SummaryRequest(Strict):

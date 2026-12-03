@@ -353,6 +353,7 @@ export type Answer = {
   segments: AnswerSegment[];
   unavailable: { paper_id: string; paper_title: string | null; reason: string }[];
   dropped_citations: number;
+  retrieved?: boolean;
   model: string;
   usage: { input_tokens: number | null; output_tokens: number | null };
 };

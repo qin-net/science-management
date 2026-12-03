@@ -82,6 +82,7 @@ os.environ.update(
     ANTHROPIC_API_KEY="test-key-not-a-secret",
     ANTHROPIC_BASE_URL=MODEL.url,
     # Pinned so a developer's own model settings in .env cannot change what the tests expect.
+    PRIVATE_EMBEDDING_MODEL_DIR="",
     MODEL_NAME="claude-sonnet-5-5",
     MODEL_MAX_OUTPUT_TOKENS="4096",
     MODEL_CONTEXT_CHARS="120000",

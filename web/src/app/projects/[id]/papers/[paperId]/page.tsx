@@ -190,6 +190,7 @@ function Blocks({
   version,
   selected,
   focusId,
+  focusRange,
   notes,
   onSelect,
   onRange,
@@ -200,6 +201,7 @@ function Blocks({
   version: Version;
   selected: Block | null;
   focusId: string | null;
+  focusRange: [number, number] | null;
   notes: Note[];
   onSelect: (block: Block) => void;
   onRange: (selection: BlockSelection | null) => void;
@@ -232,8 +234,11 @@ function Blocks({
     setFocused(focusId);
     if (target) {
       onSelect(target);
+      if (focusRange && focusRange[1] <= Array.from(target.text).length) {
+        onRange({ block: target, start: focusRange[0], end: focusRange[1] });
+      }
     }
-  }, [focusId, focused, blocks.data, onSelect]);
+  }, [focusId, focusRange, focused, blocks.data, onSelect, onRange]);
 
   return (
     <>
@@ -519,17 +524,24 @@ export default function ReaderPage() {
   const query = useSearchParams();
   const focusId = query.get("block");
   const linkedVersionId = query.get("version");
+  const start = Number(query.get("start"));
+  const end = Number(query.get("end"));
+  const focusRange: [number, number] | null =
+    query.has("start") && Number.isSafeInteger(start) && Number.isSafeInteger(end)
+    && start >= 0 && end > start ? [start, end] : null;
   return (
-    <Reader key={JSON.stringify([projectId, paperId, linkedVersionId, focusId])}
-      projectId={projectId} paperId={paperId} linkedVersionId={linkedVersionId} focusId={focusId} />
+    <Reader key={JSON.stringify([projectId, paperId, linkedVersionId, focusId, focusRange])}
+      projectId={projectId} paperId={paperId} linkedVersionId={linkedVersionId}
+      focusId={focusId} focusRange={focusRange} />
   );
 }
 
-function Reader({ projectId, paperId, linkedVersionId, focusId }: {
+function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
   projectId: string;
   paperId: string;
   linkedVersionId: string | null;
   focusId: string | null;
+  focusRange: [number, number] | null;
 }) {
   const base = `/projects/${projectId}/papers/${paperId}`;
   const paper = useResource(() => api<Paper>(base), base, (data) => isActive(data.parse_job));
@@ -562,7 +574,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
     () => api<NotesPage>(`/projects/${projectId}/notes?paper_id=${paperId}&limit=200`),
     `${projectId}:${paperId}:${parseKey}:${notesRefresh}`,
   );
-  const geometryUrl = !readOnly && version?.current_parse_job_id
+  const geometryUrl = (!readOnly || Boolean(focusRange)) && version?.current_parse_job_id
     ? `${base}/versions/${version.id}/selection-geometry?page=${page}` : null;
   useEffect(() => {
     if (!geometryUrl) return;
@@ -731,6 +743,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
               version={version}
               selected={selected}
               focusId={chosenVersion ? null : focusId}
+              focusRange={focusRange}
               notes={notes.data?.items ?? []}
               onSelect={pick}
               onRange={setRange}

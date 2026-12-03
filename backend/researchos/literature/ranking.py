@@ -18,19 +18,21 @@ logger = logging.getLogger(__name__)
 _slot = threading.BoundedSemaphore(1)
 
 
-@lru_cache(maxsize=1)
-def _load(model_dir: str):
+@lru_cache(maxsize=2)
+def _load(model_dir: str, max_length: int = 192, *, memory_arena: bool = True):
     # Import the optional extra only after an operator configures local weights.
     from onnxruntime import InferenceSession, SessionOptions
     from tokenizers import Tokenizer
 
     path = Path(model_dir)
     tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
-    tokenizer.enable_truncation(max_length=192)
+    tokenizer.enable_truncation(max_length=max_length)
     padding = tokenizer.token_to_id("<pad>")
     if padding is None:
         raise ValueError("missing padding identifier")
     options = SessionOptions()
+    options.enable_cpu_mem_arena = memory_arena
+    options.enable_mem_pattern = memory_arena
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
     return (

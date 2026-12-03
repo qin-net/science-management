@@ -42,7 +42,8 @@ paper-qa:
   version: "2026.8.12"            # PyPI, released 2026-08-12
   license: Apache-2.0             # LICENSE file on main
   requires_python: ">=3.11"
-  verified: []
+  wheel_sha256: 4cdf007207dea58edf1c1f3507ca33e1e7737fd8d7a17cb1736a8a089463918c
+  verified: [official wheel hash, retrieval interface in wheel]
   not_verified: [install, answer quality, citation mapping to page and block ids, cost]
 
 paperagent:

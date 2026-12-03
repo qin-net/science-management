@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     search_user_per_minute: int = Field(default=10, gt=0)
     arxiv_min_interval_seconds: float = Field(default=3.0, ge=0)
 
+    # Local full-text index (specs/044). Empty disables private embedding.
+    private_embedding_model_dir: str = ""
+
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.
     anthropic_api_key: str = ""

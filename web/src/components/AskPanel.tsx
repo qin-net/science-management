@@ -212,7 +212,7 @@ export function EvidenceList({ evidence, projectId, onLocate }: {
   return (
     <ul className="list">
       {evidence.map((item) => (
-        <li className="list-item" key={item.block_id}>
+        <li className="list-item" key={JSON.stringify([item.block_id, item.range])}>
           <span className="muted small">
             {item.paper_title ?? "（标题未知）"} · 第 {item.page_no} 页
           </span>
@@ -224,7 +224,11 @@ export function EvidenceList({ evidence, projectId, onLocate }: {
             onNavigate={(event) => {
               if (onLocate?.(item)) event.preventDefault();
             }}
-            href={`/projects/${projectId}/papers/${item.paper_id}?block=${item.block_id}&version=${item.version_id}`}
+            href={`/projects/${projectId}/papers/${item.paper_id}?${new URLSearchParams({
+              block: item.block_id,
+              version: item.version_id,
+              ...(item.range ? { start: String(item.range[0]), end: String(item.range[1]) } : {}),
+            })}`}
           >
             在阅读器中定位
           </Link>
@@ -239,6 +243,7 @@ export function AnswerView({ answer, projectId, onLocate }: {
 }) {
   return (
     <div className="stack" data-testid="ask-answer">
+      {answer.retrieved && <p className="muted small">从全文索引选取相关段落</p>}
       {!answer.answerable && (
         <div className="empty" data-testid="ask-unanswerable">
           所选文献里没有找到依据

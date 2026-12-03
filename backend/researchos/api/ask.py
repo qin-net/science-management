@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from researchos import model
+from researchos import knowledge, model
 from researchos.api.papers import _load_version
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
@@ -24,6 +24,8 @@ from researchos.schemas import (
     AskTurn,
     AskUsageOut,
     EvidenceOut,
+    KnowledgeHitOut,
+    KnowledgeQuery,
     ReaderQuestion,
     SummaryRequest,
     UnavailablePaperOut,
@@ -33,6 +35,7 @@ from researchos.security import current_user, require_project
 router = APIRouter(prefix="/projects/{project_id}", tags=["ask"])
 
 MAX_EVIDENCE = 5
+MAX_RETRIEVED = 24
 
 SUMMARY_QUESTIONS = {
     "zh": (
@@ -135,6 +138,21 @@ def build_prompt(sources: list[Source], question: str, history: Sequence[AskTurn
     return "\n".join(lines)
 
 
+def _evidence(source: Source) -> EvidenceOut:
+    block = source.block
+    return EvidenceOut(
+        block_id=block.id,
+        paper_id=source.paper.id,
+        paper_title=source.paper.title,
+        version_id=block.paper_version_id,
+        seq=block.seq,
+        page_no=block.page_no,
+        text=source.text,
+        range=source.span,
+        range_bbox=range_box(block, source.span) if source.span else None,
+    )
+
+
 def evidence_for(numbers: list[int], sources: dict[int, Source]) -> tuple[list[EvidenceOut], int]:
     """The blocks behind a segment, from the database, and how many numbers were not ours."""
     evidence: list[EvidenceOut] = []
@@ -148,25 +166,15 @@ def evidence_for(numbers: list[int], sources: dict[int, Source]) -> tuple[list[E
         if number in seen or len(evidence) >= MAX_EVIDENCE:
             continue
         seen.add(number)
-        block = source.block
-        evidence.append(
-            EvidenceOut(
-                block_id=block.id,
-                paper_id=source.paper.id,
-                paper_title=source.paper.title,
-                version_id=block.paper_version_id,
-                seq=block.seq,
-                page_no=block.page_no,
-                text=source.text,
-                range=source.span,
-                range_bbox=range_box(block, source.span) if source.span else None,
-            )
-        )
+        evidence.append(_evidence(source))
     return evidence, dropped
 
 
 def _present(
-    result: model.ModelResult[model.RawAnswer], sources: dict[int, Source], unavailable: list
+    result: model.ModelResult[model.RawAnswer],
+    sources: dict[int, Source],
+    unavailable: list[UnavailablePaperOut],
+    retrieved: bool = False,
 ) -> AskOut:
     segments: list[AnswerSegmentOut] = []
     dropped = 0
@@ -193,6 +201,7 @@ def _present(
         segments=segments,
         unavailable=unavailable,
         dropped_citations=dropped,
+        retrieved=retrieved,
         model=result.model,
         usage=AskUsageOut(input_tokens=result.input_tokens, output_tokens=result.output_tokens),
     )
@@ -216,6 +225,7 @@ def collect_sources(
     *,
     selected_version: PaperVersion | None = None,
     history_chars: int = 0,
+    retrieval_query: str | None = None,
 ) -> tuple[list[Source], list[UnavailablePaperOut]]:
     """The numbered blocks of the papers, or the refusal when there is nothing fit to send."""
     papers = _select_papers(db, project_id, paper_ids)
@@ -242,7 +252,13 @@ def collect_sources(
             "none of the papers has parsed text to answer from",
             {"unavailable": [u.model_dump(mode="json") for u in unavailable]},
         )
-    _check_context(total + history_chars, settings.model_context_chars)
+    limit = settings.model_context_chars
+    if retrieval_query is not None and settings.private_embedding_model_dir:
+        if total + history_chars > limit and history_chars < limit:
+            return _retrieved_sources(
+                db, project_id, usable, settings, retrieval_query, limit - history_chars
+            ), unavailable
+    _check_context(total + history_chars, limit)
 
     blocks = db.scalars(
         select(PaperBlock)
@@ -257,6 +273,37 @@ def collect_sources(
         for n, block in enumerate(blocks, start=1)
     ]
     return sources, unavailable
+
+
+def _retrieved_sources(
+    db: Session,
+    project_id: uuid.UUID,
+    usable: list[tuple[Paper, PaperVersion]],
+    settings: Settings,
+    query: str,
+    budget: int,
+) -> list[Source]:
+    papers = {version.id: paper for paper, version in usable}
+    hits = knowledge.retrieve(
+        db, project_id, [version for _, version in usable],
+        settings.private_embedding_model_dir, query, MAX_RETRIEVED,
+    )
+    chosen: list[tuple[PaperBlock, int, int]] = []
+    for hit in hits:
+        length = hit.end - hit.start
+        if length <= budget:
+            chosen.append((hit.block, hit.start, hit.end))
+            budget -= length
+    if not chosen:
+        raise ApiError(
+            422, "no_retrievable_text", "no retrieved passage fits the question's context budget"
+        )
+    order = {version.id: index for index, (_, version) in enumerate(usable)}
+    chosen.sort(key=lambda item: (order[item[0].paper_version_id], item[0].seq, item[1]))
+    return [
+        Source(n, block, papers[block.paper_version_id], (start, end))
+        for n, (block, start, end) in enumerate(chosen, 1)
+    ]
 
 
 def _selected_source(
@@ -313,6 +360,8 @@ def run_cited_question(
             paper_ids,
             selected_version=selected_version,
             history_chars=history_chars,
+            retrieval_query=(question if not history else f"{question}\n{history[-1].question}")
+            if kind == "ask" else None,
         )
     prompt = build_prompt(sources, question, history)
     lookup = {source.number: source for source in sources}
@@ -328,12 +377,40 @@ def run_cited_question(
     )
     try:
         result = model.ask(settings, prompt)
-        out = _present(result, lookup, unavailable)
+        retrieved = selection is None and any(source.span for source in sources)
+        out = _present(result, lookup, unavailable, retrieved)
     except model.ModelFailure as failure:
         model.finish(db, call, result=None, failure=failure)
         raise failure.error from None
     model.finish(db, call, result=result)
     return out
+
+
+@router.post("/knowledge/query", response_model=list[KnowledgeHitOut])
+def query_knowledge(
+    project_id: uuid.UUID,
+    body: KnowledgeQuery,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> list[KnowledgeHitOut]:
+    require_project(db, user, project_id)
+    papers = _select_papers(db, project_id, body.paper_ids)
+    usable, _ = _readable(db, papers, None)
+    by_version = {version.id: paper for paper, version in usable}
+    hits = knowledge.retrieve(
+        db, project_id, [version for _, version in usable],
+        settings.private_embedding_model_dir, body.question, body.limit,
+    )
+    return [
+        KnowledgeHitOut(
+            evidence=_evidence(
+                Source(n, hit.block, by_version[hit.block.paper_version_id], (hit.start, hit.end))
+            ),
+            similarity=hit.similarity,
+        )
+        for n, hit in enumerate(hits, 1)
+    ]
 
 
 @router.post("/ask", response_model=AskOut)

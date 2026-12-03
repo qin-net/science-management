@@ -44,6 +44,20 @@ def text_pdf(
     return bytes(pdf.output())
 
 
+FACT = "The Orion trial achieved a 71 percent success rate in validation runs."
+
+
+def pdf_with_late_fact(fact: str = FACT) -> bytes:
+    pdf = FPDF(unit="pt")
+    pdf.set_font("helvetica", size=12)
+    for page in range(12):
+        pdf.add_page()
+        pdf.text(40, 100, f"Birds breed near the wetland in spring. Survey area {page}.")
+    pdf.add_page()
+    pdf.text(40, 100, fact)
+    return bytes(pdf.output())
+
+
 def outline_pdf() -> bytes:
     reader = PdfReader(io.BytesIO(text_pdf(pages=3)))
     writer = PdfWriter()

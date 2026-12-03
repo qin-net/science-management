@@ -373,6 +373,7 @@ def write_fixtures() -> None:
     FIXTURES.mkdir(parents=True, exist_ok=True)
     samples = {
         "multipage.pdf": pdf_samples.text_pdf(pages=3),
+        "late-fact.pdf": pdf_samples.pdf_with_late_fact(),
         "unicode-range.pdf": pdf_samples.unicode_annotation_pdf(),
         "figures.pdf": pdf_samples.figure_pdf(),
         "outline.pdf": pdf_samples.outline_pdf(),
@@ -472,6 +473,14 @@ def s3_gateway(binary: str, directory: Path):
 def main(argv: list[str]) -> int:
     gateway = os.environ.get("E2E_VERSITYGW")
     if not gateway:
+        if os.environ.get("E2E_PRIVATE_MODEL_DIR"):
+            # A full-text worker backfills every parse. Start with a clean corpus for this run.
+            with tempfile.TemporaryDirectory(prefix="researchos-private-e2e-") as temp:
+                directory = Path(temp)
+                return run_e2e(argv, directory / "pg", {
+                    "STORAGE_BACKEND": "local",
+                    "STORAGE_DIR": str(directory / "files"),
+                })
         return run_e2e(argv, PGDATA, {"STORAGE_BACKEND": "local"})
     with tempfile.TemporaryDirectory(prefix="researchos-e2e-s3-") as temp:
         directory = Path(temp)
@@ -524,7 +533,8 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
         # Pinned so a developer's own model settings in .env cannot change the run.
         "MODEL_NAME": "claude-sonnet-5-5",
         "MODEL_MAX_OUTPUT_TOKENS": "4096",
-        "MODEL_CONTEXT_CHARS": "120000",
+        "PRIVATE_EMBEDDING_MODEL_DIR": os.environ.get("E2E_PRIVATE_MODEL_DIR", ""),
+        "MODEL_CONTEXT_CHARS": os.environ.get("E2E_MODEL_CONTEXT_CHARS", "120000"),
         "MODEL_USER_PER_MINUTE": "1000",
         "MODEL_USER_PER_DAY": "1000",
         "MODEL_TIMEOUT_SECONDS": "10",
@@ -562,9 +572,10 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
                 [sys.executable, "-m", "researchos.worker"], cwd=BACKEND, env=env
             )
         )
-        processes.append(subprocess.Popen(
-            [sys.executable, "-m", "researchos.analysis_worker"], cwd=BACKEND, env=env
-        ))
+        if not env["PRIVATE_EMBEDDING_MODEL_DIR"]:
+            processes.append(subprocess.Popen(
+                [sys.executable, "-m", "researchos.analysis_worker"], cwd=BACKEND, env=env
+            ))
         wait_for(f"http://127.0.0.1:{API_PORT}/health/ready", api)
         web = subprocess.Popen(
             [shutil.which("node") or "node", str(WEB / "node_modules/next/dist/bin/next"),

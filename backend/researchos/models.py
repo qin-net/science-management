@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, date, datetime
 
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -257,6 +258,42 @@ class PaperBlock(Base):
     char_boxes: Mapped[list[list[float] | None] | None] = mapped_column(
         JSONB(none_as_null=True), deferred=True
     )
+
+
+class PaperIndex(Base):
+    """One atomically published full-text index per successful parse."""
+
+    __tablename__ = "paper_indexes"
+    __table_args__ = (
+        CheckConstraint("status in ('ready','retry','too_large')", name="ck_paper_index_status"),
+    )
+
+    parse_job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(String(16))
+    attempts: Mapped[int] = mapped_column(Integer)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PaperChunk(Base):
+    """Exact code-point slice within an original block. Text stays in paper_blocks."""
+
+    __tablename__ = "paper_chunks"
+    __table_args__ = (
+        CheckConstraint("start_char >= 0 AND end_char > start_char", name="ck_paper_chunk_range"),
+        Index("ix_paper_chunks_block_id", "block_id"),
+    )
+
+    parse_job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paper_indexes.parse_job_id", ondelete="CASCADE"), primary_key=True
+    )
+    block_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paper_blocks.id", ondelete="CASCADE"), primary_key=True
+    )
+    start_char: Mapped[int] = mapped_column(Integer, primary_key=True)
+    end_char: Mapped[int] = mapped_column(Integer)
+    embedding: Mapped[list[float]] = mapped_column(VECTOR(384), deferred=True)
 
 
 class Note(Base):

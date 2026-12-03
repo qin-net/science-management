@@ -51,6 +51,10 @@ const MESSAGES: Record<string, string> = {
   memory_limit: "记忆已满（最多 100 条），请先删掉一些",
   nothing_to_infer: "这个工作区没有进行中的项目，模型无从推断",
   context_too_large: "所选文献太长，一次问不了，请少选几篇",
+  retrieval_not_ready: "部分论文的索引尚不可用，请稍后重试或缩小论文范围",
+  retrieval_busy: "本地论文检索繁忙，请稍后重试",
+  retrieval_unavailable: "本地论文检索暂不可用",
+  no_retrievable_text: "当前范围内没有适合本次问题的原文片段，请缩小范围或选一段原文提问",
   nothing_to_plan:
     "项目还没有目标、背景、任务或文献，模型无从提出任务，请先补充项目信息或选几篇文献",
   blocked_reason_required: "受阻的任务必须写明原因",

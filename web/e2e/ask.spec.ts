@@ -1,5 +1,6 @@
 // Cited questions (specs/007, Y1-Y4), driven through the real UI. The language model is a local
 // stand-in (backend/tests/fake_model.py) steered through the control URL from scripts/e2e.py.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -227,4 +228,38 @@ test("U4: the reader asks about an excerpt and keeps its own follow-up history",
   const restarted = await submit("Start over");
   expect(restarted.selection).toEqual(first.selection);
   expect(restarted.history).toBeUndefined();
+});
+
+test("K1: long project questions retrieve the last page and open the cited range", async ({
+  page,
+}) => {
+  test.skip(!process.env.E2E_PRIVATE_MODEL_DIR, "requires local E5 weights");
+  await control(page, "/model?mode=ok");
+  await projectWithPaper(page, "late-fact.pdf");
+  // Release the indexer's model before the server loads its query model on small test hosts.
+  execFileSync(process.env.E2E_PYTHON!, ["-m", "researchos.knowledge_worker", "--drain"], {
+    cwd: path.resolve("..", "backend"),
+    timeout: 20_000,
+  });
+  const projectId = new URL(page.url()).pathname.split("/").pop();
+  const question = "What success percentage did Orion achieve in validation?";
+  const origin = new URL(page.url()).origin;
+  await expect.poll(async () => (
+    await page.request.post(`/api/v1/projects/${projectId}/knowledge/query`, {
+      data: { question, limit: 1 },
+      headers: { Origin: origin },
+    })
+  ).status(), { timeout: 15000 }).toBe(200);
+  await ask(page, question);
+  await expect(page.getByTestId("ask-answer")).toContainText("从全文索引选取相关段落");
+  const first = page.getByTestId("ask-segment").first();
+  await first.getByText(/有依据/).click();
+  const fact = "The Orion trial achieved a 71 percent success rate in validation runs.";
+  await expect(first.getByTestId("ask-evidence-text")).toHaveText(fact);
+  await expect(first).toContainText("第 13 页");
+  const citation = first.getByTestId("ask-evidence-link");
+  await expect(citation).toHaveAttribute("href", new RegExp(`start=0&end=${fact.length}$`));
+  await citation.click();
+  await expect(page.getByTestId("pdf-preview-highlight")).toBeVisible();
+  await expect(page.getByTestId("page-indicator")).toHaveText(/第 13 \/ 13 页/);
 });
