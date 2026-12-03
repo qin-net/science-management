@@ -1873,6 +1873,7 @@ export type DoiVerification = {
   source: string | null;
   metadata: Record<string, string> | null;
   message: string;
+};
 
 // TEAM-04/05/06: team hub, team daily report and collaboration recommendations.
 
