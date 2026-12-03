@@ -105,7 +105,7 @@ export function TaskGraph({ projectId, assignee, refresh }: {
                 edgesReconnectable={false}
                 onNodeClick={(_, node) => setSelected(node.id)}
                 onNodesChange={(changes) => {
-                  const selectedNode = changes.find((change) => change.type === "select" && change.selected);
+                  const selectedNode = [...changes].find((change) => change.type === "select" && change.selected);
                   if (selectedNode) setSelected(selectedNode.id);
                 }}
                 onPaneClick={() => setSelected(null)}
