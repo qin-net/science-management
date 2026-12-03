@@ -594,6 +594,15 @@ class OverviewTotals(BaseModel):
     noted_papers: int
 
 
+class OverviewProjectProgress(BaseModel):
+    completed_tasks: int
+    eligible_tasks: int
+    percent: int | None
+    waiting_tasks: int
+    overdue_tasks: int
+    empty_reason: Literal["no_tasks", "all_cancelled"] | None
+
+
 class OverviewProject(BaseModel):
     id: uuid.UUID
     name: str
@@ -602,6 +611,7 @@ class OverviewProject(BaseModel):
     parsed_paper_count: int
     noted_paper_count: int
     tasks: dict[str, int]
+    progress: OverviewProjectProgress | None
     last_activity_at: datetime | None
 
 
@@ -645,6 +655,7 @@ class OverviewDay(BaseModel):
 
 class Overview(BaseModel):
     today: date
+    task_progress_at: datetime
     totals: OverviewTotals
     projects: list[OverviewProject]
     my_tasks: OverviewMyTasks

@@ -9,6 +9,7 @@ import type {
   OverviewProject,
   TaskStatus,
 } from "@/lib/types";
+import styles from "./Overview.module.css";
 
 const STATUSES: TaskStatus[] = [
   "todo",
@@ -57,17 +58,56 @@ export function ProjectCounts({
   project: OverviewProject | undefined;
 }) {
   if (!project) return null;
+  const progress = project.status === "active" ? project.progress : null;
   return (
-    <span className="muted small" data-testid="project-counts">
-      文献 {project.paper_count}（已解析 {project.parsed_paper_count}，有笔记 {project.noted_paper_count}）
-      {STATUSES.map(
-        (status) => ` · ${STATUS_LABELS[status]} ${project.tasks[status]}`,
+    <div data-testid="project-counts">
+      {progress && <ProjectProgress progress={progress} name={project.name} />}
+      <span className="muted small">
+        文献 {project.paper_count}（已解析 {project.parsed_paper_count}，有笔记 {project.noted_paper_count}）
+        {STATUSES.map(
+          (status) => ` · ${STATUS_LABELS[status]} ${project.tasks[status]}`,
+        )}
+        {(!progress || progress.percent === null) && ` · 逾期 ${project.tasks.overdue}`}
+        {project.last_activity_at
+          ? ` · 最近活动 ${formatTime(project.last_activity_at)}`
+          : " · 暂无活动"}
+      </span>
+    </div>
+  );
+}
+
+function ProjectProgress({ progress, name }: {
+  progress: NonNullable<OverviewProject["progress"]>;
+  name: string;
+}) {
+  return (
+    <div className={styles.progress} data-testid="project-progress">
+      {progress.percent === null ? (
+        <span className="muted small">
+          任务进度：未开始统计
+          {progress.empty_reason === "all_cancelled" ? "（任务均已取消）" : "（暂无任务）"}
+        </span>
+      ) : (
+        <>
+          <div className={styles.readout}>
+            <strong>任务进度 {progress.percent}%</strong>
+            <span className="muted small">已完成 {progress.completed_tasks} / {progress.eligible_tasks}</span>
+          </div>
+          <progress
+            className={styles.meter}
+            aria-label={`${name}的任务完成进度`}
+            value={progress.completed_tasks}
+            max={progress.eligible_tasks}
+          />
+          <div
+            className={`small ${styles.risk}`}
+            data-attention={progress.waiting_tasks + progress.overdue_tasks > 0}
+          >
+            等待前置 {progress.waiting_tasks} · 逾期 {progress.overdue_tasks}
+          </div>
+        </>
       )}
-      {` · 逾期 ${project.tasks.overdue}`}
-      {project.last_activity_at
-        ? ` · 最近活动 ${formatTime(project.last_activity_at)}`
-        : " · 暂无活动"}
-    </span>
+    </div>
   );
 }
 
@@ -234,7 +274,7 @@ export function Activity({ data }: { data: OverviewData }) {
   );
 }
 
-export function Basis({ today }: { today: string }) {
+export function Basis({ today, taskProgressAt }: { today: string; taskProgressAt?: string }) {
   return (
     <details className="panel" data-testid="overview-basis">
       <summary>统计口径</summary>
@@ -268,9 +308,14 @@ export function Basis({ today }: { today: string }) {
           20 条。
         </li>
         <li>最近动态只显示谁在哪个项目做了什么类型的操作，不含标题和正文。</li>
-        <li>
-          这里只有计数，没有进度百分比：系统里没有可以据以计算进度的定义。
-        </li>
+        {taskProgressAt && (
+          <li>
+            任务进度：活跃项目已完成任务数除以计入进度的任务数，百分比向下取整，已取消任务不计入。
+            等待前置的统计只计未完成且未取消的任务，一个任务只计一次。
+            数据来自看板的任务状态和前置关系，统计于{" "}
+            <time dateTime={taskProgressAt}>{formatTime(taskProgressAt)}</time>。
+          </li>
+        )}
       </ul>
     </details>
   );

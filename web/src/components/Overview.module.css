@@ -1,0 +1,27 @@
+.progress {
+  display: grid;
+  gap: 4px;
+  margin-block: 2px;
+}
+
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.meter {
+  width: min(100%, 20rem);
+  height: 8px;
+  accent-color: var(--cyan);
+}
+
+.risk {
+  color: var(--muted);
+}
+
+.risk[data-attention="true"] {
+  color: var(--amber);
+}

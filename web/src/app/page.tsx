@@ -62,7 +62,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
           <MyTasks data={overview.data} />
           <Activity data={overview.data} />
           <RecentEvents data={overview.data} />
-          <Basis today={overview.data.today} />
+          <Basis today={overview.data.today} taskProgressAt={overview.data.task_progress_at} />
         </>
       )}
       <RadarSummary key={workspace.id} workspaceId={workspace.id} />

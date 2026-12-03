@@ -1,14 +1,15 @@
-"""Workspace overview for the home page (specs/005-p0-cockpit.md). Counts only, all from rows."""
+"""Workspace overview for the home page (specs/005-p0-cockpit.md)."""
 
 import uuid
+from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, nulls_last, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from researchos import task_dependencies
-from researchos.api.tasks import overdue_condition, today_utc
+from researchos.api.tasks import overdue_condition
 from researchos.db import get_db
 from researchos.models import (
     OPEN_TASK_STATUSES,
@@ -20,6 +21,7 @@ from researchos.models import (
     Project,
     ResearchEvent,
     Task,
+    TaskDependency,
     User,
 )
 from researchos.schemas import (
@@ -29,6 +31,7 @@ from researchos.schemas import (
     OverviewMeeting,
     OverviewMyTasks,
     OverviewProject,
+    OverviewProjectProgress,
     OverviewTask,
     OverviewTotals,
 )
@@ -53,7 +56,8 @@ def overview(
     workspace_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> Overview:
     require_workspace(db, user, workspace_id)
-    today = today_utc()
+    task_progress_at = datetime.now(UTC)
+    today = task_progress_at.date()
     projects = list(
         db.scalars(
             select(Project)
@@ -89,21 +93,46 @@ def overview(
             .group_by(Note.project_id)
         ).all()
     )
-    by_status: dict[tuple[uuid.UUID, str], int] = {
-        (project_id, status): count
-        for project_id, status, count in db.execute(
-            select(Task.project_id, Task.status, func.count())
-            .where(Task.workspace_id == workspace_id)
-            .group_by(Task.project_id, Task.status)
+    prerequisite = aliased(Task)
+    has_unfinished_prerequisite = (
+        select(TaskDependency.task_id)
+        .join(
+            prerequisite,
+            (prerequisite.id == TaskDependency.prerequisite_id)
+            & (prerequisite.project_id == TaskDependency.project_id),
         )
-    }
-    late: dict[uuid.UUID, int] = dict(
-        db.execute(
-            select(Task.project_id, func.count())
-            .where(Task.workspace_id == workspace_id, overdue_condition(today))
-            .group_by(Task.project_id)
-        ).all()
+        .where(
+            TaskDependency.project_id == Task.project_id,
+            TaskDependency.task_id == Task.id,
+            prerequisite.status != "done",
+        )
+        .correlate(Task)
+        .exists()
     )
+    # Count each task once, even when it waits for several prerequisites. Keep the task counts
+    # and both risk counts in one statement so they describe the same database snapshot.
+    task_rows = db.execute(
+        select(
+            Task.project_id,
+            Task.status,
+            func.count(),
+            func.count().filter(overdue_condition(today)),
+            func.count().filter(
+                Task.project_id.in_(active),
+                Task.status.in_(OPEN_TASK_STATUSES),
+                has_unfinished_prerequisite,
+            ),
+        )
+        .where(Task.workspace_id == workspace_id)
+        .group_by(Task.project_id, Task.status)
+    )
+    by_status: dict[tuple[uuid.UUID, str], int] = {}
+    late: dict[uuid.UUID, int] = defaultdict(int)
+    waiting: dict[uuid.UUID, int] = defaultdict(int)
+    for project_id, status, count, overdue_count, waiting_count in task_rows:
+        by_status[project_id, status] = count
+        late[project_id] += overdue_count
+        waiting[project_id] += waiting_count
     last_seen: dict[uuid.UUID, datetime] = {
         project_id: stamp
         for project_id, stamp in db.execute(
@@ -120,6 +149,23 @@ def overview(
     for project in projects:
         counts = {s: by_status.get((project.id, s), 0) for s in TASK_STATUSES}
         counts["overdue"] = late.get(project.id, 0)
+        progress = None
+        if project.id in active:
+            completed = counts["done"]
+            eligible_count = completed + sum(counts[s] for s in OPEN_TASK_STATUSES)
+            progress = OverviewProjectProgress(
+                completed_tasks=completed,
+                eligible_tasks=eligible_count,
+                # In a large project, 999/1000 complete must not be shown as 100%.
+                percent=completed * 100 // eligible_count if eligible_count else None,
+                waiting_tasks=waiting.get(project.id, 0),
+                overdue_tasks=counts["overdue"],
+                empty_reason=(
+                    None
+                    if eligible_count
+                    else ("all_cancelled" if counts["cancelled"] else "no_tasks")
+                ),
+            )
         cards.append(
             OverviewProject(
                 id=project.id,
@@ -129,6 +175,7 @@ def overview(
                 parsed_paper_count=parsed.get(project.id, 0),
                 noted_paper_count=noted.get(project.id, 0),
                 tasks=counts,
+                progress=progress,
                 last_activity_at=last_seen.get(project.id),
             )
         )
@@ -199,6 +246,7 @@ def overview(
     ]
     return Overview(
         today=today,
+        task_progress_at=task_progress_at,
         activity=_activity(db, workspace_id, today),
         next_meeting=_next_meeting(db, workspace_id, active, names),
         totals=totals,

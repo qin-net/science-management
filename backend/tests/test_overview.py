@@ -158,6 +158,64 @@ def test_p2_counts_match_and_archived_projects_stay_out_of_the_totals(owner: Acc
     assert {k: page[k] for k in page} == card(data, live)["tasks"]
 
 
+def test_project_progress_excludes_cancelled_and_counts_each_waiting_task_once(owner: Account):
+    project = owner.new_project("Active work")["id"]
+    unfinished = task(owner, project, "Unfinished prerequisite")
+    cancelled = task(owner, project, "Cancelled prerequisite")
+    move(owner, project, cancelled, status="cancelled")
+    prerequisites = [unfinished["id"], cancelled["id"]]
+
+    waiting = task(
+        owner, project, "Waiting and late", due_date=day(-1), dependency_ids=prerequisites
+    )
+    completed = task(owner, project, "Completed despite dependencies", dependency_ids=prerequisites)
+    move(owner, project, completed, status="done")
+
+    data = overview(owner)
+    assert datetime.fromisoformat(data["task_progress_at"]).date().isoformat() == data["today"]
+    assert card(data, project)["progress"] == {
+        "completed_tasks": 1,
+        "eligible_tasks": 3,
+        "percent": 33,
+        "waiting_tasks": 1,
+        "overdue_tasks": 1,
+        "empty_reason": None,
+    }
+    move(owner, project, unfinished, status="done")
+    # A cancelled prerequisite continues to count as waiting.
+    assert card(overview(owner), project)["progress"]["waiting_tasks"] == 1
+    move(owner, project, waiting, dependency_ids=[unfinished["id"]])
+    assert card(overview(owner), project)["progress"]["waiting_tasks"] == 0
+
+
+def test_progress_distinguishes_empty_cancelled_archived_and_revoked_access(owner: Account):
+    viewer = add_member(owner, "viewer")
+    empty = owner.new_project("Empty")["id"]
+    only_cancelled = owner.new_project("All cancelled")["id"]
+    retired = owner.new_project("Archived")["id"]
+    move(owner, only_cancelled, task(owner, only_cancelled), status="cancelled")
+    move(owner, retired, task(owner, retired), status="done")
+    archive(owner, retired)
+
+    data = overview(viewer)
+    for project_id, reason in ((empty, "no_tasks"), (only_cancelled, "all_cancelled")):
+        assert card(data, project_id)["progress"] == {
+            "completed_tasks": 0,
+            "eligible_tasks": 0,
+            "percent": None,
+            "waiting_tasks": 0,
+            "overdue_tasks": 0,
+            "empty_reason": reason,
+        }
+    assert card(data, retired)["progress"] is None
+    assert card(data, retired)["tasks"]["done"] == 1
+    revoked = owner.client.delete(
+        f"/api/v1/workspaces/{owner.workspace_id}/members/{viewer.user['id']}"
+    )
+    assert revoked.status_code == 204, revoked.text
+    assert viewer.client.get(url(owner)).status_code == 404
+
+
 def test_p3_parsed_counts_only_papers_with_a_current_parse(owner: Account, upstream):
     project = owner.new_project()["id"]
     owner.upload(project, text_pdf("readable"))

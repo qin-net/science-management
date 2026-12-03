@@ -259,6 +259,14 @@ export type OverviewProject = {
   parsed_paper_count: number;
   noted_paper_count: number;
   tasks: Record<TaskStatus | "overdue", number>;
+  progress?: {
+    completed_tasks: number;
+    eligible_tasks: number;
+    percent: number | null;
+    waiting_tasks: number;
+    overdue_tasks: number;
+    empty_reason: "no_tasks" | "all_cancelled" | null;
+  } | null;
   last_activity_at: string | null;
 };
 
@@ -340,6 +348,7 @@ export type OverviewMeeting = {
 
 export type Overview = {
   today: string;
+  task_progress_at?: string;
   totals: {
     active_projects: number;
     archived_projects: number;

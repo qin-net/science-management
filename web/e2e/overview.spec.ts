@@ -190,6 +190,36 @@ test("N5: changing a task moves the numbers, and the definitions can be opened",
   await expect(basis.getByText(/已解析：文献的当前版本/)).toBeVisible();
 });
 
+test("N6: task progress has an explicit empty state and excludes cancellations", async ({ page }) => {
+  await signUp(page);
+  const project = await createProject(page, "Progress");
+  await page.goto("/");
+  const progress = page.getByTestId("project-progress");
+  await expect(progress).toContainText("未开始统计");
+  await expect(progress.getByRole("progressbar")).toHaveCount(0);
+
+  await page.goto(project);
+  await addTask(page, "Keep one open", { due: "2020-01-01" });
+  await addTask(page, "Mark one complete");
+  await addTask(page, "Cancel this task");
+  const status = (title: string) =>
+    page.getByTestId("task").filter({ hasText: title }).getByTestId("task-status");
+  await status("Mark one complete").selectOption("done");
+  await expect(page.locator('[data-testid="task-column"][data-status="done"]'))
+    .toContainText("Mark one complete");
+  await status("Cancel this task").selectOption("cancelled");
+  await expect(page.locator('[data-testid="task-column"][data-status="cancelled"]'))
+    .toContainText("Cancel this task");
+
+  await page.goto("/");
+  await expect(progress).toContainText("任务进度 50%");
+  await expect(progress).toContainText("已完成 1 / 2");
+  await expect(progress).toContainText("等待前置 0 · 逾期 1");
+  const meter = progress.getByRole("progressbar", { name: "Progress的任务完成进度" });
+  await expect(meter).toHaveAttribute("value", "1");
+  await expect(meter).toHaveAttribute("max", "2");
+});
+
 // --- specs/009: papers with notes, and the last 14 days of activity -----------------------
 
 const dayRow = (page: Page, date?: string) => {
