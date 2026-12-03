@@ -34,6 +34,7 @@
 | 三源默认检索与可选 PubMed、DBLP、Semantic Scholar、IEEE Xplore、ACM Digital Library 视图（来源状态、去重合并、缓存、限速）；按 DOI / arXiv ID 导入无 PDF 文献 | 自动下载 PDF；OpenAlex key 与 Crossref polite pool 的在线路径 |
 | 自然语言检索：一句话描述由模型解析成主题、领域、年份与中英文关键词，点关键词即带年份检索；原描述与解析结果存为项目检索记录，可回看、删除；有用户记忆时一并发给模型 | 按领域过滤来源、跨关键词合并结果、多轮检索（LIT-09） |
 | 用户记忆：首页「我的研究记忆」按研究方向、偏好记录，只有本人可见；可手写、编辑、删除；可让模型按当前工作区进行中项目推断，推断的条目标「AI 推断」并列出依据项目，编辑或确认后变成「我说的」 | 问答、总结、翻译、任务草案使用记忆；从阅读行为推断；项目记忆（BRAIN-07） |
+| 实验中心超参搜索：有界数值/枚举/分类空间、Optuna TPE 或 NSGA-II（未安装时确定性网格回退）、注入真实读数、多目标 Pareto、AutoML 候选、主动学习队列与按 trial 账本的预算预警（[specs/lab-automl-search](specs/lab-automl-search.md)） | 真实训练与评测、GPU/费用实测、自动执行实验（LAB-18） |
 
 ## 环境要求
 

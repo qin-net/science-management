@@ -25,6 +25,7 @@ import { MultiSummaryPanel } from "@/components/MultiSummaryPanel";
 import { Notes } from "@/components/Notes";
 import { ExperimentProtocols } from "@/components/ExperimentProtocols";
 import { ExperimentRuns } from "@/components/ExperimentRuns";
+import { LabAutoml } from "@/components/LabAutoml";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
 import { IdeaGalaxy } from "@/components/IdeaGalaxy";
@@ -646,6 +647,11 @@ export default function ProjectPage() {
             />
             <LabNotebook
               key={`lab-notebook:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <LabAutoml
+              key={`lab-automl:${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />

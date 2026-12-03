@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+optuna = ["optuna>=3.6"]
 paperqa = ["paper-qa==2026.8.12"]
 semantic = [
     "numpy>=2.5.5",
