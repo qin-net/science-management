@@ -268,3 +268,24 @@ def experiment_data_pdf() -> bytes:
     pdf.set_font("helvetica", size=6)
     pdf.text(60, 100, uuid.uuid4().hex)
     return bytes(pdf.output())
+
+
+def many_formulas_pdf(pages: int = 13) -> bytes:
+    """Five formula-like lines per page, enough to exercise the per-version cap."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=10)
+    for page in range(pages):
+        pdf.add_page()
+        for row in range(5):
+            pdf.text(30, 90 + row * 26, f"x_{page}_{row} = {page + row + 1}")
+    return bytes(pdf.output())
+
+
+def crowded_formula_pdf(count: int = 7) -> bytes:
+    """One small text line with many semicolon-separated formulas, all in one parsed block."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=6)
+    pdf.add_page()
+    line = "; ".join(f"a{i} = {i}" for i in range(count))
+    pdf.text(20, 100, line)
+    return bytes(pdf.output())

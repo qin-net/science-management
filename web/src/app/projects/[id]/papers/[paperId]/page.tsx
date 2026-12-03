@@ -1091,6 +1091,14 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
                       singleRange.end,
                     ).join(""),
                   } : null}
+                  onLocate={(evidence) => {
+                    if (evidence.paper_id !== paperId || evidence.version_id !== version.id) return false;
+                    const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                    if (!target) return false;
+                    setRange(null);
+                    pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                    return true;
+                  }}
                 />
                 <ExperimentDataPanel
                   key={`experiment-data-${version.id}:${version.current_parse_job_id}`}

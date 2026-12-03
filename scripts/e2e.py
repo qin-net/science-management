@@ -355,6 +355,44 @@ def experiment_data_reply(body: dict) -> ModelReply:
     return message_reply(text=json.dumps(out))
 
 
+def formula_explain_reply(body: dict) -> ModelReply:
+    """Quote the detected formula exactly and add one unsupported reading the server must drop."""
+    content = body["messages"][0]["content"]
+    try:
+        root = ET.fromstring(f"<root>{content}</root>")
+    except ET.ParseError:
+        return message_reply(text=json.dumps({"segments": []}))
+    formula = next(
+        (
+            (int(element.get("n")), element.text or "")
+            for element in root.iter("block")
+            if element.get("n") and "=" in (element.text or "")
+        ),
+        None,
+    )
+    if formula is None:
+        return message_reply(text=json.dumps({"segments": []}))
+    number, text = formula
+    return message_reply(
+        text=json.dumps(
+            {
+                "segments": [
+                    {
+                        "text": "AI 解释：该式先做线性变换，再加偏置 b。",
+                        "evidence": [{"block_number": number, "quote": text}],
+                    },
+                    {
+                        "text": "AI 解释：这里一定省略了归一化层。",
+                        "evidence": [
+                            {"block_number": number, "quote": "This sentence is not in the paper."}
+                        ],
+                    },
+                ]
+            }
+        )
+    )
+
+
 def echo_glossary(body: dict) -> ModelReply:
     """Translate block 1 as the glossary targets it was sent, so the browser can see them."""
     content = body["messages"][0]["content"]
@@ -750,6 +788,9 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
 
     elif mode == "experiment_data":
         model.responder = experiment_data_reply
+
+    elif mode == "formula_explain":
+        model.responder = formula_explain_reply
     elif mode == "lab":
         model.responder = lab_reply
     elif mode == "conflicts":

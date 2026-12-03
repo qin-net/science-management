@@ -2394,3 +2394,41 @@ export type Debate = {
   model: string;
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
+
+
+export type DetectedFormula = {
+  formula_id: string;
+  kind: "latex" | "display" | "inline";
+  confidence: "high" | "medium" | "low";
+  signals: string[];
+  evidence: Evidence;
+};
+
+export type FormulaDetection = {
+  version_id: string;
+  parse_job_id: string;
+  generated_at: string;
+  formulas: DetectedFormula[];
+  count: number;
+  truncated: boolean;
+};
+
+export type FormulaExplanationSegment = {
+  text: string;
+  evidence: Evidence[];
+};
+
+export type FormulaExplanation = {
+  version_id: string;
+  parse_job_id: string;
+  generated_at: string;
+  formula: DetectedFormula;
+  segments: FormulaExplanationSegment[];
+  not_found: boolean;
+  ai_label: "AI 解释";
+  dropped_items: number;
+  dropped_quotes: number;
+  dropped_citations: number;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};

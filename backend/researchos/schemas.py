@@ -3143,3 +3143,49 @@ class DigitalTwin(BaseModel):
     rhythm: DigitalTwinRhythm
     evidence: list[DigitalTwinEvidenceRef]
     limits: DigitalTwinLimits
+
+
+class DetectedFormulaOut(BaseModel):
+    """One deterministically detected formula and its exact block location (READ-03)."""
+
+    formula_id: str
+    kind: Literal["latex", "display", "inline"]
+    confidence: Literal["high", "medium", "low"]
+    signals: list[str]
+    evidence: EvidenceOut
+
+
+class FormulaDetectionOut(BaseModel):
+    version_id: uuid.UUID
+    parse_job_id: uuid.UUID
+    generated_at: datetime
+    formulas: list[DetectedFormulaOut]
+    count: int
+    truncated: bool
+
+
+class FormulaExplanationRequest(Strict):
+    """A detected formula id from the current parse, plus the explanation language."""
+
+    formula_id: str = Field(min_length=1, max_length=200)
+    language: Literal["zh", "en"] = "zh"
+
+
+class FormulaExplanationSegmentOut(BaseModel):
+    text: str
+    evidence: list[EvidenceOut]
+
+
+class FormulaExplanationOut(BaseModel):
+    version_id: uuid.UUID
+    parse_job_id: uuid.UUID
+    generated_at: datetime
+    formula: DetectedFormulaOut
+    segments: list[FormulaExplanationSegmentOut]
+    not_found: bool
+    ai_label: Literal["AI 解释"] = "AI 解释"
+    dropped_items: int
+    dropped_quotes: int
+    dropped_citations: int
+    model: str
+    usage: AskUsageOut

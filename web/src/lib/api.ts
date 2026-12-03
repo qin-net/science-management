@@ -125,6 +125,7 @@ const MESSAGES: Record<string, string> = {
   summary_source_changed: "文献版本或解析结果有更新，请重新生成总结",
   version_not_parsed: "这个 PDF 版本尚未解析，无法生成复现指南，请等待解析完成",
   version_changed: "这个 PDF 版本已重新解析，请重新生成分析",
+  formula_stale: "公式识别或解释结果不属于当前 PDF 版本，已丢弃，请重新识别。",
   invalid_selection: "所选文本不属于这个 PDF 版本的当前解析结果，请刷新后重试",
   references_not_parsed: "这个 PDF 版本尚未解析，暂时无法识别参考文献与引文，请等待解析完成",
   document_too_large: "这个 PDF 版本的解析文本过大，无法在限定范围内识别参考文献与引文",

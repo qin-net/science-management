@@ -4,9 +4,13 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { EvidenceList } from "@/components/AskPanel";
 import { ErrorNotice } from "@/components/ui";
-import { ApiFailure, sendJson } from "@/lib/api";
+import { api, ApiFailure, sendJson } from "@/lib/api";
 import type {
+  DetectedFormula,
+  Evidence,
   FormulaAnalysis,
+  FormulaDetection,
+  FormulaExplanation,
   FormulaItem,
   FormulaStatement,
   FormulaSymbol,
@@ -17,6 +21,69 @@ export type FormulaSelection = {
   pageNo: number;
   text: string;
 };
+
+const KIND_LABELS: Record<DetectedFormula["kind"], string> = {
+  latex: "LaTeX",
+  display: "独立公式",
+  inline: "行内公式",
+};
+
+const CONFIDENCE_LABELS: Record<DetectedFormula["confidence"], string> = {
+  high: "高置信",
+  medium: "中置信",
+  low: "低置信",
+};
+
+function DetectedFormulaRow({
+  formula,
+  selected,
+  explaining,
+  onLocate,
+  onExplain,
+}: {
+  formula: DetectedFormula;
+  selected: boolean;
+  explaining: boolean;
+  onLocate?: (evidence: Evidence) => boolean;
+  onExplain: () => void;
+}) {
+  return (
+    <div
+      className="list-item"
+      data-testid="detected-formula"
+      data-formula-id={formula.formula_id}
+      data-kind={formula.kind}
+      data-confidence={formula.confidence}
+    >
+      <p style={{ margin: 0, whiteSpace: "pre-wrap" }} data-testid="detected-formula-text">
+        {formula.evidence.text}
+      </p>
+      <span className="muted small" data-testid="detected-formula-page">
+        第 {formula.evidence.page_no} 页 · {KIND_LABELS[formula.kind]} ·{" "}
+        {CONFIDENCE_LABELS[formula.confidence]}
+      </span>
+      <div className="row">
+        {onLocate && (
+          <button
+            type="button"
+            data-testid="detected-formula-locate"
+            onClick={() => onLocate(formula.evidence)}
+          >
+            在阅读器中定位
+          </button>
+        )}
+        <button
+          type="button"
+          data-testid="detected-formula-explain"
+          disabled={explaining}
+          onClick={onExplain}
+        >
+          {selected && explaining ? "解释中…" : "AI 解释这个公式"}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function Section({
   title,
@@ -125,6 +192,7 @@ export function FormulaPanel({
   canAnalyse,
   available,
   selection,
+  onLocate,
 }: {
   projectId: string;
   paperId: string;
@@ -133,6 +201,7 @@ export function FormulaPanel({
   canAnalyse: boolean;
   available: boolean | null;
   selection: FormulaSelection | null;
+  onLocate?: (evidence: Evidence) => boolean;
 }) {
   const [language, setLanguage] = useState<"zh" | "en">("zh");
   const [mode, setMode] = useState<"selection" | "excerpt">("excerpt");
@@ -140,12 +209,56 @@ export function FormulaPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [result, setResult] = useState<FormulaAnalysis | null>(null);
+  const [detection, setDetection] = useState<FormulaDetection | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detectError, setDetectError] = useState<ApiFailure | null>(null);
+  const [detectNonce, setDetectNonce] = useState(0);
+  const [selectedFormula, setSelectedFormula] = useState<string | null>(null);
+  const [explaining, setExplaining] = useState(false);
+  const [explanation, setExplanation] = useState<FormulaExplanation | null>(null);
+  const [explainError, setExplainError] = useState<ApiFailure | null>(null);
 
   useEffect(() => {
     setResult(null);
     setError(null);
     setMode(selection ? "selection" : "excerpt");
   }, [versionId, selection?.blockId, selection?.text]);
+
+  useEffect(() => {
+    setDetection(null);
+    setDetectError(null);
+    setSelectedFormula(null);
+    setExplanation(null);
+    setExplainError(null);
+    if (!canAnalyse || !available) {
+      setDetecting(false);
+      return;
+    }
+    let current = true;
+    setDetecting(true);
+    api<FormulaDetection>(
+      `/projects/${projectId}/papers/${paperId}/versions/${versionId}/formulas`,
+    )
+      .then((data) => {
+        if (!current) return;
+        if (data.version_id !== versionId) {
+          setDetectError(
+            new ApiFailure(409, "formula_stale", "公式识别结果不属于当前 PDF 版本，已丢弃。"),
+          );
+          return;
+        }
+        setDetection(data);
+      })
+      .catch((failure) => {
+        if (current) setDetectError(failure as ApiFailure);
+      })
+      .finally(() => {
+        if (current) setDetecting(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [projectId, paperId, versionId, canAnalyse, available, detectNonce]);
 
   async function generate() {
     const text = excerpt.trim();
@@ -184,6 +297,31 @@ export function FormulaPanel({
     }
   }
 
+  async function explain(formula: DetectedFormula) {
+    setSelectedFormula(formula.formula_id);
+    setExplaining(true);
+    setExplainError(null);
+    setExplanation(null);
+    try {
+      const data = await sendJson<FormulaExplanation>(
+        `/projects/${projectId}/papers/${paperId}/versions/${versionId}/formulas/explain`,
+        "POST",
+        { formula_id: formula.formula_id, language },
+      );
+      if (data.version_id !== versionId || data.formula.formula_id !== formula.formula_id) {
+        setExplainError(
+          new ApiFailure(409, "formula_stale", "解释结果不属于当前公式或 PDF 版本，已丢弃。"),
+        );
+        return;
+      }
+      setExplanation(data);
+    } catch (failure) {
+      setExplainError(failure as ApiFailure);
+    } finally {
+      setExplaining(false);
+    }
+  }
+
   if (!canAnalyse) {
     return null;
   }
@@ -209,6 +347,9 @@ export function FormulaPanel({
   }
 
   const canGenerate = mode === "selection" ? Boolean(selection) : Boolean(excerpt.trim());
+  const selectedFormulaData = detection?.formulas.find(
+    (item) => item.formula_id === selectedFormula,
+  );
   return (
     <div className="stack" data-testid="formula-panel">
       <h2>张量与公式推导</h2>
@@ -216,6 +357,114 @@ export function FormulaPanel({
         分析时，会把这篇文章当前版本中与该片段相邻的解析文本发送给 Anthropic 的模型服务。
         作者陈述必须附逐字原文，模型推断会单独标出；请对照原文核对。
       </p>
+      <section className="stack" aria-label="识别到的公式" data-testid="formula-detect">
+        <h3>识别到的公式</h3>
+        <p className="muted small">
+          由当前 PDF 版本的解析文本按规则识别，可复现、不调用模型；选择一条后可让 AI 解释。
+        </p>
+        {detecting && (
+          <p className="muted small" data-testid="formula-detect-loading">
+            正在识别公式…
+          </p>
+        )}
+        {detectError && (
+          <div data-testid="formula-detect-error">
+            <ErrorNotice error={detectError} onRetry={() => setDetectNonce((value) => value + 1)} />
+          </div>
+        )}
+        {detection && detection.count === 0 && (
+          <div className="empty" data-testid="formula-detect-empty">
+            未识别到公式。可能是纯文字论文、扫描件，或公式只以图片形式存在。
+          </div>
+        )}
+        {detection && detection.count > 0 && (
+          <div className="list" data-testid="formula-detect-list">
+            {detection.formulas.map((formula) => (
+              <DetectedFormulaRow
+                key={formula.formula_id}
+                formula={formula}
+                selected={selectedFormula === formula.formula_id}
+                explaining={explaining}
+                onLocate={onLocate}
+                onExplain={() => void explain(formula)}
+              />
+            ))}
+          </div>
+        )}
+        {detection?.truncated && (
+          <span className="muted small" data-testid="formula-detect-truncated">
+            公式较多，只列出前 {detection.formulas.length} 条。
+          </span>
+        )}
+      </section>
+      {explainError && (
+        <div data-testid="formula-explanation-error">
+          <ErrorNotice
+            error={explainError}
+            onRetry={() => {
+              if (selectedFormulaData) void explain(selectedFormulaData);
+            }}
+          />
+        </div>
+      )}
+      {explanation && (
+        <section className="stack" aria-label="AI 解释" data-testid="formula-explanation">
+          <div className="row">
+            <h3>公式解释</h3>
+            <span className="badge queued" data-testid="formula-ai-label">
+              {explanation.ai_label}
+            </span>
+          </div>
+          <p className="muted small">
+            基于 PDF 版本 v{versionNo} · 第 {explanation.formula.evidence.page_no} 页
+          </p>
+          <p className="muted small" data-testid="formula-explanation-formula">
+            公式：{explanation.formula.evidence.text}
+          </p>
+          {explanation.not_found ? (
+            <div className="empty" data-testid="formula-explanation-not-found">
+              模型没有给出可核对的解释。可能原文只给出公式而未作说明，可以再解释一次。
+            </div>
+          ) : (
+            explanation.segments.map((segment, index) => (
+              <div
+                className="list-item"
+                data-testid="formula-explanation-segment"
+                key={index}
+              >
+                <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{segment.text}</p>
+                <EvidenceList
+                  evidence={segment.evidence}
+                  projectId={projectId}
+                  onLocate={onLocate}
+                />
+              </div>
+            ))
+          )}
+          {explanation.dropped_items > 0 && (
+            <span className="muted small" data-testid="formula-explanation-dropped-items">
+              AI 另有 {explanation.dropped_items} 条解释找不到原文，已舍弃。
+            </span>
+          )}
+          {explanation.dropped_quotes > 0 && (
+            <span className="muted small" data-testid="formula-explanation-dropped-quotes">
+              AI 给出的 {explanation.dropped_quotes} 处引文在原文中找不到，已丢弃。
+            </span>
+          )}
+          {explanation.dropped_citations > 0 && (
+            <span className="muted small" data-testid="formula-explanation-dropped-citations">
+              AI 给出了 {explanation.dropped_citations} 个无效的出处编号，已丢弃。
+            </span>
+          )}
+          <span className="muted small">
+            模型：{explanation.model}
+            {explanation.usage.input_tokens !== null &&
+              ` · 输入 ${explanation.usage.input_tokens} token`}
+            {explanation.usage.output_tokens !== null &&
+              ` · 输出 ${explanation.usage.output_tokens} token`}
+          </span>
+        </section>
+      )}
       <div className="row">
         <select
           aria-label="分析对象"
@@ -240,6 +489,8 @@ export function FormulaPanel({
           onChange={(event) => {
             setResult(null);
             setError(null);
+            setExplanation(null);
+            setExplainError(null);
             setLanguage(event.target.value as "zh" | "en");
           }}
           style={{ width: "auto" }}

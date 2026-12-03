@@ -84,6 +84,7 @@
 | [research-pulse.md](./research-pulse.md) | HOME-13：工作区 Research Pulse 确定性风险信号、可选 AI 解释与会话内反馈 |
 | [047-p2-mock-review-committee.md](./047-p2-mock-review-committee.md) | P2 模拟审稿委员会（WRITE-12） |
 | [047-p3-tensor-formula.md](./047-p3-tensor-formula.md) | P3：单篇文献的张量维度与公式推导（READ-20） |
+| [read-formula-detect.md](./read-formula-detect.md) | P1：当前解析版本的公式识别、定位与聚焦 AI 解释（READ-03） |
 | [auto-survey.md](./auto-survey.md) | P1 基于选定已解析文献的自动综述与证据核对（LIT-13） |
 | [047-p1-lab-opportunity.md](./047-p1-lab-opportunity.md) | P1：研究方向、空白与候选问题、机会报告（LAB-01/02/03） |
 | [research-time-machine.md](./research-time-machine.md) | P2：研究时间机器，只读事件回看与版本快照（EXTRA-02） |
