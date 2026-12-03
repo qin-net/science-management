@@ -3369,3 +3369,80 @@ export type BrowserImportResult = {
   import_status: "imported";
   paper_id: string;
 };
+
+
+export type ProjectUpdateAction =
+  | "update_summary"
+  | "refresh_statistics"
+  | "create_tasks"
+  | "update_goal"
+  | "start_paid_experiment"
+  | "widen_sharing"
+  | "archive_project"
+  | "delete_project";
+
+export type ProjectUpdatePolicy = {
+  auto_summary: boolean;
+  auto_tasks: boolean;
+  require_confirmation: ("goal" | "sharing" | "paid_experiment" | "archive" | "delete")[];
+};
+
+export type ProjectUpdateSettings = {
+  project_id: string;
+  summary: string;
+  description: string;
+  update_policy: ProjectUpdatePolicy;
+  policy_default: boolean;
+  project_version: number;
+  read_only: boolean;
+  updated_at: string | null;
+};
+
+export type ProjectUpdateChange = { before: string | null; after: string | null };
+
+export type ProjectUpdateTaskResult = {
+  idempotency_key: string;
+  task_id: string;
+  title: string;
+  created: boolean;
+};
+
+export type ProjectUpdateProposal = {
+  id: string;
+  project_id: string;
+  action: ProjectUpdateAction;
+  status: "pending_confirmation" | "confirmed" | "rejected" | "expired";
+  proposed_fields: Record<string, unknown>;
+  evidence: Record<string, unknown>;
+  source_event_id: string | null;
+  requested_by: string;
+  requested_by_name: string | null;
+  expires_at: string;
+  created_at: string;
+  decided_by: string | null;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  decision_reason: string | null;
+  result: Record<string, unknown>;
+  applied: boolean;
+  effect_zh: string | null;
+};
+
+export type ProjectUpdateProposals = {
+  items: ProjectUpdateProposal[];
+  total: number;
+  now: string;
+};
+
+export type ProjectUpdateResult = {
+  applied: boolean;
+  action: ProjectUpdateAction;
+  project_id: string;
+  project_version: number;
+  changes: Record<string, ProjectUpdateChange>;
+  statistics: Record<string, unknown> | null;
+  tasks: ProjectUpdateTaskResult[];
+  proposal: ProjectUpdateProposal | null;
+  message_zh: string;
+  now: string;
+};

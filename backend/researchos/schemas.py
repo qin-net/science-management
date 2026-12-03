@@ -4420,3 +4420,257 @@ class BrowserImportOut(BaseModel):
     download_id: uuid.UUID
     import_status: Literal["imported"]
     paper_id: uuid.UUID
+
+
+
+# --- project.update (AUDIT-07) -------------------------------------------------------------
+
+PROJECT_UPDATE_ACTIONS = (
+    "update_summary",
+    "refresh_statistics",
+    "create_tasks",
+    "update_goal",
+    "start_paid_experiment",
+    "widen_sharing",
+    "archive_project",
+    "delete_project",
+)
+
+ProjectUpdateAction = Literal[
+    "update_summary",
+    "refresh_statistics",
+    "create_tasks",
+    "update_goal",
+    "start_paid_experiment",
+    "widen_sharing",
+    "archive_project",
+    "delete_project",
+]
+
+RESTRICTED_POLICY_ACTIONS = ("goal", "sharing", "paid_experiment", "archive", "delete")
+
+
+class ProjectUpdateTaskIn(Strict):
+    """One task the caller asks `project.update` to create, with a retry-stable key."""
+
+    idempotency_key: str = Field(
+        min_length=8, max_length=120, pattern=r"^[A-Za-z0-9._:-]+$"
+    )
+    title: str
+    description: str = ""
+    priority: Literal["low", "normal", "high"] = "normal"
+    start_date: date | None = None
+    due_date: date | None = None
+    assignee_id: uuid.UUID | None = None
+
+    _title_ok = field_validator("title")(lambda cls, v: _title(v))
+    _description_ok = field_validator("description")(
+        lambda cls, v: _plain_text(v, limit=5000, field="the description")
+    )
+
+    @model_validator(mode="after")
+    def _dates(self):
+        if self.start_date is not None and self.due_date is not None:
+            if self.start_date > self.due_date:
+                raise ValueError("the start date must not be after the due date")
+        return self
+
+
+class PaidExperimentIn(Strict):
+    """The fields needed to validate (never execute) a paid experiment request."""
+
+    name: str
+    provider: str
+    budget_cents: int = Field(ge=1, le=1_000_000)
+    protocol: str = ""
+
+    _name_ok = field_validator("name")(lambda cls, v: _plain_text(v, limit=200, field="the name"))
+    _provider_ok = field_validator("provider")(
+        lambda cls, v: _plain_text(v, limit=100, field="the provider")
+    )
+    _protocol_ok = field_validator("protocol")(
+        lambda cls, v: _plain_text(v, limit=20000, field="the protocol")
+    )
+
+
+class ProjectUpdateIn(Strict):
+    """A PATCH-like `project.update` request.
+
+    `action` selects the validated field set. Unused known fields are rejected so a caller cannot
+    smuggle a restricted payload into a direct action. Unknown keys are rejected by `Strict`.
+    """
+
+    action: ProjectUpdateAction
+    expected_version: int = Field(ge=1)
+    source_event_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=1000)
+    summary: str | None = Field(default=None, max_length=2000)
+    description: str | None = Field(default=None, max_length=20000)
+    goal: str | None = Field(default=None, max_length=20000)
+    tasks: list[ProjectUpdateTaskIn] = Field(default_factory=list, max_length=20)
+    experiment: PaidExperimentIn | None = None
+    sharing_scope: Literal["workspace", "project_team"] | None = None
+
+    _summary_ok = field_validator("summary")(
+        lambda cls, v: None if v is None else _plain_text(v, limit=2000, field="the summary")
+    )
+    _description_ok = field_validator("description")(
+        lambda cls, v: None if v is None else _plain_text(v, limit=20000, field="the description")
+    )
+    _goal_ok = field_validator("goal")(
+        lambda cls, v: None if v is None else _plain_text(v, limit=20000, field="the goal")
+    )
+    _note_ok = field_validator("note")(
+        lambda cls, v: None if v is None else (_plain_text(v, limit=1000, field="the note") or None)
+    )
+
+    @model_validator(mode="after")
+    def _action_fields(self):
+        sent = self.model_fields_set
+
+        def forbid(*names: str) -> None:
+            extra = sorted(set(names) & sent)
+            if extra:
+                raise ValueError(f"{self.action} does not accept: {', '.join(extra)}")
+
+        if self.action == "update_summary":
+            if self.summary is None and self.description is None:
+                raise ValueError("update_summary needs summary or description")
+            forbid("goal", "tasks", "experiment", "sharing_scope")
+        elif self.action == "refresh_statistics":
+            forbid(
+                "summary", "description", "goal", "tasks", "experiment", "sharing_scope"
+            )
+        elif self.action == "create_tasks":
+            if not self.tasks:
+                raise ValueError("create_tasks needs at least one task")
+            if len({task.idempotency_key for task in self.tasks}) != len(self.tasks):
+                raise ValueError("idempotency keys must be unique within a request")
+            forbid("summary", "description", "goal", "experiment", "sharing_scope")
+        elif self.action == "update_goal":
+            if not self.goal:
+                raise ValueError("update_goal needs a non-empty goal")
+            forbid("summary", "description", "tasks", "experiment", "sharing_scope")
+        elif self.action == "start_paid_experiment":
+            if self.experiment is None:
+                raise ValueError("start_paid_experiment needs experiment fields")
+            forbid("summary", "description", "goal", "tasks", "sharing_scope")
+        elif self.action == "widen_sharing":
+            if self.sharing_scope is None:
+                raise ValueError("widen_sharing needs sharing_scope")
+            forbid("summary", "description", "goal", "tasks", "experiment")
+        else:
+            forbid(
+                "summary", "description", "goal", "tasks", "experiment", "sharing_scope"
+            )
+        return self
+
+
+class ProjectUpdateConfirm(Strict):
+    expected_version: int = Field(ge=1)
+    reason: str | None = Field(default=None, max_length=1000)
+
+    _reason_ok = field_validator("reason")(
+        lambda cls, v: (
+            None
+            if v is None
+            else (_plain_text(v, limit=1000, field="the reason") or None)
+        )
+    )
+
+
+class ProjectUpdateReject(Strict):
+    reason: str | None = Field(default=None, max_length=1000)
+
+    _reason_ok = field_validator("reason")(
+        lambda cls, v: (
+            None
+            if v is None
+            else (_plain_text(v, limit=1000, field="the reason") or None)
+        )
+    )
+
+
+class ProjectUpdatePolicyIn(Strict):
+    expected_version: int = Field(ge=1)
+    auto_summary: bool
+    auto_tasks: bool
+    require_confirmation: list[
+        Literal["goal", "sharing", "paid_experiment", "archive", "delete"]
+    ] = Field(default_factory=list)
+
+    @field_validator("require_confirmation")
+    @classmethod
+    def _keep_restricted(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("require_confirmation contains duplicates")
+        missing = [name for name in RESTRICTED_POLICY_ACTIONS if name not in value]
+        if missing:
+            raise ValueError(
+                "restricted actions cannot be removed from require_confirmation: "
+                + ", ".join(missing)
+            )
+        return list(RESTRICTED_POLICY_ACTIONS)
+
+
+class ProjectUpdateTaskResult(BaseModel):
+    idempotency_key: str
+    task_id: uuid.UUID
+    title: str
+    created: bool
+
+
+class ProjectUpdateChange(BaseModel):
+    before: str | None
+    after: str | None
+
+
+class ProjectUpdateProposalOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    action: str
+    status: str
+    proposed_fields: dict
+    evidence: dict
+    source_event_id: uuid.UUID | None
+    requested_by: uuid.UUID
+    requested_by_name: str | None
+    expires_at: datetime
+    created_at: datetime
+    decided_by: uuid.UUID | None
+    decided_by_name: str | None
+    decided_at: datetime | None
+    decision_reason: str | None
+    result: dict
+    applied: bool
+    effect_zh: str | None
+
+
+class ProjectUpdateProposalsOut(BaseModel):
+    items: list[ProjectUpdateProposalOut]
+    total: int
+    now: datetime
+
+
+class ProjectUpdateSettingsOut(BaseModel):
+    project_id: uuid.UUID
+    summary: str
+    description: str
+    update_policy: dict
+    policy_default: bool
+    project_version: int
+    read_only: bool
+    updated_at: datetime | None
+
+
+class ProjectUpdateOut(BaseModel):
+    applied: bool
+    action: str
+    project_id: uuid.UUID
+    project_version: int
+    changes: dict[str, ProjectUpdateChange]
+    statistics: dict | None = None
+    tasks: list[ProjectUpdateTaskResult] = Field(default_factory=list)
+    proposal: ProjectUpdateProposalOut | None = None
+    message_zh: str
+    now: datetime

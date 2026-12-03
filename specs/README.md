@@ -123,6 +123,7 @@
 | [brain-experiment-memory.md](./brain-experiment-memory.md) | P2 实验记忆：复用项目记忆行、关联真实实验运行/版本、长期复查提醒与证据链接（BRAIN-09） |
 | [notifications.md](./notifications.md) | P1 通知中心：PostgreSQL Outbox、站内/可选邮件渠道、去重、权限复核与免打扰（AUDIT-08） |
 | [browser-worker.md](./browser-worker.md) | P1 受约束的 Playwright 网页读取、SSRF 策略、截图与下载导入（AUDIT-01） |
+| [project-update-tool.md](./project-update-tool.md) | P1 统一项目更新、乐观并发、授权策略与待确认提议（AUDIT-07） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词

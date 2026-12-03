@@ -37,4 +37,9 @@ export const EVENT_LABELS: Record<string, string> = {
   "outcome.transitioned": "论文成果状态变更",
   "experiment_flow_version_saved": "保存实验流程版本",
   "experiment_flow_run_submitted": "提交实验流程运行",
+  "project.update_applied": "执行项目更新",
+  "project.update_proposed": "生成待确认提议",
+  "project.update_confirmed": "确认项目更新",
+  "project.update_rejected": "拒绝项目更新",
+  "project.update_policy_changed": "修改项目更新策略",
 };

@@ -2958,3 +2958,117 @@ class BrowserArtifact(Base):
         ForeignKey("papers.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = timestamp()
+
+
+
+class ProjectUpdateSettings(Base):
+    """Project-scoped summary/description and the `project.update` authorization policy.
+
+    Kept in its own table so the shared `projects` row keeps its existing columns. Every applied
+    update bumps `projects.version`; this row's `version` only tracks policy/summary changes and is
+    informational. The policy is validated in `researchos.project_update` before it is stored.
+    """
+
+    __tablename__ = "project_update_settings"
+    __table_args__ = (
+        UniqueConstraint("project_id", name="uq_project_update_settings_project"),
+        CheckConstraint(
+            "char_length(summary) <= 2000", name="ck_project_update_settings_summary"
+        ),
+        CheckConstraint(
+            "char_length(description) <= 20000",
+            name="ck_project_update_settings_description",
+        ),
+        CheckConstraint("version >= 1", name="ck_project_update_settings_version"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    summary: Mapped[str] = mapped_column(Text, default="", server_default="")
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    update_policy: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    updated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ProjectUpdateProposal(Base):
+    """A pending confirmation for a restricted or policy-gated project update.
+
+    `proposed_fields` is validated against the same bounds as the direct path. `evidence` keeps the
+    optional source event plus a short human note; it never stores request headers or credentials.
+    """
+
+    __tablename__ = "project_update_proposals"
+    __table_args__ = (
+        CheckConstraint(
+            "action in ('update_summary','refresh_statistics','create_tasks','update_goal',"
+            "'start_paid_experiment','widen_sharing','archive_project','delete_project')",
+            name="ck_project_update_proposal_action",
+        ),
+        CheckConstraint(
+            "status in ('pending_confirmation','confirmed','rejected','expired')",
+            name="ck_project_update_proposal_status",
+        ),
+        CheckConstraint(
+            "decision_reason is null or char_length(decision_reason) between 1 and 1000",
+            name="ck_project_update_proposal_reason",
+        ),
+        CheckConstraint("expires_at > created_at", name="ck_project_update_proposal_expiry"),
+        Index(
+            "ix_project_update_proposals_project_status",
+            "project_id",
+            "status",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    action: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(32), default="pending_confirmation")
+    proposed_fields: Mapped[dict] = mapped_column(JSONB, default=dict)
+    evidence: Mapped[dict] = mapped_column(JSONB, default=dict)
+    source_event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ProjectUpdateTaskRequest(Base):
+    """Client idempotency key for tasks created through `project.update`.
+
+    The unique key is project-scoped, so a retried request returns the original task instead of
+    inserting a duplicate. The row is deleted with its task (CASCADE).
+    """
+
+    __tablename__ = "project_update_task_requests"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "idempotency_key", name="uq_project_update_task_request_key"
+        ),
+        CheckConstraint(
+            "char_length(idempotency_key) between 8 and 120",
+            name="ck_project_update_task_request_key_length",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), index=True
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()

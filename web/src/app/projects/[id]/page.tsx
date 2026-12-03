@@ -37,6 +37,7 @@ import { ProjectAnalytics } from "@/components/ProjectAnalytics";
 import { ProjectMaterials } from "@/components/ProjectMaterials";
 import { ProjectPlanning } from "@/components/ProjectPlanning";
 import { ProjectOutcomes } from "@/components/ProjectOutcomes";
+import { ProjectUpdateSettings } from "@/components/ProjectUpdateSettings";
 import { RadarPanel } from "@/components/RadarPanel";
 import { ResearchDna } from "@/components/ResearchDna";
 import { RelatedWorkPanel } from "@/components/RelatedWorkPanel";
@@ -537,6 +538,12 @@ export default function ProjectPage() {
               key={`planning:${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
+            />
+            <ProjectUpdateSettings
+              key={`update:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+              onChanged={project.reload}
             />
             <ResearchDna key={`dna:${project.data.id}`} projectId={project.data.id} />
             <DigitalTwinPanel key={`twin:${project.data.id}`} projectId={project.data.id} />
