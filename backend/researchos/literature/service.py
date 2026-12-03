@@ -69,7 +69,8 @@ def _search_one(settings: Settings, source: str, q: dict, *, retry: bool = True)
     request = http.build_search(
         settings, source, q["query"], q["limit"], q["year_from"], q["year_to"]
     )
-    key = gateway.cache_key(source, "search", q)
+    cache_params = {**q, "record_version": 2} if source == "pubmed" else q
+    key = gateway.cache_key(source, "search", cache_params)
     return gateway.call_source(
         settings,
         source,
@@ -179,6 +180,8 @@ def result_view(merged: Merged, by_key: dict, by_title: dict) -> dict:
         "venue": merged.venue,
         "doi": merged.doi,
         "arxiv_id": merged.arxiv_id,
+        **({"pmid": merged.pmid} if merged.pmid else {}),
+        **({"pmcid": merged.pmcid} if merged.pmcid else {}),
         "abstract": merged.abstract,
         "sources": merged.sources,
         "provenance": merged.provenance,

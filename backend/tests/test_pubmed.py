@@ -40,7 +40,10 @@ def test_pubmed_is_opt_in_and_preserves_search_order_provenance_and_doi_import(o
     assert first["sources"] == ["pubmed"] and first["provenance"]["doi"] == "pubmed"
     assert first["year"] == 2020 and first["authors"] == ["Example AB"]
     assert first["landing_url"] == "https://pubmed.ncbi.nlm.nih.gov/90000002/"
+    assert first["pmid"] == "90000002" and first["pmcid"] == "PMC90000002"
+    assert first["provenance"]["pmid"] == first["provenance"]["pmcid"] == "pubmed"
     assert second["title"] == "Synthetic secondary PubMed record" and not second["doi"]
+    assert second["pmid"] == "90000001" and "pmcid" not in second
     assert "abstract" in second["missing"] and not second["citations"]
     assert ok(search(owner, project, **args))["sources"]["pubmed"]["cached"] is True
     assert upstream.count("pubmed") == 2
@@ -66,6 +69,8 @@ def test_pubmed_is_opt_in_and_preserves_search_order_provenance_and_doi_import(o
     assert matches[0]["sources"] == ["crossref", "pubmed"]
     assert matches[0]["title"] == "Matching Crossref title"
     assert matches[0]["provenance"]["authors"] == "pubmed"
+    assert matches[0]["pmid"] == first["pmid"] and matches[0]["pmcid"] == first["pmcid"]
+    assert matches[0]["provenance"]["pmid"] == matches[0]["provenance"]["pmcid"] == "pubmed"
     assert matches[0]["in_project"] == imported.json()["id"]
 
 

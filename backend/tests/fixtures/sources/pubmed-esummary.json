@@ -17,6 +17,7 @@
       "authors": [{"name": "Example AB", "authtype": "Author"}],
       "articleids": [
         {"idtype": "pubmed", "value": "90000002"},
+        {"idtype": "pmc", "value": "PMC90000002"},
         {"idtype": "doi", "value": "10.1038/nature14539"}
       ]
     },

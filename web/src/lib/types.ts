@@ -178,6 +178,8 @@ export type SearchResult = {
   venue: string | null;
   doi: string | null;
   arxiv_id: string | null;
+  pmid?: string;
+  pmcid?: string;
   abstract: string | null;
   sources: SourceName[];
   provenance: Record<string, string>;

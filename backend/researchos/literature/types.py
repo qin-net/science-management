@@ -19,6 +19,8 @@ class Record:
     citations: int | None = None
     open_access_url: str | None = None
     landing_url: str | None = None
+    pmid: str | None = None
+    pmcid: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

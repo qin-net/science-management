@@ -115,6 +115,12 @@ test("PubMed is independently selectable and returns a link to the original reco
   const result = page.getByTestId("search-result").filter({ hasText: "Synthetic PubMed lead" });
   await expect(result).toContainText("来源：PubMed");
   await expect(result.locator('a[href="https://pubmed.ncbi.nlm.nih.gov/90000002/"]')).toBeVisible();
+  await expect(result.getByRole("link", { name: "PMID 90000002" })).toHaveAttribute(
+    "href", "https://pubmed.ncbi.nlm.nih.gov/90000002/",
+  );
+  await expect(result.getByRole("link", { name: "PMCID PMC90000002" })).toHaveAttribute(
+    "href", "https://pmc.ncbi.nlm.nih.gov/articles/PMC90000002/",
+  );
   expect((await control(page, "/seen?source=pubmed")).count).toBe(2);
 });
 

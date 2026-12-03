@@ -286,7 +286,12 @@ def parse_pubmed_summaries(body: bytes, ids: list[str]) -> list[Record]:
 
 def _pubmed_item(uid: str, item: dict) -> Record:
     authors = item.get("authors")
-    article_ids = item.get("articleids")
+    raw_ids = item.get("articleids")
+    article_ids = [
+        identifier
+        for identifier in (raw_ids if isinstance(raw_ids, list) else [])
+        if isinstance(identifier, dict)
+    ]
     names = [
         name
         for author in (authors if isinstance(authors, list) else [])
@@ -295,10 +300,19 @@ def _pubmed_item(uid: str, item: dict) -> Record:
     doi = next(
         (
             value
-            for identifier in (article_ids if isinstance(article_ids, list) else [])
-            if isinstance(identifier, dict)
-            and identifier.get("idtype") == "doi"
+            for identifier in article_ids
+            if identifier.get("idtype") == "doi"
             and (value := normalize_doi(plain(identifier.get("value"), 256)))
+        ),
+        None,
+    )
+    pmcid = next(
+        (
+            value
+            for identifier in article_ids
+            if identifier.get("idtype") == "pmc"
+            and isinstance((value := identifier.get("value")), str)
+            and re.fullmatch(r"PMC[1-9][0-9]{0,11}", value)
         ),
         None,
     )
@@ -317,6 +331,8 @@ def _pubmed_item(uid: str, item: dict) -> Record:
         doi=doi,
         arxiv_id=arxiv_id_from_doi(doi),
         landing_url=f"https://pubmed.ncbi.nlm.nih.gov/{uid}/",
+        pmid=uid,
+        pmcid=pmcid,
     )
 
 

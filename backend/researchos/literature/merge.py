@@ -52,6 +52,8 @@ class Merged:
     citations: dict[str, int]
     open_access_url: str | None
     landing_url: str | None
+    pmid: str | None = None
+    pmcid: str | None = None
     score: float = 0.0
     similar_to: list[str] = field(default_factory=list)
     similar_papers: list[str] = field(default_factory=list)
@@ -119,6 +121,12 @@ def _combine(group: list[tuple[Record, int]]) -> Merged:
         values[name] = value if value is not None else ([] if name == "authors" else None)
         if source:
             provenance[name] = source
+    pubmed_record = next((record for record in records if record.source == "pubmed"), None)
+    if pubmed_record is not None:
+        for name in ("pmid", "pmcid"):
+            if value := getattr(pubmed_record, name):
+                values[name] = value
+                provenance[name] = "pubmed"
 
     # Several records of one source can land in a group; the best-ranked one speaks for it.
     years: dict[str, int] = {}

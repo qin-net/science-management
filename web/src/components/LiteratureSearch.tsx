@@ -129,9 +129,13 @@ function ResultItem({
   const [error, setError] = useState<ApiFailure | null>(null);
   const inProject = imported ?? result.in_project;
   const identifiable = Boolean(result.doi || result.arxiv_id);
+  const pubmedUrl = result.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${result.pmid}/` : null;
+  const pmcUrl = result.pmcid ? `https://pmc.ncbi.nlm.nih.gov/articles/${result.pmcid}/` : null;
   const links = [
     ["开放获取链接", httpUrl(result.open_access_url)],
-    ["来源页面", httpUrl(result.landing_url)],
+    ["来源页面", result.landing_url === pubmedUrl ? null : httpUrl(result.landing_url)],
+    [`PMID ${result.pmid}`, pubmedUrl],
+    [`PMCID ${result.pmcid}`, pmcUrl],
   ] as const;
 
   async function importIt() {
