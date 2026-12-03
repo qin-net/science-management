@@ -142,7 +142,7 @@ test("READ-08: Markdown tools preview and persist reader notes while legacy text
   await expect(plain.locator("strong")).toHaveCount(0);
 
   await saved.getByRole("button", { name: "编辑", exact: true }).click();
-  await expect(saved.getByLabel("笔记格式")).toHaveValue("markdown");
+  await expect(saved.getByRole("combobox", { name: "笔记格式", exact: true })).toHaveValue("markdown");
   await saved.getByLabel("编辑笔记").fill("**已复核**");
   await saved.getByRole("button", { name: "保存", exact: true }).click();
   await expect(panel.getByTestId("note-body").locator("strong")).toHaveText("已复核");

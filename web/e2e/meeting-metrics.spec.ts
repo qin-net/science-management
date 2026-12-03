@@ -68,7 +68,7 @@ test("MEET-04 exports editable measured values and uneven Loss coordinates from 
   const controls = report.getByRole("group", { name: "实验图表数据" });
   const downloadButton = report.getByRole("button", { name: "导出组会 PPTX" });
   const baselinePicker = controls.getByLabel("基线实验");
-  const lossPicker = controls.getByLabel("Loss 附件", { exact: true });
+  const lossPicker = controls.getByRole("combobox", { name: "Loss 附件", exact: true });
 
   await downloadButton.click();
   await expect(report.getByRole("alert")).toContainText("请选择已完成的对比实验");
