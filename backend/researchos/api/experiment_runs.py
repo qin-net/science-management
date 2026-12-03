@@ -3,6 +3,7 @@
 import json
 import uuid
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -14,6 +15,14 @@ from researchos.api.experiment_artifacts import artifact_metadata
 from researchos.api.experiment_inputs import InputOut, Kind, scoped_input, view_input
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
+from researchos.experiment_stats import (
+    DEFAULT_BOOTSTRAP_ITERATIONS,
+    DEFAULT_BOOTSTRAP_SEED,
+    METHOD_LABELS,
+    METHOD_WELCH,
+    compare_samples,
+    sample_summary,
+)
 from researchos.models import ExperimentRun, Project, User
 from researchos.security import current_user, require_project, require_writable_project
 
@@ -265,6 +274,194 @@ def compare_runs(
         candidate=candidate,
         changed_inputs=changed,
         unverified_inputs=unverified,
+        metrics=metrics,
+    )
+
+
+class StatisticsGroup(BaseModel):
+    run_ids: list[uuid.UUID]
+    values: list[float]
+    n: int
+    mean: float | None
+    sd: float | None
+    status: str
+
+
+class MetricStatistics(BaseModel):
+    name: str
+    unit: str
+    baseline: StatisticsGroup
+    candidate: StatisticsGroup
+    difference: float | None
+    ci_low: float | None
+    ci_high: float | None
+    statistic: float | None
+    df: float | None
+    p_value: float | None
+    method: str
+    method_label: str
+    effect_size: float | None
+    status: str
+    warnings: list[str]
+
+
+class StatisticsOut(BaseModel):
+    baseline_ids: list[uuid.UUID]
+    candidate_ids: list[uuid.UUID]
+    excluded_failed_ids: list[uuid.UUID]
+    method: str
+    method_label: str
+    seed: int
+    warnings: list[str]
+    metrics: list[MetricStatistics]
+
+
+STATISTICS_LIMIT = 20
+
+
+def _selection(ids: list[uuid.UUID], label: str) -> list[uuid.UUID]:
+    if not ids or len(ids) > STATISTICS_LIMIT:
+        raise ApiError(
+            422,
+            "experiment_statistics_group",
+            f"{label} must contain 1 to {STATISTICS_LIMIT} distinct runs",
+        )
+    if len(set(ids)) != len(ids):
+        raise ApiError(422, "experiment_statistics_group", f"{label} contains duplicate runs")
+    return ids
+
+
+def _metric_values(row: ExperimentRun) -> dict[tuple[str, str], float]:
+    return {
+        (str(item["name"]), str(item.get("unit", ""))): float(item["value"])
+        for item in row.record.get("metrics", [])
+    }
+
+
+def _collect(
+    run_ids: list[uuid.UUID],
+    values_by_run: dict[uuid.UUID, dict[tuple[str, str], float]],
+    key: tuple[str, str],
+) -> tuple[list[uuid.UUID], list[float]]:
+    contributing = [run_id for run_id in run_ids if key in values_by_run[run_id]]
+    return contributing, [values_by_run[run_id][key] for run_id in contributing]
+
+
+def _group(run_ids: list[uuid.UUID], values: list[float]) -> StatisticsGroup:
+    summary = sample_summary(values)
+    return StatisticsGroup(
+        run_ids=run_ids,
+        # Corrupt legacy records cannot smuggle NaN/inf into the JSON response. The status and
+        # warnings above still report that the group was unusable.
+        values=[value for value in summary.values if isfinite(value)],
+        n=summary.n,
+        mean=summary.mean,
+        sd=summary.sd,
+        status=summary.status,
+    )
+
+
+@router.get("/statistics", response_model=StatisticsOut)
+def metric_statistics(
+    project_id: uuid.UUID,
+    response: Response,
+    baseline_id: list[uuid.UUID] = Query(...),
+    candidate_id: list[uuid.UUID] = Query(...),
+    method: Literal["welch", "mann_whitney"] = Query(METHOD_WELCH),
+    seed: int = Query(DEFAULT_BOOTSTRAP_SEED, ge=-(2**31), le=2**31 - 1),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> StatisticsOut:
+    """Read-only statistical comparison over one or more completed runs per side.
+
+    Each run contributes one value per registered metric name and unit. Failed runs are
+    excluded from the samples; metrics missing on one side are reported with n=0. No p-value
+    is invented when a sample is too small or a test statistic is undefined.
+    """
+
+    require_project(db, user, project_id)
+    baseline_ids = _selection(list(baseline_id), "baseline_id")
+    candidate_ids = _selection(list(candidate_id), "candidate_id")
+    if set(baseline_ids) & set(candidate_ids):
+        raise ApiError(
+            422, "experiment_statistics_selection", "baseline and candidate runs must differ"
+        )
+    requested = baseline_ids + candidate_ids
+    rows = {
+        row.id: row
+        for row in db.scalars(
+            _scope(project_id).where(ExperimentRun.id.in_(tuple(set(requested))))
+        )
+    }
+    if len(rows) != len(set(requested)):
+        raise not_found("experiment run")
+
+    excluded = list(
+        dict.fromkeys(
+            run_id for run_id in requested if rows[run_id].record.get("outcome") != "completed"
+        )
+    )
+    usable = {
+        run_id: _metric_values(rows[run_id])
+        for run_id in requested
+        if run_id not in excluded
+    }
+    baseline_usable = [run_id for run_id in baseline_ids if run_id in usable]
+    candidate_usable = [run_id for run_id in candidate_ids if run_id in usable]
+    keys: set[tuple[str, str]] = set()
+    for values in usable.values():
+        keys.update(values)
+
+    metrics: list[MetricStatistics] = []
+    for key in sorted(keys):
+        name, unit = key
+        left_ids, left_values = _collect(baseline_usable, usable, key)
+        right_ids, right_values = _collect(candidate_usable, usable, key)
+        # Raw values drive the test so a non-finite legacy value still suppresses p-values.
+        left = _group(left_ids, left_values)
+        right = _group(right_ids, right_values)
+        result = compare_samples(
+            left_values,
+            right_values,
+            method=method,
+            seed=seed,
+            iterations=DEFAULT_BOOTSTRAP_ITERATIONS,
+        )
+        metrics.append(
+            MetricStatistics(
+                name=name,
+                unit=unit,
+                baseline=left,
+                candidate=right,
+                difference=result.difference,
+                ci_low=result.ci_low,
+                ci_high=result.ci_high,
+                statistic=result.statistic,
+                df=result.df,
+                p_value=result.p_value,
+                method=result.method,
+                method_label=result.method_label,
+                effect_size=result.effect_size,
+                status=result.status,
+                warnings=list(result.warnings),
+            )
+        )
+
+    warnings = []
+    if excluded:
+        warnings.append("已排除失败记录，不参与统计")
+    if not metrics:
+        warnings.append("所选记录没有可比较的指标")
+    warnings.append("未做多重比较校正")
+    response.headers["Cache-Control"] = PRIVATE
+    return StatisticsOut(
+        baseline_ids=baseline_ids,
+        candidate_ids=candidate_ids,
+        excluded_failed_ids=excluded,
+        method=method,
+        method_label=METHOD_LABELS[method],
+        seed=seed,
+        warnings=warnings,
         metrics=metrics,
     )
 

@@ -23,6 +23,8 @@ const MESSAGES: Record<string, string> = {
   invalid_dimension_order: "维度顺序无效，请刷新后重试",
   experiment_attachment_size: "请选择 1 字节至 1 MiB 的结果文件",
   experiment_artifact_limit: "该实验已达到附件数量上限",
+  experiment_statistics_group: "统计检验每组需要 1 至 20 条不重复的实验记录",
+  experiment_statistics_selection: "基线和对比不能使用同一条实验记录",
   empty_experiment_artifact: "结果文件为空",
   input_version_in_use: "该数据或环境版本已被实验运行引用，不能删除",
   project_archived: "项目已归档，只读",
