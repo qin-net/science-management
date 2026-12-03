@@ -3,7 +3,7 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
 import { ErrorNotice, Loading, formatTime } from "@/components/ui";
-import { ApiFailure, api, fetchFile, sendJson } from "@/lib/api";
+import { ApiFailure, api, describeCode, fetchFile, sendJson } from "@/lib/api";
 import type {
   CodeAssistAction,
   CodeAssistResult,
@@ -13,6 +13,11 @@ import type {
   CodeFileTree,
   CodeGitCommitPage,
   CodeGitStatus,
+  CodeTestCommandLabel,
+  CodeTestCommands,
+  CodeTestRun,
+  CodeTestRunPage,
+  CodeTestRunStatus,
   CodeVersionPage,
 } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
@@ -378,6 +383,334 @@ function AiPanel({
   );
 }
 
+const TEST_STATUS_LABELS: Record<CodeTestRunStatus, string> = {
+  unavailable: "Runner 未配置，未执行",
+  running: "运行中",
+  succeeded: "测试通过",
+  failed: "测试失败",
+  timeout: "超时终止",
+  error: "Runner 错误",
+};
+
+const TEST_STATUS_NOTICE: Record<CodeTestRunStatus, string> = {
+  unavailable: "warn",
+  running: "info",
+  succeeded: "info",
+  failed: "error",
+  timeout: "error",
+  error: "error",
+};
+
+function TestPanel({
+  projectId,
+  canWrite,
+  commits,
+}: {
+  projectId: string;
+  canWrite: boolean;
+  commits: CodeGitCommitPage | null;
+}) {
+  const runs = useResource<CodeTestRunPage>(
+    () => api<CodeTestRunPage>(`/projects/${projectId}/code/test/runs?limit=20`),
+    `code-test-runs:${projectId}`,
+  );
+  const [changeSetId, setChangeSetId] = useState("");
+  const [commands, setCommands] = useState<CodeTestCommands | null>(null);
+  const [commandsLoading, setCommandsLoading] = useState(false);
+  const [commandsError, setCommandsError] = useState<ApiFailure | null>(null);
+  const [command, setCommand] = useState<CodeTestCommandLabel>("pytest");
+  const [timeoutSeconds, setTimeoutSeconds] = useState(120);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+  const [latest, setLatest] = useState<CodeTestRun | null>(null);
+
+  useEffect(() => {
+    if (!changeSetId && commits && commits.items.length > 0) {
+      setChangeSetId(commits.items[0].change_set_id);
+    }
+  }, [commits, changeSetId]);
+
+  useEffect(() => {
+    if (!changeSetId) {
+      setCommands(null);
+      return;
+    }
+    let cancelled = false;
+    setCommandsLoading(true);
+    setCommandsError(null);
+    void api<CodeTestCommands>(
+      `/projects/${projectId}/code/test/commands?${new URLSearchParams({
+        change_set_id: changeSetId,
+      })}`,
+    )
+      .then((data) => {
+        if (cancelled) return;
+        setCommands(data);
+        setTimeoutSeconds(data.default_timeout_seconds);
+        setCommand((previous) => {
+          const current = data.items.find((item) => item.label === previous);
+          if (current?.available) return previous;
+          return data.items.find((item) => item.available)?.label ?? previous;
+        });
+      })
+      .catch((failure) => {
+        if (!cancelled) setCommandsError(failure as ApiFailure);
+      })
+      .finally(() => {
+        if (!cancelled) setCommandsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, changeSetId]);
+
+  const selected = commands?.items.find((item) => item.label === command);
+  const current = latest ?? runs.data?.items[0] ?? null;
+  const caveat =
+    current?.caveat ??
+    commands?.caveat ??
+    "测试通过只表示所选测试命令在该提交上的既定测试通过，不代表科研指标复现成功。";
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canWrite || busy || !changeSetId || !selected?.available) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await sendJson<CodeTestRun>(
+        `/projects/${projectId}/code/test/runs`,
+        "POST",
+        {
+          change_set_id: changeSetId,
+          command,
+          timeout_seconds: Number(timeoutSeconds),
+        },
+      );
+      setLatest(created);
+      await runs.reload();
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-label="代码测试" data-testid="code-test" className="stack">
+      <h3>代码测试（AUDIT-06 / code.test）</h3>
+      <p className="muted small">
+        通过外部 Runner 执行项目已有的固定测试命令。测试代码和被测代码都绑定到所选
+        commit；服务端不执行命令，也不把测试通过当作科研指标复现。
+      </p>
+      <p className="notice info small" data-testid="code-test-caveat">
+        {caveat}
+      </p>
+
+      {!commits || commits.items.length === 0 ? (
+        <p className="muted small">还没有保存的代码提交。先保存一个代码文件，再选择提交运行测试。</p>
+      ) : (
+        <form onSubmit={submit} className="stack">
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <label>
+              代码提交（被测版本）
+              <select
+                value={changeSetId}
+                onChange={(event) => {
+                  setChangeSetId(event.target.value);
+                  setLatest(null);
+                  setError(null);
+                }}
+              >
+                {commits.items.map((item) => (
+                  <option key={item.change_set_id} value={item.change_set_id}>
+                    {item.commit.slice(0, 12)} · {item.message}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              测试命令
+              <select
+                value={command}
+                onChange={(event) =>
+                  setCommand(event.target.value as CodeTestCommandLabel)
+                }
+                disabled={!commands || commandsLoading}
+              >
+                {(commands?.items ?? []).map((item) => (
+                  <option
+                    key={item.label}
+                    value={item.label}
+                    disabled={!item.available}
+                  >
+                    {item.label}（{item.command}）
+                    {item.available ? "" : " — 不可用"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              超时（秒）
+              <input
+                type="number"
+                min={1}
+                max={commands?.max_timeout_seconds ?? 600}
+                value={timeoutSeconds}
+                onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={!canWrite || busy || !selected?.available}
+            >
+              {busy ? "正在运行…" : "运行测试"}
+            </button>
+          </div>
+          {selected && !selected.available && selected.reason && (
+            <p className="muted small">{selected.reason}</p>
+          )}
+          {commands && (
+            <p className="muted small">
+              绑定提交 <span className="mono">{commands.commit.slice(0, 12)}</span>；
+              命令 <span className="mono">{selected?.command ?? command}</span>。
+            </p>
+          )}
+          {!canWrite && <p className="muted small">只读成员可以查看结果，但不能运行测试。</p>}
+        </form>
+      )}
+
+      {commandsLoading && <Loading />}
+      {commandsError && <ErrorNotice error={commandsError} />}
+      {error && <ErrorNotice error={error} />}
+      {runs.error && <ErrorNotice error={runs.error} onRetry={runs.reload} />}
+
+      {current && (
+        <article className="stack" data-testid="code-test-result">
+          <div
+            className={`notice ${TEST_STATUS_NOTICE[current.status]}`}
+            data-testid="code-test-status"
+            data-status={current.status}
+            role="status"
+          >
+            <strong>{TEST_STATUS_LABELS[current.status]}</strong>
+            <span data-testid="code-test-message">
+              {current.status === "unavailable" || current.status === "error"
+                ? describeCode(current.error_code, current.error_message)
+                : current.status === "timeout"
+                  ? describeCode(current.error_code, current.error_message)
+                  : current.status === "failed"
+                    ? "存在失败的既定测试；这不代表科研指标失败或环境问题。"
+                    : "所选测试命令在该提交上通过；不代表科研指标复现。"}
+            </span>
+          </div>
+          <p className="muted small">
+            命令 <span className="mono">{current.command_text}</span> · 语言 {current.language} ·
+            commit <span className="mono">{current.commit.slice(0, 12)}</span> · 快照{" "}
+            {current.input_file_count} 个文件 · 超时 {current.timeout_seconds}s · 耗时{" "}
+            {current.duration_ms == null ? "未知" : `${current.duration_ms} ms`} · 退出码{" "}
+            {current.exit_code == null ? "未知" : current.exit_code}
+          </p>
+          {[current.passed, current.failed, current.skipped].some(
+            (value) => value !== null,
+          ) ? (
+            <div className="row" data-testid="code-test-counts">
+              <span>通过 {current.passed ?? "未知"}</span>
+              <span>失败 {current.failed ?? "未知"}</span>
+              <span>跳过 {current.skipped ?? "未知"}</span>
+            </div>
+          ) : (
+            <p className="muted small" data-testid="code-test-counts">
+              计数未知：日志中没有可安全解析的数字，服务端没有推断。
+            </p>
+          )}
+          {current.failed_cases.length > 0 && (
+            <div data-testid="code-test-failed-cases">
+              <strong className="small">失败用例</strong>
+              <ul>
+                {current.failed_cases.map((name) => (
+                  <li key={name} className="mono small">
+                    {name}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {current.failed_cases_note && (
+            <p className="muted small" data-testid="code-test-failed-note">
+              {current.failed_cases_note}
+            </p>
+          )}
+          {current.log ? (
+            <details data-testid="code-test-log-details">
+              <summary>
+                查看 Runner 日志
+                {current.log_truncated ? "（已截断到 64 KiB）" : ""}
+                {current.log_parsed ? "" : "（未能解析计数/失败用例）"}
+              </summary>
+              <pre
+                className="mono small"
+                data-testid="code-test-log"
+                style={{ whiteSpace: "pre-wrap", overflowX: "auto", maxHeight: 320 }}
+              >
+                {current.log}
+              </pre>
+            </details>
+          ) : (
+            <p className="muted small">没有日志：测试未执行，或 Runner 没有返回文本。</p>
+          )}
+        </article>
+      )}
+
+      <section aria-label="测试运行历史" className="stack">
+        <h4>运行历史</h4>
+        {runs.loading && <Loading />}
+        {runs.data && (
+          <div style={{ overflowX: "auto" }}>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">时间</th>
+                  <th scope="col">提交</th>
+                  <th scope="col">命令</th>
+                  <th scope="col">状态</th>
+                  <th scope="col">通过/失败/跳过</th>
+                  <th scope="col">耗时</th>
+                </tr>
+              </thead>
+              <tbody>
+                {runs.data.items.map((run) => (
+                  <tr key={run.id} data-testid="code-test-run">
+                    <td>{formatTime(run.created_at)}</td>
+                    <td className="mono small">{run.commit.slice(0, 12)}</td>
+                    <td className="mono small">{run.command_text}</td>
+                    <td>
+                      <span data-status={run.status}>{TEST_STATUS_LABELS[run.status]}</span>
+                    </td>
+                    <td>
+                      {[run.passed, run.failed, run.skipped].some(
+                        (value) => value !== null,
+                      )
+                        ? `${run.passed ?? "?"}/${run.failed ?? "?"}/${run.skipped ?? "?"}`
+                        : "未知"}
+                    </td>
+                    <td>{run.duration_ms == null ? "未知" : `${run.duration_ms} ms`}</td>
+                  </tr>
+                ))}
+                {runs.data.items.length === 0 && (
+                  <tr>
+                    <td colSpan={6}>还没有测试运行记录。</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {runs.data?.has_more && <p className="muted small">只显示最近 20 次运行。</p>}
+      </section>
+    </section>
+  );
+}
+
 export function CodeWorkspace({
   projectId,
   canWrite,
@@ -486,6 +819,8 @@ export function CodeWorkspace({
       setNewPath("");
       setShowCreate(false);
       await files.reload();
+      await git.reload();
+      await commits.reload();
       await openFile(created.path);
     } catch (failure) {
       setError(failure as ApiFailure);
@@ -780,6 +1115,12 @@ export function CodeWorkspace({
           )}
         </div>
       </div>
+
+      <TestPanel
+        projectId={projectId}
+        canWrite={canWrite}
+        commits={commits.data}
+      />
 
       <section aria-label="Git 版本管理" data-testid="code-git" className="stack">
         <h3>Git 版本管理（LAB-10）</h3>

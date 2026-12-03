@@ -3446,3 +3446,67 @@ export type ProjectUpdateResult = {
   message_zh: string;
   now: string;
 };
+
+
+export type CodeTestCommandLabel = "pytest" | "npm_test" | "cargo_test" | "go_test";
+
+export type CodeTestRunStatus =
+  | "unavailable"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "timeout"
+  | "error";
+
+export type CodeTestCommand = {
+  label: CodeTestCommandLabel;
+  command: string;
+  language: string;
+  available: boolean;
+  reason: string | null;
+};
+
+export type CodeTestCommands = {
+  change_set_id: string;
+  commit: string;
+  items: CodeTestCommand[];
+  default_timeout_seconds: number;
+  max_timeout_seconds: number;
+  caveat: string;
+};
+
+export type CodeTestRun = {
+  id: string;
+  project_id: string;
+  change_set_id: string;
+  commit: string;
+  input_file_count: number;
+  command: CodeTestCommandLabel;
+  command_text: string;
+  language: string;
+  timeout_seconds: number;
+  status: CodeTestRunStatus;
+  runner_name: string | null;
+  exit_code: number | null;
+  duration_ms: number | null;
+  passed: number | null;
+  failed: number | null;
+  skipped: number | null;
+  failed_cases: string[];
+  log: string | null;
+  log_truncated: boolean;
+  log_parsed: boolean;
+  failed_cases_note: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  requested_by: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  caveat: string;
+};
+
+export type CodeTestRunPage = {
+  items: CodeTestRun[];
+  has_more: boolean;
+};

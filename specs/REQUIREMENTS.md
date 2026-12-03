@@ -208,7 +208,7 @@
 | AUDIT-03 | 第 6.3 节，第 562 行：拖拽节点配置实验流程 | P2 | 未做 |  |
 | AUDIT-04 | 第 8.1 节，第 747–751 行：五种 PPT 风格 | P1 | 完成 | 极简学术、深色科技、Nature、IEEE、现代商务，远端 S025 均有实际可编辑 PPTX 和 XML 验证。 |
 | AUDIT-05 | 第 10.1、12.4 节：组会安排、Schedule Meetings | P1–P2 | 未做 |  |
-| AUDIT-06 | 第 12.4 节：Run Tests | P2 | 未做 |  |
+| AUDIT-06 | 第 12.4 节：Run Tests | P2 | 进行中 | specs/code-test-runs 实现项目级 `code.test`：按 commit 选择固定命令，通过外部 Runner bridge 执行并记录 TestRun；未配置 Runner 时明确 unavailable。本地静态检查通过，远端验收待补 |
 | AUDIT-07 | 第 12.4 节：Update Projects | P1 | 进行中 | [project-update-tool](./project-update-tool.md)：本地静态检查通过，远端验收待补 |
 | AUDIT-08 | 第 12.4 节，第 1137 行：Send Notifications | P1 | 进行中 | 已实现通知 Outbox、in-app/fake email 渠道、去重与重试、投递前权限复核、渠道/事件/免打扰/退订偏好、期限撤销、铃铛与偏好 UI（specs/notifications.md）；本地静态检查通过，远端验收待补 |
 | AUDIT-09 | 第 19 节，第 1712 行：Agent 执行优化与评测 | P2–P3 | 未做 |  |

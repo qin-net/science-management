@@ -4674,3 +4674,63 @@ class ProjectUpdateOut(BaseModel):
     proposal: ProjectUpdateProposalOut | None = None
     message_zh: str
     now: datetime
+
+
+
+class CodeTestCommandOut(BaseModel):
+    label: Literal["pytest", "npm_test", "cargo_test", "go_test"]
+    command: str
+    language: str
+    available: bool
+    reason: str | None
+
+
+class CodeTestCommandsOut(BaseModel):
+    change_set_id: uuid.UUID
+    commit: str
+    items: list[CodeTestCommandOut]
+    default_timeout_seconds: int
+    max_timeout_seconds: int
+    caveat: str
+
+
+class CodeTestRunRequest(Strict):
+    change_set_id: uuid.UUID
+    command: Literal["pytest", "npm_test", "cargo_test", "go_test"]
+    timeout_seconds: StrictInt = Field(default=120, ge=1, le=600)
+
+
+class CodeTestRunOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    change_set_id: uuid.UUID
+    commit: str
+    input_file_count: int
+    command: Literal["pytest", "npm_test", "cargo_test", "go_test"]
+    command_text: str
+    language: str
+    timeout_seconds: int
+    status: Literal["unavailable", "running", "succeeded", "failed", "timeout", "error"]
+    runner_name: str | None
+    exit_code: int | None
+    duration_ms: int | None
+    passed: int | None
+    failed: int | None
+    skipped: int | None
+    failed_cases: list[str]
+    log: str | None
+    log_truncated: bool
+    log_parsed: bool
+    failed_cases_note: str | None
+    error_code: str | None
+    error_message: str | None
+    requested_by: uuid.UUID
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    caveat: str
+
+
+class CodeTestRunPage(BaseModel):
+    items: list[CodeTestRunOut]
+    has_more: bool

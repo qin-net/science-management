@@ -122,6 +122,13 @@ class Settings(BaseSettings):
     # Comma-separated allowlist; empty means any public host that passes the SSRF rules.
     browser_allowed_domains: str = ""
 
+    # Project test execution seam (specs/code-test-runs.md). This is a separate bridge
+    # contract from the notebook runner (/test-runs, not /jobs), so there is deliberately
+    # no fallback to NOTEBOOK_RUNNER_URL. Empty means code.test is explicitly unavailable.
+    code_test_runner_url: str = ""
+    code_test_runner_token: SecretStr = SecretStr("")
+    code_test_runner_name: str = "test-runner"
+
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.
     anthropic_api_key: str = ""

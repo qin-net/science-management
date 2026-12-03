@@ -3072,3 +3072,102 @@ class ProjectUpdateTaskRequest(Base):
     )
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
+
+
+
+class CodeTestRun(Base):
+    """One test execution attempt bound to a code change set (AUDIT-06 / code.test).
+
+    The row records what the external Runner bridge reported, not a claim that research
+    metrics reproduce. Counts and failed cases stay nullable because an unparseable log
+    must never be turned into invented numbers.
+    """
+
+    __tablename__ = "code_test_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('unavailable','running','succeeded','failed','timeout','error')",
+            name="ck_code_test_run_status",
+        ),
+        CheckConstraint(
+            "timeout_seconds between 1 and 600", name="ck_code_test_run_timeout"
+        ),
+        CheckConstraint(
+            "input_file_count between 0 and 500", name="ck_code_test_run_file_count"
+        ),
+        CheckConstraint(
+            "exit_code is null or exit_code between -255 and 255",
+            name="ck_code_test_run_exit_code",
+        ),
+        CheckConstraint(
+            "duration_ms is null or duration_ms >= 0", name="ck_code_test_run_duration"
+        ),
+        CheckConstraint(
+            "passed_count is null or passed_count >= 0",
+            name="ck_code_test_run_passed",
+        ),
+        CheckConstraint(
+            "failed_count is null or failed_count >= 0",
+            name="ck_code_test_run_failed",
+        ),
+        CheckConstraint(
+            "skipped_count is null or skipped_count >= 0",
+            name="ck_code_test_run_skipped",
+        ),
+        CheckConstraint(
+            "char_length(commit) between 1 and 64", name="ck_code_test_run_commit"
+        ),
+        CheckConstraint(
+            "char_length(command_label) between 1 and 32",
+            name="ck_code_test_run_label",
+        ),
+        CheckConstraint(
+            "char_length(command_text) between 1 and 200",
+            name="ck_code_test_run_command",
+        ),
+        CheckConstraint(
+            "char_length(language) between 1 and 32", name="ck_code_test_run_language"
+        ),
+        CheckConstraint(
+            "error_message is null or char_length(error_message) <= 500",
+            name="ck_code_test_run_message",
+        ),
+        Index(
+            "ix_code_test_runs_project_created",
+            "project_id",
+            "created_at",
+            "id",
+        ),
+        Index(
+            "ix_code_test_runs_project_change",
+            "project_id",
+            "change_set_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    change_set_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    commit: Mapped[str] = mapped_column(String(64))
+    input_file_count: Mapped[int] = mapped_column(Integer)
+    command_label: Mapped[str] = mapped_column(String(32))
+    command_text: Mapped[str] = mapped_column(String(200))
+    language: Mapped[str] = mapped_column(String(32))
+    timeout_seconds: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16))
+    runner_name: Mapped[str | None] = mapped_column(String(64))
+    exit_code: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    passed_count: Mapped[int | None] = mapped_column(Integer)
+    failed_count: Mapped[int | None] = mapped_column(Integer)
+    skipped_count: Mapped[int | None] = mapped_column(Integer)
+    failed_cases: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    log: Mapped[str | None] = mapped_column(Text)
+    log_truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    log_parsed: Mapped[bool] = mapped_column(Boolean, default=False)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
