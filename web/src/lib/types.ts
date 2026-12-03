@@ -2432,3 +2432,45 @@ export type FormulaExplanation = {
   model: string;
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
+
+
+export type PaperCodeDetail = {
+  detail: string;
+  evidence: Evidence[];
+};
+
+export type PaperCodeResult = {
+  name: string;
+  value: string;
+  evidence: Evidence[];
+};
+
+export type PaperCode = {
+  paper_id: string;
+  version_id: string;
+  version_no: number;
+  parse_fingerprint: string;
+  coverage: string;
+  code_language: "python";
+  notes_language: "zh" | "en";
+  filename: string;
+  code: string | null;
+  summary: string;
+  grounded_details: PaperCodeDetail[];
+  dependencies: string[];
+  assumptions: string[];
+  reported_results: PaperCodeResult[];
+  dropped_details: number;
+  dropped_citations: number;
+  dropped_results: number;
+  truncated: boolean;
+  not_found: boolean;
+  warnings: string[];
+  disclaimer: string;
+  prompt_version: number;
+  model: string;
+  model_settings: string;
+  generated_at: string;
+  cached: boolean;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};

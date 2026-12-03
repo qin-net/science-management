@@ -10,6 +10,7 @@ import { FiguresPanel } from "@/components/FiguresPanel";
 import { LimitationsPanel } from "@/components/LimitationsPanel";
 import { MindmapPanel } from "@/components/MindmapPanel";
 import { Notes } from "@/components/Notes";
+import { PaperCodePanel } from "@/components/PaperCodePanel";
 import { PaperReadingMark } from "@/components/PaperReadingMark";
 import { PaperStructurePanel } from "@/components/PaperStructurePanel";
 import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
@@ -1127,6 +1128,26 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               projectId={projectId}
               paperId={paperId}
               canAsk={role === "member" || role === "admin" || role === "owner"}
+              onLocate={(evidence) => {
+                if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                  return false;
+                }
+                const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                if (!target) {
+                  return false;
+                }
+                setRange(null);
+                pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                return true;
+              }}
+            />
+            <PaperCodePanel
+              key={`paper-code-${parseKey}`}
+              projectId={projectId}
+              paperId={paperId}
+              versionId={version.id}
+              canAsk={role === "member" || role === "admin" || role === "owner"}
+              selectedBlockIds={activeRange ? [...new Set(activeRange.map(({ block }) => block.id))] : []}
               onLocate={(evidence) => {
                 if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
                   return false;

@@ -97,6 +97,7 @@
 | [reading-mindmap.md](./reading-mindmap.md) | P1：按章节或页码生成的文献结构思维导图（READ-16） |
 | [limitations-analysis.md](./limitations-analysis.md) | P1：单篇文献的局限与潜在方向，作者陈述与 AI 推断分组（READ-15） |
 | [read-experiment-data.md](./read-experiment-data.md) | P1：单篇文献的实验数据抽取，表格/数值逐字校验与图中估读标注（READ-14） |
+| [extra-paper-code.md](./extra-paper-code.md) | P3：论文到代码草稿，逐字核验依据、补全假设与可核验结果分离（EXTRA-06） |
 | [submission-deadline.md](./submission-deadline.md) | P1 投稿目标与首页下一次投稿倒计时（HOME-11） |
 | [idea-galaxy.md](./idea-galaxy.md) | P3 项目内技术/问题/方法组合/假设图谱，可展开且有来源（EXTRA-05） |
 | [research-capability-profile.md](./research-capability-profile.md) | P3 首页科研能力画像：可解释维度、样本口径与数据不足状态（HOME-12） |

@@ -193,7 +193,7 @@
 | EXTRA-03 | Research Radar | P1 | 进行中 | 文献来源手动快照和可保存追踪范围已验收；自动订阅及代码、数据集、会议源未做（specs/028、030） |
 | EXTRA-04 | Research DNA | P3 | 进行中 | 工作区/项目只读 DNA 按真实记录计算阅读、实验、代码、写作、表达、管理、方法七个解释性维度，逐项返回定义、固定公式、上限、有界证据 ID 与数据覆盖；自评 0–5 仅响应回显、不写库且不并入指标（specs/research-dna）。本地静态检查通过，远端验收待补。 |
 | EXTRA-05 | Idea Galaxy | P3 | 进行中 | 项目内有界图谱组装问题/假设/方法/技术节点与有来源的边，支持按节点展开，只读且不调用模型（specs/idea-galaxy）；本地静态检查待补，远端验收待补 |
-| EXTRA-06 | Paper-to-Code | P3 | 未做 |  |
+| EXTRA-06 | Paper-to-Code | P3 | 进行中 | 本地静态检查通过，远端验收待补（specs/extra-paper-code） |
 | EXTRA-07 | Research Debate | P3 | 进行中 | 项目页多角色中文辩论，证据来自已解析原文、笔记与研究假设，服务端逐字校验引文并计数（specs/extra-debate）；本地静态检查通过，远端验收待补 |
 | EXTRA-08 | Reproducibility Check | P2 | 进行中 | 实验输入、结果和文件哈希可导出为清单（specs/035）；未做复现检查或复跑 |
 | EXTRA-09 | Academic Digital Twin | P3 | 进行中 | 只读行为模式、专长覆盖与工作节奏，带证据 id（specs/extra-twin）；本地静态检查通过，远端验收待补 |

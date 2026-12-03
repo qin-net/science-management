@@ -111,6 +111,8 @@ const MESSAGES: Record<string, string> = {
   no_readable_papers: "所选文献都没有可用的解析文本，请先等待解析完成",
   no_debate_evidence:
     "这个项目还没有可用于辩论的原文、笔记或假设，请先导入并解析文献，或添加笔记/研究假设",
+  code_not_grounded:
+    "模型生成的代码没有可在原文中逐字核对的依据，已拒绝；请重试或缩小选中文本块",
   invalid_blocks: "要翻译的文本块已不在这个版本的当前解析结果里，请刷新后重试",
   term_exists: "术语表里已有这个原文（不区分大小写），请直接改它的译法",
   glossary_full: "这个语言的术语表已满（最多 500 条）",

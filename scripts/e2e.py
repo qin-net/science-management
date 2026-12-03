@@ -781,6 +781,46 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         model.default = message_reply(
             text=json.dumps({"author_stated": [], "model_inferred": []})
         )
+    elif mode == "paper_code":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "filename": "method.py",
+                    "code": (
+                        "# AI-generated sketch; needs human verification.\n"
+                        "import torch\n\n"
+                        "class Method(torch.nn.Module):\n"
+                        "    def forward(self, x):\n"
+                        "        return x\n"
+                    ),
+                    "summary": "实现论文描述的方法草稿。",
+                    "grounded_details": [
+                        {"detail": "作者描述的方法。", "block_number": 1, "quote": "Marker text"},
+                        {"detail": "无法核对的说明。", "block_number": 1, "quote": "not in this paper"},
+                    ],
+                    "dependencies": ["torch"],
+                    "assumptions": ["未说明批量大小，暂用 32。"],
+                    "reported_results": [
+                        {"name": "正文标记", "value": "Marker", "block_number": 1, "quote": "Marker text"},
+                        {"name": "Invented", "value": "99%", "block_number": 1, "quote": "Marker text"},
+                    ],
+                }
+            )
+        )
+    elif mode == "paper_code_empty":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "filename": "",
+                    "code": "",
+                    "summary": "",
+                    "grounded_details": [],
+                    "dependencies": [],
+                    "assumptions": [],
+                    "reported_results": [],
+                }
+            )
+        )
     elif mode == "experiment_design":
         model.responder = experiment_design_reply
     elif mode == "formula":
