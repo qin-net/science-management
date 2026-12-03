@@ -1115,7 +1115,6 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
                 />
               </>
             )}
-            )}
             <LimitationsPanel
               projectId={projectId}
               paperId={paperId}
