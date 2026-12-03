@@ -15,6 +15,7 @@ import {
 } from "@/components/Overview";
 import { CapabilityProfile } from "@/components/CapabilityProfile";
 import { DailyReport } from "@/components/DailyReport";
+import { ExperimentProgress } from "@/components/ExperimentProgress";
 import { RadarSummary } from "@/components/RadarSummary";
 import { NextSteps } from "@/components/NextSteps";
 import { WorkspaceReminders } from "@/components/WorkspaceReminders";
@@ -76,6 +77,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
         </>
       )}
       <DailyReport key={`daily:${workspace.id}`} workspaceId={workspace.id} />
+      <ExperimentProgress key={`experiments:${workspace.id}`} workspaceId={workspace.id} />
       <NextSteps key={workspace.id} workspaceId={workspace.id} />
       <RadarSummary key={workspace.id} workspaceId={workspace.id} />
       <Memories workspaceId={workspace.id} />
