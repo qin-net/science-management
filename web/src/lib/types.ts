@@ -469,6 +469,43 @@ export type Overview = {
   next_submission: OverviewSubmission | null;
 };
 
+export type CapabilityWindow = {
+  since: string | null;
+  until: string;
+  basis: "current_versions" | "current_manuscripts" | "current_tasks" | "last_90_days";
+};
+
+export type CapabilityEvidence = { key: string; label: string; count: number };
+
+export type CapabilityDimension = {
+  key: "reading" | "notes" | "writing" | "tasks" | "experiments" | "collaboration";
+  label: string;
+  scope: "user" | "workspace";
+  status: "ok" | "insufficient";
+  reason: string | null;
+  numerator: number;
+  denominator: number;
+  percent: number | null;
+  sample_size: number;
+  minimum_sample: number;
+  unit: string;
+  window: CapabilityWindow;
+  rule: string;
+  evidence: CapabilityEvidence[];
+};
+
+export type CapabilityProfile = {
+  generated_at: string;
+  dimensions: CapabilityDimension[];
+  summary: {
+    total: number;
+    measured: number;
+    insufficient: number;
+    headline: string;
+    rule: string;
+  };
+};
+
 export type Evidence = {
   block_id: string;
   paper_id: string;

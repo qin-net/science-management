@@ -13,6 +13,7 @@ import {
   RecentEvents,
   Totals,
 } from "@/components/Overview";
+import { CapabilityProfile } from "@/components/CapabilityProfile";
 import { RadarSummary } from "@/components/RadarSummary";
 import { Memories } from "@/components/Memories";
 import { ErrorNotice, formatTime, Header, Loading } from "@/components/ui";
@@ -65,6 +66,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
           </div>
           <MyTasks data={overview.data} />
           <Activity data={overview.data} />
+          <CapabilityProfile workspaceId={workspace.id} />
           <RecentEvents data={overview.data} />
           <Basis today={overview.data.today} taskProgressAt={overview.data.task_progress_at} />
         </>

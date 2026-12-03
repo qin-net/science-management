@@ -1,0 +1,87 @@
+.summary {
+  display: grid;
+  gap: 4px;
+}
+
+.summary p {
+  margin: 0;
+}
+
+.radarWrap {
+  overflow-x: auto;
+}
+
+.radar {
+  width: min(100%, 420px);
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.grid {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.axis {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.area {
+  fill: rgba(34, 211, 238, 0.2);
+  stroke: var(--cyan);
+  stroke-width: 2;
+}
+
+.point {
+  fill: var(--cyan);
+}
+
+.label {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.value {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.table th,
+.table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.statusOk {
+  color: var(--green);
+}
+
+.statusInsufficient {
+  color: var(--amber);
+}
+
+.rule {
+  max-width: 28rem;
+}

@@ -920,6 +920,57 @@ class Overview(BaseModel):
     next_submission: OverviewSubmission | None
 
 
+class CapabilityWindow(BaseModel):
+    """The exact data window a dimension was computed over."""
+
+    since: datetime | None
+    until: datetime
+    basis: Literal[
+        "current_versions", "current_manuscripts", "current_tasks", "last_90_days"
+    ]
+
+
+class CapabilityEvidence(BaseModel):
+    key: str
+    label: str
+    count: int
+
+
+class CapabilityDimension(BaseModel):
+    """One transparent metric: no score, only values, denominator, window and rule."""
+
+    key: Literal[
+        "reading", "notes", "writing", "tasks", "experiments", "collaboration"
+    ]
+    label: str
+    scope: Literal["user", "workspace"]
+    status: Literal["ok", "insufficient"]
+    reason: str | None
+    numerator: int
+    denominator: int
+    percent: int | None
+    sample_size: int
+    minimum_sample: int
+    unit: str
+    window: CapabilityWindow
+    rule: str
+    evidence: list[CapabilityEvidence]
+
+
+class CapabilitySummary(BaseModel):
+    total: int
+    measured: int
+    insufficient: int
+    headline: str
+    rule: str
+
+
+class CapabilityProfile(BaseModel):
+    generated_at: datetime
+    dimensions: list[CapabilityDimension]
+    summary: CapabilitySummary
+
+
 class CitedQuestion(Strict):
     question: str
 

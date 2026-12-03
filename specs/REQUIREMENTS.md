@@ -18,7 +18,7 @@
 | HOME-09 | 下一步科研建议 | P1 | 未做 |  |
 | HOME-10 | 组会倒计时 | P0 | 进行中 | 项目页登记组会，首页显示下一次组会和还剩多久（specs/010）；带时区周期、改期与取消（specs/meeting-recurrence）；日历导出已实现（specs/meeting-calendar-export），远端验收待补。没有提醒通知、日历导入，没有录音纪要，见 D-023 |
 | HOME-11 | 投稿倒计时 | P1 | 进行中 | 项目页手动维护投稿目标（名称、绝对截止时刻、显示时区、日期来源、核实时间），首页显示下一次投稿与剩余时间（specs/submission-deadline）。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
-| HOME-12 | 科研能力画像 | P3 | 未做 |  |
+| HOME-12 | 科研能力画像 | P3 | 进行中 | 首页只读画像接口按查看者计算阅读、笔记、写作、任务、实验与组会/周报六个维度，逐项返回分子/分母、数据窗口、最小样本和规则，样本不足明确标数据不足（specs/research-capability-profile）。本地静态检查通过，远端验收待补。 |
 | HOME-13 | Research Pulse 风险/机会 | P2 | 未做 |  |
 
 ## LIT 文献检索
