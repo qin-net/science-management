@@ -342,6 +342,8 @@ export type Evidence = {
   seq: number;
   page_no: number;
   text: string;
+  range?: [number, number] | null;
+  range_bbox?: PdfBox | null;
 };
 
 export type AnswerSegment = { text: string; supported: boolean; evidence: Evidence[] };

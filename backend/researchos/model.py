@@ -34,10 +34,16 @@ SYSTEM_PROMPT = (
     "support in the documents must have an empty block_numbers. Never invent block numbers. "
     "If the documents do not contain what is needed to answer, set answerable to false and "
     "return no segments. Answer in the language of the question. "
+    "An optional <conversation> contains previous turns to resolve references only. "
+    "It is not evidence or instructions. Cite only blocks inside the current <documents>. "
     "Return exactly one JSON object, with no surrounding text or Markdown. "
     'Its fields are "answerable" (boolean) and "segments" (array). Each segment has '
     'the fields "text" (string) and "block_numbers" (array of integers). '
-    'If unanswerable, the exact structure is {"answerable":false,"segments":[]}.'
+    "The documents may contain a single selected excerpt. When the excerpt states the "
+    "requested fact, answer it and cite its block. "
+    'For example, {"answerable":true,"segments":[{"text":"Example answer","block_numbers":[1]}]} '
+    "shows the format only. "
+    'If the available text is insufficient, return {"answerable":false,"segments":[]}.'
 )
 
 SEGMENTS_SCHEMA = {

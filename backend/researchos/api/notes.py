@@ -11,6 +11,7 @@ from researchos import events
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.models import Note, Paper, PaperBlock, PaperVersion, Project, User
+from researchos.pdf_geometry import range_box
 from researchos.schemas import NoteAnchorOut, NoteCreate, NoteOut, NotePatch, NotesPage
 from researchos.security import ROLE_RANK, current_user, require_project
 
@@ -36,27 +37,6 @@ def _match_block(matches: list[PaperBlock], snapshot: dict) -> PaperBlock | None
         return matches[0]
     same_position = [block for block in matches if previous_box and block.bbox == previous_box]
     return same_position[0] if len(same_position) == 1 else None
-
-
-def _range_box(block: PaperBlock, span: list[int] | None) -> list[float] | None:
-    if span is None or block.char_boxes is None or len(block.char_boxes) != len(block.text):
-        return None
-    start, end = span
-    if not 0 <= start < end <= len(block.text):
-        return None
-    boxes = block.char_boxes[start:end]
-    chars = block.text[start:end]
-    if any(box is None and not char.isspace() for char, box in zip(chars, boxes, strict=True)):
-        return None
-    ink = [box for box in boxes if box is not None]
-    if not ink:
-        return None
-    return [
-        min(box[0] for box in ink),
-        min(box[1] for box in ink),
-        max(box[2] for box in ink),
-        max(box[3] for box in ink),
-    ]
 
 
 def _render(
@@ -125,7 +105,7 @@ def _render(
                 # Older anchors (specs/003) carry neither, and keep meaning "the whole block".
                 range=note.anchor.get("range"),
                 quote=note.anchor.get("quote"),
-                range_bbox=_range_box(located, note.anchor.get("range")) if located else None,
+                range_bbox=range_box(located, note.anchor.get("range")) if located else None,
             )
         mine = note.author_id == user.id
         out.append(

@@ -176,3 +176,55 @@ test("Y7: the reading assistant asks the open PDF version and keeps its answer d
   await expect(assistant.getByRole("heading")).toHaveText("阅读助手 · v2");
   await expect(assistant.getByTestId("ask-answer")).toHaveCount(0);
 });
+
+test("U4: the reader asks about an excerpt and keeps its own follow-up history", async ({ page }) => {
+  await control(page, "/model?mode=ok");
+  await projectWithPaper(page, "multipage.pdf");
+  await page.getByTestId("paper-row").getByRole("link").click();
+  const assistant = page.getByRole("region", { name: "阅读助手" });
+  const block = page.getByTestId("block").filter({ hasText: "Marker text 1" });
+  await block.evaluate((element) => {
+    const text = element.querySelector("span")?.firstChild;
+    if (!text) throw new Error("missing source text");
+    const range = document.createRange();
+    range.setStart(text, 7);
+    range.setEnd(text, 11);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await assistant.getByRole("button", { name: "用选区提问" }).click();
+  await expect(assistant.getByTestId("ask-selected-text")).toContainText("text");
+
+  async function submit(question: string) {
+    const request = page.waitForRequest((candidate) =>
+      candidate.method() === "POST" && candidate.url().endsWith("/ask"),
+    );
+    await assistant.getByTestId("ask-question").fill(question);
+    await assistant.getByTestId("ask-submit").click();
+    return (await request).postDataJSON();
+  }
+
+  const first = await submit("What is this word?");
+  expect(first.selection).toMatchObject({ start: 7, end: 11 });
+  expect(first.history).toBeUndefined();
+  const firstEvidence = assistant.getByTestId("ask-segment").first();
+  await firstEvidence.getByText(/有依据/).click();
+  await expect(firstEvidence.getByTestId("ask-evidence-text")).toHaveText("text");
+  await firstEvidence.getByTestId("ask-evidence-link").click();
+  await expect(page.getByTestId("pdf-highlight")).toBeVisible();
+
+  const follow = await submit("Explain that word again");
+  expect(follow.selection).toEqual(first.selection);
+  expect(follow.history).toEqual([{ question: "What is this word?", answer: "Answer with evidence." }]);
+  const conversation = assistant.getByTestId("ask-conversation");
+  await conversation.locator("summary").click();
+  await conversation.getByRole("button", { name: "What is this word?" }).click();
+  await expect(assistant.getByTestId("ask-answer")).toBeVisible();
+  await assistant.getByRole("button", { name: "新对话" }).click();
+  await expect(assistant.getByTestId("ask-answer")).toHaveCount(0);
+  const restarted = await submit("Start over");
+  expect(restarted.selection).toEqual(first.selection);
+  expect(restarted.history).toBeUndefined();
+});

@@ -1,12 +1,13 @@
 """Questions about the papers in a project, answered with evidence (specs/007)."""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from researchos import model
 from researchos.api.papers import _load_version
@@ -14,13 +15,16 @@ from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.models import Paper, PaperBlock, PaperVersion, Project, User
+from researchos.pdf_geometry import range_box
 from researchos.schemas import (
     AnswerSegmentOut,
     AskOut,
     AskRequest,
+    AskSelection,
+    AskTurn,
     AskUsageOut,
-    CitedQuestion,
     EvidenceOut,
+    ReaderQuestion,
     SummaryRequest,
     UnavailablePaperOut,
 )
@@ -49,6 +53,14 @@ class Source:
     number: int
     block: PaperBlock
     paper: Paper
+    span: tuple[int, int] | None = None
+
+    @property
+    def text(self) -> str:
+        if self.span is None:
+            return self.block.text
+        start, end = self.span
+        return self.block.text[start:end]
 
 
 def _select_papers(db: Session, project_id: uuid.UUID, ids: list[uuid.UUID] | None) -> list[Paper]:
@@ -90,7 +102,7 @@ def _readable(
     return usable, unavailable
 
 
-def build_prompt(sources: list[Source], question: str) -> str:
+def build_prompt(sources: list[Source], question: str, history: Sequence[AskTurn] = ()) -> str:
     lines = ["<documents>"]
     current: uuid.UUID | None = None
     index = 0
@@ -104,11 +116,21 @@ def build_prompt(sources: list[Source], question: str) -> str:
             lines.append(f'<document paper="{index}" title="{title}">')
         lines.append(
             f'<block n="{source.number}" paper="{index}" page="{source.block.page_no}">'
-            f"{model.xml_text(source.block.text)}</block>"
+            f"{model.xml_text(source.text)}</block>"
         )
     if current is not None:
         lines.append("</document>")
     lines.append("</documents>")
+    if history:
+        lines.append("<conversation>")
+        for turn in history:
+            lines.append(
+                "<turn>"
+                f"<previous_question>{model.xml_text(turn.question)}</previous_question>"
+                f"<previous_answer>{model.xml_text(turn.answer)}</previous_answer>"
+                "</turn>"
+            )
+        lines.append("</conversation>")
     lines.append(f"<question>{model.xml_text(question)}</question>")
     return "\n".join(lines)
 
@@ -135,7 +157,9 @@ def evidence_for(numbers: list[int], sources: dict[int, Source]) -> tuple[list[E
                 version_id=block.paper_version_id,
                 seq=block.seq,
                 page_no=block.page_no,
-                text=block.text,  # from the database, never the model's wording
+                text=source.text,
+                range=source.span,
+                range_bbox=range_box(block, source.span) if source.span else None,
             )
         )
     return evidence, dropped
@@ -174,6 +198,16 @@ def _present(
     )
 
 
+def _check_context(characters: int, limit: int) -> None:
+    if characters > limit:
+        raise ApiError(
+            422,
+            "context_too_large",
+            "the selected papers or conversation are too long; choose a smaller scope",
+            {"characters": characters, "limit": limit},
+        )
+
+
 def collect_sources(
     db: Session,
     project_id: uuid.UUID,
@@ -181,6 +215,7 @@ def collect_sources(
     paper_ids: list[uuid.UUID] | None,
     *,
     selected_version: PaperVersion | None = None,
+    history_chars: int = 0,
 ) -> tuple[list[Source], list[UnavailablePaperOut]]:
     """The numbered blocks of the papers, or the refusal when there is nothing fit to send."""
     papers = _select_papers(db, project_id, paper_ids)
@@ -207,13 +242,7 @@ def collect_sources(
             "none of the papers has parsed text to answer from",
             {"unavailable": [u.model_dump(mode="json") for u in unavailable]},
         )
-    if total > settings.model_context_chars:
-        raise ApiError(
-            422,
-            "context_too_large",
-            "the selected papers are too long to ask about at once; choose fewer papers",
-            {"characters": total, "limit": settings.model_context_chars},
-        )
+    _check_context(total + history_chars, settings.model_context_chars)
 
     blocks = db.scalars(
         select(PaperBlock)
@@ -230,6 +259,32 @@ def collect_sources(
     return sources, unavailable
 
 
+def _selected_source(
+    db: Session, project: Project, version: PaperVersion, selected: AskSelection
+) -> Source:
+    block = db.scalar(
+        select(PaperBlock)
+        .options(undefer(PaperBlock.char_boxes))
+        .where(
+            PaperBlock.id == selected.block_id,
+            PaperBlock.project_id == project.id,
+            PaperBlock.paper_version_id == version.id,
+            PaperBlock.parse_job_id == version.current_parse_job_id,
+        )
+    )
+    start, end = selected.start, selected.end
+    if (
+        block is None
+        or not 0 <= start < end <= len(block.text)
+        or not block.text[start:end].strip()
+    ):
+        raise ApiError(
+            422, "invalid_selection", "the selected text is not available in this version"
+        )
+    paper = _select_papers(db, project.id, [version.paper_id])[0]
+    return Source(1, block, paper, (start, end))
+
+
 def run_cited_question(
     db: Session,
     user: User,
@@ -240,12 +295,26 @@ def run_cited_question(
     question: str,
     kind: str,
     selected_version: PaperVersion | None = None,
+    selection: AskSelection | None = None,
+    history: Sequence[AskTurn] = (),
 ) -> AskOut:
     """Everything after the permission check, shared by questions and summaries."""
-    sources, unavailable = collect_sources(
-        db, project.id, settings, paper_ids, selected_version=selected_version
-    )
-    prompt = build_prompt(sources, question)
+    history_chars = sum(len(turn.question) + len(turn.answer) for turn in history)
+    if selection is not None and selected_version is not None:
+        source = _selected_source(db, project, selected_version, selection)
+        _check_context(len(source.text) + history_chars, settings.model_context_chars)
+        sources = [source]
+        unavailable: list[UnavailablePaperOut] = []
+    else:
+        sources, unavailable = collect_sources(
+            db,
+            project.id,
+            settings,
+            paper_ids,
+            selected_version=selected_version,
+            history_chars=history_chars,
+        )
+    prompt = build_prompt(sources, question, history)
     lookup = {source.number: source for source in sources}
 
     model.require_configured(settings)
@@ -277,7 +346,14 @@ def ask(
 ) -> AskOut:
     project, _ = require_project(db, user, project_id, "member")
     return run_cited_question(
-        db, user, project, settings, paper_ids=body.paper_ids, question=body.question, kind="ask"
+        db,
+        user,
+        project,
+        settings,
+        paper_ids=body.paper_ids,
+        question=body.question,
+        kind="ask",
+        history=body.history,
     )
 
 
@@ -286,7 +362,7 @@ def ask_version(
     project_id: uuid.UUID,
     paper_id: uuid.UUID,
     version_id: uuid.UUID,
-    body: CitedQuestion,
+    body: ReaderQuestion,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -302,6 +378,8 @@ def ask_version(
         question=body.question,
         kind="ask",
         selected_version=version,
+        selection=body.selection,
+        history=body.history,
     )
 
 

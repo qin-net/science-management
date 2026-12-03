@@ -585,8 +585,27 @@ class CitedQuestion(Strict):
         return v
 
 
-class AskRequest(CitedQuestion):
+class AskTurn(Strict):
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(max_length=2400)
+
+
+class ConversationQuestion(CitedQuestion):
+    history: list[AskTurn] = Field(default_factory=list, max_length=4)
+
+
+class AskRequest(ConversationQuestion):
     paper_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
+
+
+class AskSelection(Strict):
+    block_id: uuid.UUID
+    start: StrictInt
+    end: StrictInt
+
+
+class ReaderQuestion(ConversationQuestion):
+    selection: AskSelection | None = None
 
 
 class EvidenceOut(BaseModel):
@@ -597,6 +616,8 @@ class EvidenceOut(BaseModel):
     seq: int
     page_no: int
     text: str
+    range: tuple[int, int] | None = None
+    range_bbox: list[float] | None = None
 
 
 class AnswerSegmentOut(BaseModel):

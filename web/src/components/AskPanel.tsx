@@ -13,11 +13,24 @@ const UNAVAILABLE_REASONS: Record<string, string> = {
   no_text: "没有解析出文本",
 };
 
+type ReaderSelection = {
+  blockId: string;
+  start: number;
+  end: number;
+  pageNo: number;
+  text: string;
+};
+
+type Turn = { question: string; answer: Answer };
+type Conversation = { scope: string; turns: Turn[] };
+const MAX_HISTORY = 4;
+
 type ReaderScope = {
   paperId: string;
   versionId: string;
   versionNo: number;
   unavailable: string | null;
+  selection?: ReaderSelection;
   onLocate: (evidence: Evidence) => boolean;
 };
 
@@ -32,9 +45,32 @@ export function AskPanel({ projectId, papers, reader }: {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [focus, setFocus] = useState<ReaderSelection | undefined>();
+  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [activeTurn, setActiveTurn] = useState<number | null>(null);
+  const scope = reader
+    ? JSON.stringify([reader.versionId, focus?.blockId, focus?.start, focus?.end])
+    : JSON.stringify(readable
+        .filter((paper) => chosen.length === 0 || chosen.includes(paper.id))
+        .map((paper) => [paper.id, paper.current_version?.current_parse_job_id])
+        .sort(([a], [b]) => (a ?? "").localeCompare(b ?? "")));
+  const turns = conversation?.scope === scope ? conversation.turns : [];
+  const selectedTurn = activeTurn ?? turns.length - 1;
+  const answer = turns[selectedTurn]?.answer;
+
+  function resetConversation() {
+    setConversation(null);
+    setActiveTurn(null);
+    setError(null);
+  }
+
+  function setSelection(selection?: ReaderSelection) {
+    setFocus(selection);
+    resetConversation();
+  }
 
   function toggle(id: string) {
+    resetConversation();
     setChosen((current) =>
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     );
@@ -44,20 +80,33 @@ export function AskPanel({ projectId, papers, reader }: {
     event.preventDefault();
     setBusy(true);
     setError(null);
-    setAnswer(null);
+    const asked = question.trim();
+    const history = turns.slice(-MAX_HISTORY).map((turn) => ({
+      question: turn.question,
+      answer: Array.from(turn.answer.segments.filter((segment) => segment.supported)
+        .map((segment) => segment.text).join("\n")).slice(0, 2400).join(""),
+    }));
+    const body = { question: asked, history: history.length > 0 ? history : undefined };
     try {
       const base = `/projects/${projectId}`;
-      const answer = reader
+      const result = reader
         ? await sendJson<Answer>(
             `${base}/papers/${reader.paperId}/versions/${reader.versionId}/ask`,
             "POST",
-            { question },
+            {
+              ...body,
+              selection: focus
+                ? { block_id: focus.blockId, start: focus.start, end: focus.end }
+                : undefined,
+            },
           )
         : await sendJson<Answer>(`${base}/ask`, "POST", {
-            question,
+            ...body,
             paper_ids: chosen.length > 0 ? chosen : undefined,
           });
-      setAnswer(answer);
+      setConversation({ scope, turns: [...turns, { question: asked, answer: result }].slice(-5) });
+      setActiveTurn(null);
+      setQuestion("");
     } catch (failure) {
       setError(failure as ApiFailure);
     } finally {
@@ -70,11 +119,32 @@ export function AskPanel({ projectId, papers, reader }: {
       aria-label={reader ? "阅读助手" : "向文献提问"}>
       <h2>{reader ? `阅读助手 · v${reader.versionNo}` : "向文献提问"}</h2>
       <p className="muted small" data-testid="ask-privacy">
-        提问时，你的问题和{reader ? "正在阅读的 PDF 版本" : "所选文献"}的全部解析文本会发送给 Anthropic 的模型服务。回答由模型生成，
-        可能出错；每段回答下方的原文来自文献本身，请自己核对。
+        提问时，你的问题和{focus ? "当前选区" : reader ? "正在阅读的 PDF 版本的解析文本" : "所选文献的解析文本"}会发送给配置的 Anthropic 兼容模型服务。追问还会发送最近四轮上下文。请核对回答所附的原文。
       </p>
       {reader?.unavailable && <div className="notice info small" role="status">{reader.unavailable}</div>}
       <form className="stack" onSubmit={submit}>
+        {(reader?.selection || focus) && (
+          <div className="stack">
+            {focus && (
+              <div className="notice info small" data-testid="ask-selected-text">
+                <strong>选区 · 第 {focus.pageNo} 页</strong>
+                <span>{focus.text}</span>
+              </div>
+            )}
+            <div className="row">
+              {reader?.selection && (
+                <button type="button" disabled={busy} onClick={() => setSelection(reader.selection)}>
+                  用选区提问
+                </button>
+              )}
+              {focus && (
+                <button type="button" disabled={busy} onClick={() => setSelection()}>
+                  使用整版
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {!reader && readable.length > 0 && (
           <fieldset className="stack" style={{ border: "none", padding: 0, margin: 0 }}>
             <legend className="muted small">范围（不选则使用全部已解析的文献）</legend>
@@ -84,6 +154,7 @@ export function AskPanel({ projectId, papers, reader }: {
                   type="checkbox"
                   style={{ width: "auto" }}
                   checked={chosen.includes(paper.id)}
+                  disabled={busy}
                   onChange={() => toggle(paper.id)}
                 />
                 <span>{paper.title ?? "（标题未知）"}</span>
@@ -92,25 +163,43 @@ export function AskPanel({ projectId, papers, reader }: {
           </fieldset>
         )}
         <label>
-          问题
+          {turns.length ? "追问" : "问题"}
           <textarea
             data-testid="ask-question"
             value={question}
             maxLength={2000}
-            disabled={Boolean(reader?.unavailable)}
+            disabled={busy || Boolean(reader?.unavailable)}
             onChange={(event) => setQuestion(event.target.value)}
           />
         </label>
         <div className="row">
           <button className="primary" data-testid="ask-submit" disabled={busy || !question.trim() || Boolean(reader?.unavailable)}>
-            {busy ? "等待回答…" : "提问"}
+            {busy ? "等待回答…" : turns.length ? "继续追问" : "提问"}
           </button>
+          {turns.length > 0 && (
+            <button type="button" disabled={busy} onClick={resetConversation}>新对话</button>
+          )}
         </div>
       </form>
       {error && (
         <div data-testid="ask-error">
           <ErrorNotice error={error} />
         </div>
+      )}
+      {turns.length > 1 && (
+        <details data-testid="ask-conversation">
+          <summary>本次对话（{turns.length} 轮）</summary>
+          <ol className="list">
+            {turns.map((turn, index) => (
+              <li key={index}>
+                <button type="button" aria-pressed={index === selectedTurn}
+                  onClick={() => setActiveTurn(index)}>
+                  {turn.question}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
       {answer && <AnswerView answer={answer} projectId={projectId} onLocate={reader?.onLocate} />}
     </section>

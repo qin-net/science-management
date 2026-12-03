@@ -830,12 +830,21 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
                 versionNo: version.version_no,
                 unavailable: blocks.loading ? "正在读取此版本的解析文本。"
                   : blocks.data?.items.length ? null : "此版本暂无可用于问答的解析文本。",
+                selection: range && blocks.data?.items.some((item) => item.id === range.block.id)
+                  ? {
+                      blockId: range.block.id,
+                      start: range.start,
+                      end: range.end,
+                      pageNo: range.block.page_no,
+                      text: Array.from(range.block.text).slice(range.start, range.end).join(""),
+                    }
+                  : undefined,
                 onLocate: (evidence) => {
                   if (evidence.paper_id !== paperId || evidence.version_id !== version.id) return false;
                   const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
                   if (!target) return false;
                   setRange(null);
-                  pick(target);
+                  pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
                   return true;
                 },
               }} />
