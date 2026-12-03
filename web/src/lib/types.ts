@@ -1000,3 +1000,100 @@ export type TrendTimeline = {
   truncated: boolean;
   empty_reason: "no_papers" | "no_years" | null;
 };
+
+export type LabEmptyState = {
+  code: "corpus_too_small" | "no_papers";
+  message: string;
+  required_parsed_papers: number;
+  available_parsed_papers: number;
+};
+
+export type LabCorpus = {
+  paper_count: number;
+  parsed_paper_count: number;
+  matrix_cell_count: number;
+  papers_with_matrix: number;
+  minimum_parsed_papers: number;
+  ready: boolean;
+  truncated: boolean;
+  unavailable: {
+    paper_id: string;
+    title: string | null;
+    reason: "no_file" | "not_parsed";
+  }[];
+  empty: LabEmptyState | null;
+};
+
+export type LabPaperRef = {
+  paper_id: string;
+  title: string | null;
+  year: number | null;
+  venue: string | null;
+  parsed: boolean;
+};
+
+export type LabScore = {
+  score: number | null;
+  status: "scored" | "evidence_insufficient";
+  reason: string | null;
+  inputs: Record<string, number>;
+  rationale: string;
+};
+
+export type LabReport = {
+  status: "ok" | "insufficient_corpus";
+  generated_at: string;
+  scope: {
+    paper_count: number;
+    parsed_paper_count: number;
+    matrix_cell_count: number;
+    included_papers: number;
+    truncated: boolean;
+  };
+  directions: {
+    name: string;
+    summary: string;
+    representative_papers: (LabPaperRef & { reason: string })[];
+    evolution: {
+      paper_id: string;
+      title: string | null;
+      year: number;
+      contribution: string;
+    }[];
+  }[];
+  gaps: {
+    description: string;
+    kind: "stated_limitation" | "missing_comparison";
+    evidence: {
+      paper_id: string;
+      title: string | null;
+      quote: string;
+      page_no: number | null;
+    }[];
+  }[];
+  candidate_questions: {
+    rank: number;
+    question: string;
+    rationale: string;
+    gap_index: number | null;
+    gap_description: string | null;
+    evidence: LabPaperRef[];
+    novelty: LabScore;
+    feasibility: LabScore;
+    rank_score: number | null;
+    unknowns: string[];
+    validation_path: string;
+  }[];
+  risks: string[];
+  next_actions: string[];
+  rubric: {
+    version: string;
+    novelty_formula: string;
+    feasibility_formula: string;
+    note: string;
+  };
+  dropped_references: number;
+  empty: LabEmptyState | null;
+  model: string | null;
+  usage: { input_tokens: number | null; output_tokens: number | null } | null;
+};

@@ -8,6 +8,7 @@ import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
 import { Decisions } from "@/components/Decisions";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
+import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
 import { MultiSummaryPanel } from "@/components/MultiSummaryPanel";
@@ -568,6 +569,11 @@ export default function ProjectPage() {
                 </section>
                 <ResearchQuestions
                   key={project.data.id}
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <LabOpportunityPanel
+                  key={`lab:${project.data.id}:${notesRefresh}`}
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />

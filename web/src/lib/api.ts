@@ -64,6 +64,7 @@ const MESSAGES: Record<string, string> = {
   model_timeout: "模型回答超时，请缩小范围后再试",
   model_refused: "模型拒绝回答这个问题",
   model_bad_output: "模型返回的内容无法使用，请重试",
+  lab_unsupported_output: "模型没有给出可追溯到本项目文献的报告内容，请重试",
   model_rate_limited: "使用模型太频繁或今日额度已用完，请稍后再试",
   no_readable_papers: "所选文献都没有可用的解析文本，请先等待解析完成",
   invalid_blocks: "要翻译的文本块已不在这个版本的当前解析结果里，请刷新后重试",

@@ -190,6 +190,65 @@ def echo_suggestion(body: dict) -> ModelReply:
     return message_reply(
         text=json.dumps({"suggestion": f"{text}{mark}", "notes": ["保留引用标记"]})
     )
+def lab_reply(body: dict) -> ModelReply:
+    """A grounded opportunity report built from the papers the prompt actually names."""
+    content = body["messages"][0]["content"]
+    root = ET.fromstring(f"<root>{content}</root>")
+    papers = [paper for paper in root.iter("paper") if paper.get("id")]
+    ids = [paper.get("id") for paper in papers]
+    years: dict[str, int] = {}
+    for paper in papers:
+        raw = paper.get("year") or ""
+        if raw.isdigit():
+            years[paper.get("id")] = int(raw)
+    excerpts = [element.text or "" for element in root.iter("excerpt")]
+    quote = next(
+        ("Marker text 1" for text in excerpts if "Marker text" in text),
+        excerpts[0].strip().splitlines()[0].strip() if excerpts else "",
+    )
+    if not ids:
+        ids = ["00000000-0000-0000-0000-000000000000"]
+    evolution = [
+        {
+            "paper_id": paper_id,
+            "year": years.get(paper_id, 2020),
+            "contribution": f"关于方向的一项真实工作（{index + 1}）。",
+        }
+        for index, paper_id in enumerate(ids[:2])
+    ]
+    payload = {
+        "directions": [
+            {
+                "name": "小样本条件下的方法比较",
+                "summary": "项目文献围绕可核对的原文片段讨论方法比较，仍需人工归纳。",
+                "paper_ids": ids[:2],
+                "reasons": [
+                    {"paper_id": ids[0], "reason": "该文提供了可定位到原文的代表工作。"}
+                ],
+                "evolution": evolution,
+            }
+        ],
+        "gaps": [
+            {
+                "description": "现有文献没有报告同一数据划分下的对照结果。",
+                "kind": "missing_comparison",
+                "evidence": [{"paper_id": ids[0], "quote": quote}],
+            }
+        ],
+        "questions": [
+            {
+                "question": "在统一数据划分下，两种方法能否缩小已报告的差距？",
+                "rationale": "空白来自矩阵中缺少同条件比较。",
+                "gap_index": 0,
+                "evidence_paper_ids": ids[:2],
+                "unknowns": ["缺少统一的评价脚本"],
+                "validation_path": "固定数据划分与随机种子，复现两种方法并比较区间。",
+            }
+        ],
+        "risks": ["语料较小，结论需专家复核。"],
+        "next_actions": ["补齐同条件实验并核对原文。"],
+    }
+    return message_reply(text=json.dumps(payload))
 
 
 def apply_model_mode(model: FakeModel, mode: str) -> None:
@@ -420,6 +479,8 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         )
     elif mode == "experiment_design":
         model.responder = experiment_design_reply
+    elif mode == "lab":
+        model.responder = lab_reply
     elif mode == "motivation_empty":
         model.default = message_reply(
             text=json.dumps({"author_statements": [], "interpretations": []})
