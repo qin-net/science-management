@@ -1092,7 +1092,7 @@ class LimitationsOut(BaseModel):
     warnings: list[str]
     prompt_version: int
     model: str
-    model_config: str
+    model_settings: str
     generated_at: datetime
     cached: bool
     usage: AskUsageOut

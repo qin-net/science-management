@@ -302,7 +302,7 @@ def test_l8_cache_is_per_version_and_prompt_and_refresh_bypasses_it(owner, model
     another = analyse(owner, project, paper)
     assert another.headers["X-Limitations-Cache"] == "miss"
     assert another.json()["author_stated"][0]["text"] == "Another model."
-    assert another.json()["model_config"] == "model-for-isolation-test"
+    assert another.json()["model_settings"] == "model-for-isolation-test"
     assert model_api.calls[-1].body["model"] == "model-for-isolation-test"
 
 
@@ -365,7 +365,7 @@ def test_l9_version_fingerprint_prompt_and_model_are_recorded(owner, model_api):
     assert data["version_no"] == 1
     assert data["prompt_version"] == PROMPT_VERSION
     assert data["model"] == "claude-sonnet-5-5"
-    assert data["model_config"] == "claude-sonnet-5-5"
+    assert data["model_settings"] == "claude-sonnet-5-5"
     assert data["generated_at"]
     assert data["usage"] == {"input_tokens": 17, "output_tokens": 4}
 

@@ -194,7 +194,7 @@ export function LimitationsPanel({
           </p>
           <p className="muted small" data-testid="limitations-meta">
             版本 v{result.version_no} · 解析指纹 {result.parse_fingerprint.slice(0, 12)}… · 提示 v
-            {result.prompt_version} · 模型 {result.model_config}
+            {result.prompt_version} · 模型 {result.model_settings}
             {result.generated_at &&
               ` · 生成于 ${new Date(result.generated_at).toLocaleString()}`}
           </p>

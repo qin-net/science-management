@@ -243,7 +243,7 @@ def _present(
         ),
         prompt_version=PROMPT_VERSION,
         model=result.model,
-        model_config=settings.model_name,
+        model_settings=settings.model_name,
         generated_at=generated_at,
         cached=cached,
         usage=AskUsageOut(

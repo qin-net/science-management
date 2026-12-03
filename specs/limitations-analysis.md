@@ -142,7 +142,7 @@
   "warnings": [],
   "prompt_version": 1,
   "model": "claude-sonnet-5-5",
-  "model_config": "claude-sonnet-5-5",
+  "model_settings": "claude-sonnet-5-5",
   "generated_at": "2026-12-03T00:00:00Z",
   "cached": false,
   "usage": { "input_tokens": 1, "output_tokens": 1 }
@@ -174,7 +174,7 @@
 | L6 | 模型推断与作者陈述分属两个数组、互不混入；推断无引文但有有效块时保留；推断无有效块时舍弃并计入 `dropped_inferred`；推断引文对不上时只省略引文并写警告 |
 | L7 | 两组都为空时 200，两个 not_found 标记为真；空白条目跳过；模型回复不合结构时 502 `model_bad_output` |
 | L8 | 同一版本再次请求命中缓存（不再调用模型，`cached=true`，同 `generated_at`）；换版或重新解析后未命中，版本/指纹/覆盖说明随之变化；`refresh=true` 绕过缓存 |
-| L9 | 响应包含 `version_id`、`version_no`、`parse_fingerprint`、`prompt_version`、`model_config`、`model`、`generated_at`；发送的系统提示与 schema 要求与本文档一致 |
+| L9 | 响应包含 `version_id`、`version_no`、`parse_fingerprint`、`prompt_version`、`model_settings`、`model`、`generated_at`；发送的系统提示与 schema 要求与本文档一致 |
 | L10 | 每次调用一行台账且失败记 `failed`；无密钥 503，不发送；与问答共用额度 |
 | B1 | 浏览器：两组分开显示，作者陈述带逐字引文，AI 推断有显式「不是作者原话」说明；警告与未找到状态可见 |
 | B2 | 浏览器：点击作者引文跳回对应文本块/页，选中该块 |

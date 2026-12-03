@@ -524,7 +524,7 @@ export type Limitations = {
   warnings: string[];
   prompt_version: number;
   model: string;
-  model_config: string;
+  model_settings: string;
   generated_at: string;
   cached: boolean;
   usage: { input_tokens: number | null; output_tokens: number | null };
