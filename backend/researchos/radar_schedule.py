@@ -74,8 +74,10 @@ def subscription_view(row: RadarSubscription | None) -> dict | None:
         "enabled": row.next_run_at is not None,
         "timezone": row.timezone,
         "minute_of_day": row.minute_of_day,
-        "next_run_at": row.next_run_at,
-        "last_scheduled_at": row.last_scheduled_at,
+        "next_run_at": row.next_run_at.astimezone(UTC) if row.next_run_at is not None else None,
+        "last_scheduled_at": (
+            row.last_scheduled_at.astimezone(UTC) if row.last_scheduled_at is not None else None
+        ),
         "last_state": row.last_state,
     }
 
