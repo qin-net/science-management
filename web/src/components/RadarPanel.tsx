@@ -27,9 +27,114 @@ type Snapshot = {
   sources: Partial<Record<SourceName, Pick<SourceReport, "status" | "count" | "cached" | "fetched_at">>>;
   results: Paper[];
   diff: { baseline_at: string; added: Paper[]; removed: Paper[] } | null;
+  schedule?: { at: string };
 };
 
-type Watch = { id: string; scope: Snapshot["scope"]; latest: Pick<Snapshot, "id" | "complete" | "created_at"> | null };
+type Zone = "UTC" | "Asia/Shanghai";
+const RUN_STATUS = {
+  running: "采样中",
+  complete: "采样完整",
+  incomplete: "来源不完整",
+  rate_limited: "搜索额度已用完",
+  failed: "采样失败",
+  skipped: "已取消或无权采样",
+  outcome_unknown: "结果未知，未重复采样",
+};
+type Subscription = {
+  enabled: boolean;
+  timezone: Zone;
+  minute_of_day: number;
+  next_run_at: string | null;
+  last_scheduled_at: string | null;
+  last_state: keyof typeof RUN_STATUS | null;
+};
+type Watch = {
+  id: string;
+  scope: Snapshot["scope"];
+  latest: Pick<Snapshot, "id" | "complete" | "created_at"> | null;
+  subscription: Subscription | null;
+};
+
+function localTime(minute: number) {
+  return [Math.floor(minute / 60), minute % 60].map((value) => String(value).padStart(2, "0")).join(":");
+}
+
+function SubscriptionControls({ watch, endpoint, canWrite, reload }: {
+  watch: Watch; endpoint: string; canWrite: boolean; reload: () => Promise<void>;
+}) {
+  const { subscription } = watch;
+  const [editing, setEditing] = useState(false);
+  const [timezone, setTimezone] = useState<Zone>("Asia/Shanghai");
+  const [time, setTime] = useState("09:00");
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+
+  function open() {
+    setTimezone(subscription?.timezone ?? "Asia/Shanghai");
+    setTime(localTime(subscription?.minute_of_day ?? 540));
+    setConsent(false);
+    setError(null);
+    setEditing(true);
+  }
+
+  async function save(enabled: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      const [hour, minute] = time.split(":").map(Number);
+      await sendJson(endpoint, "PUT", {
+        enabled,
+        timezone: enabled ? timezone : subscription?.timezone ?? timezone,
+        minute_of_day: enabled ? hour * 60 + minute : subscription?.minute_of_day ?? 540,
+        allow_public_search: enabled && consent,
+      });
+      await reload();
+      setEditing(false);
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="stack">
+    {subscription && <p>
+      {subscription.enabled
+        ? `每日 ${localTime(subscription.minute_of_day)}（${subscription.timezone === "UTC" ? "UTC" : "北京时间"}）`
+        : "每日采样已暂停"}
+      {subscription.next_run_at && ` · 下次 ${formatTime(subscription.next_run_at)}`}
+      {subscription.last_state && ` · 上次定时采样：${RUN_STATUS[subscription.last_state]}`}
+    </p>}
+    {canWrite && (editing ? <form className="stack" onSubmit={(event) => {
+      event.preventDefault();
+      void save(true);
+    }}>
+      <div className="row">
+        <label>采样时区<select value={timezone} onChange={(event) => setTimezone(event.target.value as Zone)}>
+          <option value="Asia/Shanghai">北京时间</option><option value="UTC">UTC</option>
+        </select></label>
+        <label>每日采样时间<input type="time" required value={time}
+          onChange={(event) => setTime(event.target.value)} /></label>
+      </div>
+      <label><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+        确认此范围的关键词可以发送给所选公开来源
+      </label>
+      <div className="row">
+        <button type="submit" disabled={busy || !consent}>保存每日采样</button>
+        <button type="button" disabled={busy} onClick={() => setEditing(false)}>取消设置</button>
+      </div>
+    </form> : <div className="row">
+      <button type="button" disabled={busy} onClick={open}>
+        {subscription?.enabled ? "调整每日采样" : subscription ? "恢复每日采样" : "启用每日采样"}
+      </button>
+      {subscription?.enabled && <button type="button" disabled={busy} onClick={() => void save(false)}>
+        暂停每日采样
+      </button>}
+    </div>)}
+    {error && <ErrorNotice error={error} />}
+  </div>;
+}
 
 function Papers({ rows }: { rows: Paper[] }) {
   if (!rows.length) return <p>无。</p>;
@@ -95,6 +200,9 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
   return <section id="literature-radar" className="panel stack" aria-label="文献雷达">
     <h2>文献雷达</h2>
     <p>同一检索范围下比较两次完整采样；移出仅表示不在本次返回窗口。</p>
+    <button type="button" onClick={() => void Promise.all([snapshots.reload(), watches.reload()])}>
+      刷新雷达
+    </button>
     {canWrite && <form className="stack" onSubmit={capture}>
       <label>雷达关键词<input required maxLength={300} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
       <fieldset><legend>雷达来源</legend>{NAMES.map((name) => <label key={name}>
@@ -123,6 +231,8 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
         <button type="button" disabled={busy} onClick={() => useScope(watch.scope)}>加载追踪范围</button>
         <button type="button" disabled={busy} onClick={() => void perform("delete", watch.id)}>取消追踪</button>
       </>}
+      <SubscriptionControls watch={watch} endpoint={`${url}/watches/${watch.id}/subscription`}
+        canWrite={canWrite} reload={watches.reload} />
     </li>)}</ul>}
     {snapshots.loading && <Loading />}
     {snapshots.error && <ErrorNotice error={snapshots.error} onRetry={snapshots.reload} />}
@@ -134,7 +244,9 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
           {formatTime(item.created_at)} · {item.scope.query} · {item.complete ? "完整" : "不完整"}
         </option>)}
       </select></label>
-      <p>查询「{current.scope.query}」 · 年份 {current.scope.year_from ?? "不限"} 至 {current.scope.year_to ?? "不限"} · 每源最多 {current.scope.limit} 条</p>
+      <p>查询「{current.scope.query}」 · 年份 {current.scope.year_from ?? "不限"} 至 {current.scope.year_to ?? "不限"} · 每源最多 {current.scope.limit} 条
+        {current.schedule && ` · 定时采样（计划 ${formatTime(current.schedule.at)}）`}
+      </p>
       <ul>{current.scope.sources.map((name) => {
         const source = current.sources[name];
         return <li key={name}>{SOURCES[name]} · {source?.status === "ok" ? "成功" : source?.status ?? "无报告"} · {source?.count ?? 0} 条

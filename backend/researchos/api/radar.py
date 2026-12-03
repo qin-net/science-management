@@ -4,19 +4,22 @@ import hashlib
 import json
 import uuid
 from datetime import UTC
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
-from sqlalchemy import delete, func, select
+from pydantic import Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from researchos import radar_schedule
 from researchos.api.literature import _validated
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.literature import service
-from researchos.literature.ids import arxiv_id_from_doi, normalize_arxiv_id, normalize_doi, safe_url
-from researchos.models import Project, RadarSnapshot, RadarWatch, User
-from researchos.schemas import SearchIn
+from researchos.models import Project, RadarSnapshot, RadarSubscription, RadarWatch, User
+from researchos.radar_snapshots import persist_snapshot
+from researchos.schemas import SearchIn, Strict
 from researchos.security import (
     current_user,
     require_project,
@@ -26,34 +29,6 @@ from researchos.security import (
 
 router = APIRouter(prefix="/projects/{project_id}/radar", tags=["radar"])
 home_router = APIRouter(prefix="/workspaces/{workspace_id}/radar", tags=["radar"])
-MAX_HISTORY = 100
-
-
-def _project_results(rows: list[dict]) -> list[dict]:
-    results = []
-    for row in rows:
-        doi = normalize_doi(row["doi"])
-        arxiv = normalize_arxiv_id(row["arxiv_id"]) or arxiv_id_from_doi(doi)
-        results.append(
-            {
-                "title": (row["title"] or "").replace("\x00", "")[:500] or None,
-                "year": row["year"],
-                "doi": doi,
-                "arxiv_id": arxiv,
-                "sources": row["sources"],
-                "url": safe_url(row["landing_url"]),
-            }
-        )
-    return results
-
-
-def _keys(row: dict) -> set[tuple[str, str]]:
-    return {(name, row[name]) for name in ("doi", "arxiv_id") if row[name]}
-
-
-def _unmatched(rows: list[dict], other: list[dict]) -> list[dict]:
-    identities = {key for row in other for key in _keys(row)}
-    return [row for row in rows if (keys := _keys(row)) and not keys & identities]
 
 
 def _serialize(row: RadarSnapshot) -> dict:
@@ -104,47 +79,8 @@ def capture_radar(
     settings = get_settings()
     service.charge_user(db, user.id, scope["sources"], settings.search_user_per_minute)
     report = service.search(db, settings, project_id, scope)
-    require_writable_project(db, user, project_id)
-    project = db.get_one(Project, project_id, with_for_update=True, populate_existing=True)
-    if project.status != "active":
-        raise ApiError(409, "project_archived", "archived projects are read-only")
-    sources = {
-        source: {name: info.get(name) for name in ("status", "cached", "fetched_at", "count")}
-        for source, info in report["sources"].items()
-    }
-    complete = all(sources.get(source, {}).get("status") == "ok" for source in scope["sources"])
-    results = _project_results(report["results"])
-    ordered = (
-        select(RadarSnapshot)
-        .where(RadarSnapshot.project_id == project_id)
-        .order_by(RadarSnapshot.created_at.desc(), RadarSnapshot.id.desc())
-    )
-    diff = None
-    if complete:
-        previous = db.scalar(
-            ordered.where(
-                RadarSnapshot.scope_key == scope_key, RadarSnapshot.complete.is_(True)
-            ).limit(1)
-        )
-        if previous is not None:
-            earlier = previous.payload["results"]
-            diff = {
-                "baseline_id": str(previous.id),
-                "baseline_at": previous.created_at.astimezone(UTC).isoformat(),
-                "added": _unmatched(results, earlier),
-                "removed": _unmatched(earlier, results),
-            }
-    row = RadarSnapshot(
-        project_id=project_id,
-        created_by=user.id,
-        scope_key=scope_key,
-        complete=complete,
-        payload={"scope": scope, "sources": sources, "results": results, "diff": diff},
-    )
-    db.add(row)
-    db.flush()
-    overflow = ordered.with_only_columns(RadarSnapshot.id).offset(MAX_HISTORY)
-    db.execute(delete(RadarSnapshot).where(RadarSnapshot.id.in_(overflow)))
+    _lock_active_project(db, user, project_id)
+    row = persist_snapshot(db, project_id, user.id, scope, scope_key, report)
     result = _serialize(row)
     db.commit()
     response.headers["Cache-Control"] = "private, no-store"
@@ -158,8 +94,15 @@ def _watch_query(project_id: uuid.UUID):
     return select(RadarWatch).where(RadarWatch.project_id == project_id)
 
 
-def _watch_view(row: RadarWatch, latest: dict | None = None) -> dict:
-    return {"id": row.id, "scope": row.scope, "latest": latest}
+def _watch_view(
+    row: RadarWatch, latest: dict | None = None, subscription: RadarSubscription | None = None
+) -> dict:
+    return {
+        "id": row.id,
+        "scope": row.scope,
+        "latest": latest,
+        "subscription": radar_schedule.subscription_view(subscription),
+    }
 
 
 def _lock_active_project(db: Session, user: User, project_id: uuid.UUID) -> None:
@@ -184,7 +127,16 @@ def list_watches(
         )
     )
     recent: dict[str, dict] = {}
+    subscriptions = {}
     if rows:
+        subscriptions = {
+            row.watch_id: row
+            for row in db.scalars(
+                select(RadarSubscription).where(
+                    RadarSubscription.watch_id.in_([w.id for w in rows])
+                )
+            )
+        }
         snapshots = db.execute(
             select(
                 RadarSnapshot.scope_key,
@@ -200,7 +152,10 @@ def list_watches(
                 scope_key,
                 {"id": ident, "complete": complete, "created_at": created.astimezone(UTC)},
             )
-    return [_watch_view(row, recent.get(row.scope_key)) for row in rows]
+    return [
+        _watch_view(row, recent.get(row.scope_key), subscriptions.get(row.id))
+        for row in rows
+    ]
 
 
 @router.post("/watches")
@@ -229,7 +184,40 @@ def save_watch(
         row = RadarWatch(project_id=project_id, scope=scope, scope_key=key)
         db.add(row)
         db.commit()
-    return _watch_view(row)
+    return _watch_view(row, subscription=db.get(RadarSubscription, row.id))
+
+
+class SubscriptionInput(Strict):
+    enabled: bool = Field(strict=True)
+    timezone: Literal["UTC", "Asia/Shanghai"]
+    minute_of_day: int = Field(strict=True, ge=0, le=1439)
+    allow_public_search: bool = Field(default=False, strict=True)
+
+
+@router.put("/watches/{watch_id}/subscription")
+def update_subscription(
+    project_id: uuid.UUID,
+    watch_id: uuid.UUID,
+    payload: SubscriptionInput,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict | None:
+    _lock_active_project(db, user, project_id)
+    if db.scalar(_watch_query(project_id).where(RadarWatch.id == watch_id)) is None:
+        raise not_found("radar watch")
+    if payload.enabled and not payload.allow_public_search:
+        raise ApiError(
+            422,
+            "radar_public_search_consent",
+            "confirm that this scope can be sent to public sources",
+        )
+    row = radar_schedule.configure(
+        db, watch_id, user.id, enabled=payload.enabled,
+        timezone=payload.timezone, minute_of_day=payload.minute_of_day,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return radar_schedule.subscription_view(row)
 
 
 @router.delete("/watches/{watch_id}", status_code=204)
@@ -284,6 +272,7 @@ def workspace_radar(
             "complete": row.complete,
             "scope": row.payload["scope"],
             "sources": row.payload["sources"],
+            "schedule": row.payload.get("schedule"),
             "changes": {"added": len(diff["added"]), "removed": len(diff["removed"])}
             if (diff := row.payload["diff"]) is not None
             else None,

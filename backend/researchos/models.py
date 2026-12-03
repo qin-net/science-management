@@ -976,6 +976,28 @@ class RadarWatch(Base):
     scope: Mapped[dict] = mapped_column(JSONB)
 
 
+class RadarSubscription(Base):
+    __tablename__ = "radar_subscriptions"
+    __table_args__ = (
+        CheckConstraint("minute_of_day between 0 and 1439", name="ck_radar_subscription_minute"),
+        CheckConstraint("timezone in ('UTC','Asia/Shanghai')", name="ck_radar_subscription_zone"),
+        Index("ix_radar_subscription_due", "next_run_at"),
+        Index("ix_radar_subscription_lease", "lease_until"),
+    )
+
+    watch_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("radar_watches.id", ondelete="CASCADE"), primary_key=True
+    )
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    timezone: Mapped[str] = mapped_column(String(16))
+    minute_of_day: Mapped[int] = mapped_column(Integer)
+    generation: Mapped[int] = mapped_column(Integer, default=1)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_state: Mapped[str | None] = mapped_column(String(16))
+
+
 class ExperimentRun(Base):
     __tablename__ = "experiment_runs"
     __table_args__ = (
