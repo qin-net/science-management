@@ -42,7 +42,7 @@ python scripts/spec_graph.py --node read.summary-contract
 | `radar.schedule-contract` | 雷达定时订阅、通知与失败策略 | `specs/radar-schedule-contract.md` |
 | `lab.runner-contract` | 固定实验复跑的输入、隔离、预算和验收 | `specs/lab-runner-contract.md` |
 
-临时服务器只有约 400 MiB 可用内存，1 GiB 交换空间已用约 956 MiB。工作分支可在服务器准备，但并行编辑会话在各自客户端运行。服务器单通道验收须在资源缓解后进行。
+并行编辑会话使用本地独立工作树。测试在临时服务器的候选工作树上运行。服务器约有 400 MiB 常态可用内存；远端验收使用单一维护窗口、已核对的暂停名单、自动恢复和进程资源限额。工作树按候选 SHA 安装锁定依赖，测试数据库和端口保持隔离。
 
 具备独立 Linux 或 CI 执行环境可加 `042.verify`。具备专用测试 PostgreSQL 可加 `proj.timeline-regression` 或 `eng.pytest-isolation`。三项在同一排他域中都占用 pytest 测试实例，图默认每次选择一项。042 已在当前 Git 历史实现，复验结果须对应候选 SHA。分配独立实例或独立 CI 容器后，由协调会话按实际资源隔离边界更新图。
 

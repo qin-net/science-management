@@ -8,6 +8,8 @@
 
 验收：构造无任务、取消任务、归档、已完成但仍列有前置、跨工作区和过期授权的数据。验证计数及进度分母。解析、标记读过和保存笔记分别触发对应计数，换版前后不重复计当前覆盖。按后端聚合、阅读标记、首页面板和 E2E 切分。
 
+候选 `f998bbf` 在远端专用库跑过新增任务进度和前置等待用例，联合回归为 55 项通过。阅读覆盖的主动标记和浏览器验证留在各自节点。
+
 ## 活跃项目任务进度
 
 `GET /api/v1/workspaces/{id}/overview` 添加 UTC 统计时间 `task_progress_at` 和每个项目的 `progress`，原有任务计数继续返回。活跃项目的 `progress` 包含 `completed_tasks`、`eligible_tasks`、`percent`、`waiting_tasks`、`overdue_tasks`、`empty_reason`。百分比向下取整。没有任务或任务均已取消时，`percent` 为空，原因分别为 `no_tasks`、`all_cancelled`。归档项目的 `progress` 为空，其原有历史计数仍可阅读。

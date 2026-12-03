@@ -28,4 +28,6 @@
 
 已接通 0037 迁移、里程碑版本 API、任务图和历史活动链接，React Flow 固定为 13.0.0。Ruff、需求映射和补丁检查通过。已加入 API 与 Chromium 回归用例，隔离数据库迁移往返、前端构建和浏览器实跑留待验收窗口。当前需求映射仍记录为进行中。
 
-协调复验在交接提交 `3e53be5` 上发现 React Flow 13 的节点变化回调返回可迭代的 `NodeChangeset`。修复节点选择处理后，本地 `npm --prefix web run typecheck` 和 `npm --prefix web run build` 均通过。隔离库迁移往返和浏览器验收待执行。
+协调复验在交接提交 `3e53be5` 上发现 React Flow 13 的节点变化回调返回可迭代的 `NodeChangeset`。修复节点选择处理后，本地 `npm --prefix web run typecheck` 和 `npm --prefix web run build` 均通过。
+
+远端候选 `1d71f7c` 在独立 PostgreSQL/pgvector 运行 64 项后端用例，覆盖里程碑、任务前置、看板、首页和迁移漂移。测试库执行降至 0036、升级到 head 与 `alembic check` 均通过。维护窗口退出码 0，暂停的应用容器已恢复。Chromium 交互仍待验收。

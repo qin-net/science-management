@@ -27,3 +27,7 @@
 先添加 `backend/tests/fixtures/analysis_eval.json` 和 `backend/tests/test_analysis_eval.py`。复用 `tests/test_literature_analysis.py` 的样例创建和出站捕获能力，跑新旧两套用例。离线测试使用独立测试库和回环服务。真实对照只使用经过确认可外发的公开或合成材料，保留实际结果与缺口。
 
 契约验收包括功能映射、A1–A8 与现有 Spec 037 边界核对、调度清单检查。运行证据随实现节点追加。
+
+## 远端证据
+
+候选 `f998bbf` 在专用 PostgreSQL、回环假模型和假 Crossref 上跑过 A1–A8 的 12 个回放实例。和原文献 Agent、首页以及迁移漂移用例一起为 55 项通过。真实模型对照仍按独立节点执行。

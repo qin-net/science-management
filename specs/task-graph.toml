@@ -278,17 +278,13 @@ acceptance = "准备有许可的桌面验收和 TeX 工具链，记录同一份�
 
 [[node]]
 id = "analysis.eval-fixtures"
-title = "编写文献 Agent 评测样例"
-status = "queued"
-kind = "test"
+title = "已验收的文献 Agent 离线评测样例"
+status = "baseline"
+kind = "baseline"
 depends_on = ["analysis.eval-contract"]
 requirements = ["LIT-09"]
-priority = 1
-touches = ["backend/tests/fixtures/analysis_eval.json", "backend/tests/test_analysis_eval.py"]
-resources = ["pytest:shared-postgres"]
-needs = []
-acceptance = "固定含反例的评测集，离线可重放并独立核查工具、证据和失败路径。"
-verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_analysis_eval.py", "tests/test_literature_analysis.py"] }]
+specs = ["037"]
+evidence = "specs/analysis-eval-contract.md"
 
 [[node]]
 id = "home.task-progress"
@@ -298,11 +294,11 @@ kind = "impl"
 depends_on = ["home.metrics-contract"]
 requirements = ["HOME-01"]
 priority = 0
-touches = ["backend/researchos/api/overview.py", "backend/researchos/schemas.py", "backend/tests/test_overview.py"]
+touches = ["backend/researchos/api/overview.py", "backend/researchos/schemas.py", "backend/tests/test_overview.py", "specs/home-metrics-contract.md", "web/e2e/overview.spec.ts", "web/src/app/page.tsx", "web/src/components/Overview.module.css", "web/src/components/Overview.tsx", "web/src/lib/types.ts"]
 resources = ["pytest:shared-postgres"]
 needs = ["isolated-postgres"]
 acceptance = "用现有任务状态实现可见项目的分母、完成数、未满足前置数和逾期数；验证空项目、取消、归档、跨工作区和权限撤销。"
-verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_overview.py"] }]
+verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_overview.py"] }, { cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "overview.spec.ts"] }]
 
 [[node]]
 id = "delivery.gantt-snapshot"
