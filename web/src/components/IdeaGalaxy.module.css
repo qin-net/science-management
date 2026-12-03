@@ -1,0 +1,197 @@
+.flow {
+  min-width: 0;
+  height: clamp(22rem, 56vh, 38rem);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0b1220;
+}
+
+.flow :global(.react-flow__node-default) {
+  width: 232px;
+  min-height: 58px;
+  padding: 0;
+  border: 1px solid #466071;
+  border-radius: 7px;
+  color: var(--text);
+  background: #172637;
+  text-align: left;
+}
+
+.flow .problem {
+  border-color: #d3a45f;
+  background: #2a2418;
+}
+.flow .hypothesis {
+  border-color: #8b5cf6;
+  background: #211b33;
+}
+.flow .method {
+  border-color: #62c9cf;
+  background: #142a2c;
+}
+.flow .technology {
+  border-color: #6f8faf;
+  background: #17222d;
+}
+
+.flow :global(.react-flow__node.selected),
+.flow :global(.react-flow__node:focus-visible) {
+  outline: 2px solid #d0e4ff;
+  outline-offset: 3px;
+}
+
+.flow :global(.react-flow__handle) {
+  pointer-events: none;
+  opacity: 0;
+}
+
+.card {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.card:hover {
+  background: rgba(208, 228, 255, 0.08);
+}
+
+.card span {
+  color: #b0c7dc;
+  font-size: 11px;
+}
+
+.card strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.card em {
+  color: #8ea7bd;
+  font-size: 10px;
+  font-style: normal;
+}
+
+.tableWrap {
+  display: grid;
+  gap: 1rem;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table caption {
+  padding-bottom: 0.35rem;
+  text-align: left;
+}
+
+.table th,
+.table td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  color: #b9cde0;
+  font-weight: 600;
+}
+
+.table button {
+  padding: 0;
+  border: 0;
+  color: var(--accent, #8fbcff);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.details {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #101a26;
+}
+
+.details h3,
+.details h4 {
+  margin: 0;
+}
+
+.claim {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.refs,
+.evidence {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.refs li {
+  overflow-wrap: anywhere;
+}
+
+.objectType {
+  margin-left: 0.35rem;
+  color: #7f97ad;
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+}
+
+.evidence blockquote,
+.quote {
+  margin: 0.25rem 0;
+  padding: 0.35rem 0.6rem;
+  border-left: 3px solid #62c9cf;
+  color: #dce8f3;
+  background: #16232f;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.expansion {
+  display: grid;
+  gap: 0.4rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--line);
+}
+
+.expansion ul {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.expansion button {
+  padding: 0;
+  border: 0;
+  color: var(--accent, #8fbcff);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}

@@ -83,6 +83,7 @@
 | [reading-mindmap.md](./reading-mindmap.md) | P1：按章节或页码生成的文献结构思维导图（READ-16） |
 | [limitations-analysis.md](./limitations-analysis.md) | P1：单篇文献的局限与潜在方向，作者陈述与 AI 推断分组（READ-15） |
 | [submission-deadline.md](./submission-deadline.md) | P1 投稿目标与首页下一次投稿倒计时（HOME-11） |
+| [idea-galaxy.md](./idea-galaxy.md) | P3 项目内技术/问题/方法组合/假设图谱，可展开且有来源（EXTRA-05） |
 | [research-capability-profile.md](./research-capability-profile.md) | P3 首页科研能力画像：可解释维度、样本口径与数据不足状态（HOME-12） |
 | [research-dna.md](./research-dna.md) | P3 Research DNA：七个解释性维度、固定公式与上限、证据回查与仅响应自评（EXTRA-04） |
 | [daily-report.md](./daily-report.md) | P1 AI 科研日报：按事件生成并校验来源（HOME-02） |

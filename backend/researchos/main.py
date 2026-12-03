@@ -24,6 +24,7 @@ from researchos.api import (
     formula,
     glossary,
     health,
+    idea_galaxy,
     limitations,
     lab,
     literature,
@@ -157,6 +158,7 @@ def create_app() -> FastAPI:
         translations,
         memories,
         agent_executions,
+        idea_galaxy,
         time_machine,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])

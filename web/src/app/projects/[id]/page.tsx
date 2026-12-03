@@ -18,6 +18,7 @@ import { Notes } from "@/components/Notes";
 import { ExperimentRuns } from "@/components/ExperimentRuns";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
+import { IdeaGalaxy } from "@/components/IdeaGalaxy";
 import { Meetings } from "@/components/Meetings";
 import { ProjectAnalytics } from "@/components/ProjectAnalytics";
 import { ProjectMaterials } from "@/components/ProjectMaterials";
@@ -593,6 +594,7 @@ export default function ProjectPage() {
                 {workspace && <Members workspace={workspace} />}
               </div>
             </div>
+            <IdeaGalaxy key={`galaxy:${project.data.id}`} projectId={project.data.id} />
             <ExperimentRuns
               key={`experiment:${project.data.id}`}
               projectId={project.data.id}
