@@ -308,6 +308,13 @@ def test_snapshot_reports_paper_version_and_milestone_at_the_event(owner: Accoun
 
     events = project_events(owner, project)
     imported = next(e for e in events if e["event_type"] == "paper.imported")
+    now = datetime.now(UTC)
+    listed = tm(
+        owner, now - timedelta(hours=1), now + timedelta(hours=1),
+        kind="paper", project_id=project,
+    ).json()["items"]
+    imported_row = next(item for item in listed if item["id"] == imported["id"])
+    assert imported_row["object_route"] == f"/projects/{project}/papers/{paper['id']}"
     published = next(
         e for e in events if e["event_type"] == "milestone.created"
         and e["object_id"] == milestone_id

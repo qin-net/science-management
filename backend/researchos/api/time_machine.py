@@ -136,29 +136,20 @@ def _decode_cursor(value: str) -> tuple[datetime, uuid.UUID]:
         raise ApiError(422, "invalid_cursor", "the cursor is not valid") from None
 
 
-def _routes(
+def _version_papers(
     db: Session, events: list[ResearchEvent]
-) -> tuple[dict[uuid.UUID, uuid.UUID], dict[uuid.UUID, uuid.UUID]]:
-    """Paper id for each paper-version event, and project id for each paper event."""
+) -> dict[uuid.UUID, uuid.UUID]:
+    """Map each referenced PDF version id to its paper id in one query."""
     version_ids = {e.object_id for e in events if e.object_type == "paper_version"}
-    version_paper: dict[uuid.UUID, uuid.UUID] = {}
-    if version_ids:
-        version_paper = dict(
-            db.execute(
-                select(PaperVersion.id, PaperVersion.paper_id).where(
-                    PaperVersion.id.in_(version_ids)
-                )
-            ).all()
-        )
-    paper_ids = {e.object_id for e in events if e.object_type == "paper"} | set(
-        version_paper.values()
+    if not version_ids:
+        return {}
+    return dict(
+        db.execute(
+            select(PaperVersion.id, PaperVersion.paper_id).where(
+                PaperVersion.id.in_(version_ids)
+            )
+        ).all()
     )
-    paper_project: dict[uuid.UUID, uuid.UUID] = {}
-    if paper_ids:
-        paper_project = dict(
-            db.execute(select(Paper.id, Paper.project_id).where(Paper.id.in_(paper_ids))).all()
-        )
-    return version_paper, paper_project
 
 
 def _route(
@@ -252,7 +243,7 @@ def list_events(
     page = rows[:limit]
     has_more = len(rows) > limit
     events = [row[0] for row in page]
-    version_paper, paper_project = _routes(db, events)
+    version_paper = _version_papers(db, events)
     items = [
         TimeMachineEvent(
             id=event.id,
@@ -271,7 +262,7 @@ def list_events(
                 paper_id=(
                     version_paper.get(event.object_id)
                     if event.object_type == "paper_version"
-                    else paper_project.get(event.object_id)
+                    else None
                 ),
             ),
             payload=event.payload or {},
