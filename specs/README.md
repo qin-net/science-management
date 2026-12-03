@@ -96,6 +96,24 @@
 | 实验 | 隔离原型，不进入默认流程 |
 | 阻塞 | 缺条件才能继续，写明缺什么 |
 
+| 文件 | 作用 |
+| --- | --- |
+| [analysis-eval-contract.md](./analysis-eval-contract.md) | P1：文献 Agent 工具选择与证据评测契约 |
+| [claim-evidence-contract.md](./claim-evidence-contract.md) | P1：稿件论断与原文证据契约（WRITE-08） |
+| [home-metrics-contract.md](./home-metrics-contract.md) | P0：驾驶舱进度与阅读覆盖契约（HOME-01/06） |
+| [home-writing-progress.md](./home-writing-progress.md) | P1：工作区写作进度（HOME-04） |
+| [lab-runner-contract.md](./lab-runner-contract.md) | P2：固定实验复跑验收契约（LAB-12） |
+| [manuscript-export-contract.md](./manuscript-export-contract.md) | P1：已保存稿件的 DOCX、PDF 与 TEX 导出（WRITE-15） |
+| [meeting-gantt-contract.md](./meeting-gantt-contract.md) | P1：组会甘特图快照契约（MEET-05） |
+| [meeting-pptx-themes.md](./meeting-pptx-themes.md) | P1：组会 PPTX 五种主题（MEET-06） |
+| [meeting-project-diagrams.md](./meeting-project-diagrams.md) | P1：组会项目路线图与任务依赖图（MEET-05） |
+| [meeting-recurrence.md](./meeting-recurrence.md) | P0：有时区的组会和周期场次（HOME-10） |
+| [pdf-structure-contract.md](./pdf-structure-contract.md) | P0：Docling 结构识别验收契约（READ-02） |
+| [radar-schedule-contract.md](./radar-schedule-contract.md) | P1：文献雷达定时订阅契约（EXTRA-03） |
+| [read-summary-contract.md](./read-summary-contract.md) | P0：核心贡献总结的缓存与多篇契约（READ-11） |
+| [reading-cross-block-contract.md](./reading-cross-block-contract.md) | P0：跨文本块选区（READ-08） |
+| [reading-notes-format-contract.md](./reading-notes-format-contract.md) | P0：笔记格式契约（READ-08） |
+
 只有有验收证据才能标“完成”。部分子项完成的功能 ID 标“进行中”，并写明完成了哪一部分。
 
 ## 每份规格的必备章节
