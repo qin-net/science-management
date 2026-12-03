@@ -126,6 +126,7 @@ data/       本地数据库与上传文件（不入库）
 - 首页总览只有计数，没有进度百分比（D-019）；「有笔记的文献」不等于读过，最近 14 天活动按 UTC 日期、含解析的系统事件（specs/009，D-022）；按工作区汇总，项目数以数百为限，没有分页也没有做性能测量（specs/005 7.3）。
 - 组会（specs/010，D-023）：时间按带时区的绝对时刻存，页面按浏览器时区显示；首页倒计时只在加载时由服务端算一次，不会自动走；没有提醒通知、重复组会、日历导入导出，没有录音纪要；夏令时切换日没有专门测试。
 - 在项目页选择「参考文献样式」，再点「导出参考文献」。格式化文本需要 API 环境有 [Pandoc 3.14](https://github.com/jgm/pandoc/releases/tag/3.14)，可将 `PANDOC_BINARY` 设为其绝对路径。样式来自 [Citation Style Language](https://citationstyles.org/)，由服务器本地执行。BibTeX 与 RIS 不依赖 Pandoc。引用键和兼容性验收见 [specs/006](specs/006-p0-citation-export.md)。
+- 在写作工作区打开已保存版本后可导出 DOCX、PDF 或 TEX。PDF 需要 API 环境提供 TeX Live XeLaTeX、xeCJK 与 Noto Serif CJK SC。可在 `MANUSCRIPT_XELATEX_BINARY` 指定可执行文件，或者留空关闭 PDF。DOCX 与 TEX 可独立下载。各格式和运行边界见[稿件导出规格](specs/manuscript-export-contract.md)。
 - 合成 PDF 已通过真实 DeepSeek 网关验证项目问答和阅读器选区两轮问答。总结的真实模型记录见 specs/008 §7.4。长文召回的试验范围见 specs/044 §7。官方地址直连和真实网关错误仍待验证。服务端验证引用来源，引用是否支持结论需核对原文。每用户每分钟 5 次、每日 50 次与单次 12 万字符为暂定值（specs/007 §7.3、§9，D-021）。
 - 段落翻译（specs/012，D-025）：pdfium 的块是行，跨行的句子会被拆开翻；单次只发出不超过 `MODEL_MAX_OUTPUT_TOKENS` 个字符的原文，长页要点几次；真实模型只经中转跑过 5 行和 7 行的小文件（specs/012 与 014 的 7.6），长页没有实测。
 - 术语表（specs/014，D-027）：按不区分大小写的子串命中，`net` 会命中 `network`；跨行的术语命中不了；服务端不核对模型是否用了指定译法（实测一次全部用上）。

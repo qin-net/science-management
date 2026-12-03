@@ -3,7 +3,7 @@
 import { type FormEvent, useState } from "react";
 
 import { ErrorNotice, Loading } from "@/components/ui";
-import { api, ApiFailure, sendJson } from "@/lib/api";
+import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
 import type { BlocksPage, PapersPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
@@ -12,14 +12,55 @@ type Citation = Anchor & {
   paper_id: string; paper_title: string | null; version_id: string; page_no: number;
   status: "current" | "superseded_version" | "superseded_parse" | "missing";
 };
-type Version = { version_no: number; title: string; outline: string; draft: string; plan_version: number | null; citations: Citation[] };
+type Version = { manuscript_id: string; version_no: number; title: string; outline: string; draft: string; plan_version: number | null; citations: Citation[] };
 type Listing = { latest: Version | null; versions: { version_no: number }[]; has_more: boolean };
 type Diff = { lines: string[]; truncated: boolean };
 const LIMIT = 10;
 const BLOCK_LIMIT = 100;
 const LABEL = { superseded_version: "PDF 已换版", superseded_parse: "PDF 已重新解析", missing: "来源已不可用" };
 
-function Content({ version, projectId }: { version: Version; projectId: string }) {
+const EXPORT_FORMATS = ["docx", "pdf", "tex"] as const;
+type ExportFormat = typeof EXPORT_FORMATS[number];
+
+function ExportControls({ base, version }: { base: string; version: Version }) {
+  const [busy, setBusy] = useState<ExportFormat | null>(null);
+  const [error, setError] = useState<ApiFailure | null>(null);
+
+  async function download(format: ExportFormat) {
+    setBusy(format);
+    setError(null);
+    try {
+      const { blob } = await fetchFile(`${base}/versions/${version.version_no}/export?format=${format}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `manuscript-${version.manuscript_id.slice(0, 8)}-v${version.version_no}.${format}`;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (failure) {
+      setError(failure instanceof ApiFailure ? failure : new ApiFailure(0, "manuscript_export_failed", ""));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return <div className="stack">
+    <div className="row" role="group" aria-label="导出稿件版本">
+      {EXPORT_FORMATS.map((format) => <button key={format} type="button" disabled={busy !== null}
+        onClick={() => void download(format)}>
+        {busy === format ? "正在导出" : "导出"} {format.toUpperCase()}
+      </button>)}
+    </div>
+    {error && <ErrorNotice error={error} />}
+  </div>;
+}
+
+function Content({ version, projectId, base }: { version: Version; projectId: string; base: string }) {
   return <article className="stack">
     <h4>{version.title} · 第 {version.version_no} 版</h4>
     {version.plan_version && <p>研究方案版本：{version.plan_version}</p>}
@@ -32,6 +73,7 @@ function Content({ version, projectId }: { version: Version; projectId: string }
         ) : LABEL[item.status]}</li>
       ))}</ul> : <p>未附证据。</p>}
     </div>
+    <ExportControls key={version.version_no} version={version} base={base} />
   </article>;
 }
 
@@ -115,7 +157,7 @@ function Editor({ base, projectId, version, close, saved }: {
 
 function History({ base, number, projectId }: { base: string; number: number; projectId: string }) {
   const item = useResource(() => api<Version>(`${base}/versions/${number}`), `${base}:${number}`);
-  return <>{item.loading && <Loading />}{item.error && <ErrorNotice error={item.error} onRetry={item.reload} />}{item.data && <Content version={item.data} projectId={projectId} />}</>;
+  return <>{item.loading && <Loading />}{item.error && <ErrorNotice error={item.error} onRetry={item.reload} />}{item.data && <Content version={item.data} projectId={projectId} base={base} />}</>;
 }
 
 function Compare({ base, before, after }: { base: string; before: number; after: number }) {
@@ -155,7 +197,7 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
           {items.data.versions.filter((item) => item.version_no !== latest.version_no).map(({ version_no }) => <option key={version_no} value={version_no}>第 {version_no} 版</option>)}
           {number && !items.data.versions.some((item) => item.version_no === number) && <option value={number}>第 {number} 版</option>}
         </select></label>
-        {number ? <History key={number} base={base} number={number} projectId={projectId} /> : <Content version={latest} projectId={projectId} />}
+        {number ? <History key={number} base={base} number={number} projectId={projectId} /> : <Content version={latest} projectId={projectId} base={base} />}
         {latest.version_no > 1 && <label>与另一版本比较<select value={compareWith ?? ""} onChange={(e) => setCompareWith(Number(e.target.value) || null)}>
           <option value="">选择版本</option>
           {[...new Set([latest.version_no, ...items.data.versions.map((item) => item.version_no), ...(compareWith ? [compareWith] : [])])].filter((v) => v !== current).map((v) => <option value={v} key={v}>第 {v} 版</option>)}

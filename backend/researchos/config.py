@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     pandoc_binary: str = "pandoc"
+    manuscript_xelatex_binary: str = "xelatex"
 
     parser_default: str = "pdfium"
     parse_timeout_seconds: int = Field(default=600, gt=0)

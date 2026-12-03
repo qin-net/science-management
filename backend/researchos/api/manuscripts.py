@@ -15,6 +15,7 @@ from researchos.agent_records import EvidenceStatus
 from researchos.api.research_plans import VersionSummary
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
+from researchos.manuscript_export import MEDIA_TYPES, ExportFormat, Paragraph, render
 from researchos.models import (
     Manuscript,
     ManuscriptVersion,
@@ -226,6 +227,59 @@ def read_version(
     require_project(db, user, project_id)
     response.headers["Cache-Control"] = PRIVATE
     return _show(db, project_id, _version(db, _scope(db, project_id, question_id), number))
+
+
+@router.get("/versions/{number}/export")
+def export_version(
+    project_id: uuid.UUID,
+    question_id: uuid.UUID,
+    number: int = Path(ge=1, le=2147483647),
+    format: ExportFormat = Query(...),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    require_project(db, user, project_id)
+    revision = _show(db, project_id, _version(db, _scope(db, project_id, question_id), number))
+    subtitle = f"稿件第 {revision.version_no} 版"
+    if revision.plan_version is not None:
+        subtitle += f" · 研究方案第 {revision.plan_version} 版"
+    content: list[Paragraph] = [
+        ("Title", revision.title),
+        ("Subtitle", subtitle),
+        ("Heading1", "大纲"),
+        ("Normal", revision.outline or "未填写"),
+        ("Heading1", "草稿"),
+        ("Normal", revision.draft or "未填写"),
+        ("Heading1", "引用来源"),
+    ]
+    states = {
+        "current": "当前",
+        "superseded_version": "PDF 已换版",
+        "superseded_parse": "PDF 已重新解析",
+        "missing": "来源已不可用",
+    }
+    if not revision.citations:
+        content.append(("Normal", "未附证据。"))
+    for citation in revision.citations:
+        title = citation.paper_title or "未命名文献"
+        content.extend([
+            ("Normal", f"[[cite:{citation.key}]] · {title} · 第 {citation.page_no} 页"),
+            ("Normal", f"核对状态：{states[citation.status]}"),
+            ("Normal", f"文献 ID：{citation.paper_id} · PDF 版本：{citation.version_id}"),
+            ("Normal", f"解析 ID：{citation.parse_job_id} · 片段 ID：{citation.block_id}"),
+            ("Normal", f"原文哈希：{citation.content_hash}"),
+        ])
+    filename = f"manuscript-{str(revision.manuscript_id)[:8]}-v{number}.{format}"
+    db.rollback()
+    return Response(
+        render(content, format),
+        media_type=MEDIA_TYPES[format],
+        headers={
+            "Cache-Control": PRIVATE,
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/compare", response_model=DiffOut)

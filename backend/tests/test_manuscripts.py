@@ -1,10 +1,19 @@
 """S024: immutable manuscript, citation integrity and textual comparison."""
 
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from os import environ
+from zipfile import ZipFile
+
+import pytest
+from defusedxml.ElementTree import fromstring
+from pypdf import PdfReader
 
 from researchos.worker import Worker
 from tests.conftest import add_member
 from tests.pdf_samples import text_pdf
+
+WORD_NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
 
 
 def setup(owner):
@@ -120,6 +129,84 @@ def test_manuscript_history_and_citation_scope(owner, outsider):
     )
     assert owner.client.put(base, json={**payload, "expected_version": 2}).status_code == 409
     assert viewer.client.get(base).status_code == 200
+
+
+def test_versioned_artifacts_keep_citations_and_escape_untrusted_content(owner, outsider, settings):
+    project, question = setup(owner)
+    base = f"{question}/manuscript"
+    paper, version, block = upload(owner, project)
+    viewer = add_member(owner, "viewer")
+    payload = {
+        "title": "中文稿件",
+        "outline": "研究大纲",
+        "draft": r"实验结论 [[cite:source1]] \input{private.txt} <script>alert(1)</script>",
+        "citations": [{"key": "source1", "block_id": block["id"]}],
+        "expected_version": 0,
+    }
+    saved = owner.client.put(base, json=payload)
+    assert saved.status_code == 200, saved.text
+    assert owner.client.put(
+        base, json={**payload, "draft": "新版稿件", "citations": [], "expected_version": 1}
+    ).status_code == 200
+    assert owner.client.delete(paper).status_code == 204
+    url = f"{base}/versions/1/export"
+    assert outsider.client.get(url, params={"format": "docx"}).status_code == 404
+    missing = viewer.client.get(url.replace("/1/", "/99/"), params={"format": "tex"})
+    assert missing.status_code == 404
+    assert owner.client.get(url, params={"format": "html"}).status_code == 422
+
+    download = viewer.client.get(url, params={"format": "docx"})
+    assert download.status_code == 200 and download.headers["cache-control"] == "private, no-store"
+    assert download.headers["content-type"].endswith("wordprocessingml.document")
+    assert download.headers["content-disposition"].endswith('-v1.docx"')
+    with ZipFile(BytesIO(download.content)) as archive:
+        body = fromstring(archive.read("word/document.xml"))
+        styles = fromstring(archive.read("word/styles.xml"))
+        document = "\n".join(node.text or "" for node in body.findall(".//w:t", WORD_NS))
+        fonts = styles.find(".//w:rFonts", WORD_NS)
+        assert fonts is not None
+        assert fonts.get("{" + WORD_NS["w"] + "}eastAsia") == "Noto Serif CJK SC"
+        assert "[Content_Types].xml" in archive.namelist()
+    assert "中文稿件" in document and "实验结论" in document and "新版稿件" not in document
+    assert r"\input{private.txt}" in document and "<script>alert(1)</script>" in document
+    assert "[[cite:source1]]" in document and "来源已不可用" in document
+    assert version in document and block["id"] in document and block["content_hash"] in document
+
+    tex = viewer.client.get(url, params={"format": "tex"})
+    assert tex.status_code == 200 and "application/x-tex" in tex.headers["content-type"]
+    assert tex.headers["content-disposition"].endswith('-v1.tex"')
+    assert r"\documentclass" in tex.text and r"\begin{document}" in tex.text
+    assert "中文稿件" in tex.text and "[[cite:source1]]" in tex.text and "新版稿件" not in tex.text
+    assert r"\textbackslash{}input\{private.txt\}" in tex.text
+    assert r"\input{private.txt}" not in tex.text
+    assert "来源已不可用" in tex.text and version in tex.text
+
+    settings.set(manuscript_xelatex_binary="")
+    unavailable = viewer.client.get(url, params={"format": "pdf"})
+    assert unavailable.status_code == 503
+    assert unavailable.json()["error"]["code"] == "manuscript_pdf_unavailable"
+    assert "private.txt" not in unavailable.text and "中文稿件" not in unavailable.text
+    assert "content-disposition" not in unavailable.headers
+
+
+@pytest.mark.skipif(environ.get("TEST_MANUSCRIPT_PDF") != "1", reason="requires local PDF runtime")
+def test_xelatex_download_contains_chinese_and_literal_commands(owner):
+    _, question = setup(owner)
+    base = f"{question}/manuscript"
+    saved = owner.client.put(
+        base,
+        json={"title": "实验汇报", "draft": r"实验结果 \input{private.txt}", "expected_version": 0},
+    )
+    assert saved.status_code == 200, saved.text
+    result = owner.client.get(f"{base}/versions/1/export", params={"format": "pdf"})
+    assert result.status_code == 200, result.text
+    assert result.headers["content-type"] == "application/pdf"
+    assert result.headers["content-disposition"].endswith('-v1.pdf"')
+    assert result.content.startswith(b"%PDF-")
+    text = "".join(
+        "".join(page.extract_text().split()) for page in PdfReader(BytesIO(result.content)).pages
+    )
+    assert "实验汇报" in text and "实验结果" in text and "input{private.txt}" in text
 
 
 def test_manuscript_concurrent_create_and_diff_cap(owner):
