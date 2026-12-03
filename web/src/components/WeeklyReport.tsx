@@ -2,8 +2,10 @@
 
 import { type FormEvent, useState } from "react";
 
+import { MeetingExperimentControls } from "@/components/MeetingExperimentControls";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
+import { EMPTY_EXPERIMENT_SELECTION, MeetingExperimentError, readMeetingExperiments } from "@/lib/meetingExperiments";
 import type { MeetingReport } from "@/lib/meetingPptx";
 import { DEFAULT_MEETING_THEME, MEETING_THEME_NAMES, type MeetingThemeId } from "@/lib/meetingThemes";
 import type { TasksPage } from "@/lib/types";
@@ -65,6 +67,8 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
   const [exporting, setExporting] = useState<"deck" | "bundle" | "archive" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [includeSchedule, setIncludeSchedule] = useState(false);
+  const [includeExperiments, setIncludeExperiments] = useState(false);
+  const [experimentSelection, setExperimentSelection] = useState(EMPTY_EXPERIMENT_SELECTION);
   const [theme, setTheme] = useState<MeetingThemeId>(DEFAULT_MEETING_THEME);
 
   const archiveUrl = versionUrl.replace("/weekly-report?", "/weekly-report/archive?");
@@ -84,8 +88,10 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
       const saved = await api<Report>(versionUrl);
       if (kind === "deck") {
         const { downloadMeetingPptx } = await import("@/lib/meetingPptx");
+        const experiments = includeExperiments
+          ? await readMeetingExperiments(projectId, experimentSelection) : undefined;
         if (!includeSchedule) {
-          await downloadMeetingPptx(saved, label, undefined, theme);
+          await downloadMeetingPptx(saved, label, undefined, theme, experiments);
           return;
         }
         const page = await api<TasksPage>(`/projects/${projectId}/tasks?limit=${GANTT_TASK_LIMIT}`, {
@@ -104,7 +110,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
           tasks: page.items,
           totalTaskCount: page.total,
         });
-        await downloadMeetingPptx(saved, label, snapshot, theme);
+        await downloadMeetingPptx(saved, label, snapshot, theme, experiments);
       } else {
         const { buildDeliveryBundle, downloadDeliveryBundle } = await import("@/lib/deliveryBundle");
         const scheduleFile = includeSchedule
@@ -131,6 +137,10 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
         }
       }
     } catch (failure) {
+      if (failure instanceof MeetingExperimentError) {
+        setExportError(failure.message);
+        return;
+      }
       if (kind === "archive" && failure instanceof ApiFailure && failure.code === "delivery_archive_exists") {
         await archive.reload();
         return;
@@ -167,6 +177,15 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
         {Object.entries(MEETING_THEME_NAMES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select>
     </label>
+    <label className="row">
+      <input type="checkbox" checked={includeExperiments} disabled={exporting !== null} onChange={(event) => {
+        setIncludeExperiments(event.target.checked);
+        if (!event.target.checked) setExperimentSelection(EMPTY_EXPERIMENT_SELECTION);
+      }} />
+      附带实验图表（仅独立 PPTX）
+    </label>
+    {includeExperiments && <MeetingExperimentControls projectId={projectId} selection={experimentSelection}
+      onChange={setExperimentSelection} disabled={exporting !== null} />}
     <button type="button" disabled={exporting !== null} onClick={() => void exportReport("deck")}>
       {exporting === "deck" ? "正在导出组会 PPTX" : "导出组会 PPTX"}
     </button>

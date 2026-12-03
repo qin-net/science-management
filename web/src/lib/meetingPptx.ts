@@ -1,4 +1,5 @@
 import PptxGenJS from "pptxgenjs";
+import type { MeetingExperimentSnapshot } from "./meetingExperiments";
 import type { MeetingGanttArchiveSnapshot, MeetingGanttSnapshot } from "./meetingGanttSnapshot";
 import { DEFAULT_MEETING_THEME, MEETING_THEMES, type MeetingThemeId } from "./meetingThemes";
 import { addDays, daysBetween, shortDate } from "./taskDates";
@@ -138,9 +139,88 @@ function addGanttSlides(
   }
 }
 
+function experimentSlides(
+  pptx: PptxGenJS, slide: AddSlide, report: { id?: string; version: number },
+  experiments: MeetingExperimentSnapshot, theme: (typeof MEETING_THEMES)[MeetingThemeId],
+) {
+  const { baseline, candidate, measurements, loss } = experiments;
+  const reportSource = `项目 ${experiments.projectId} · 周报 ${report.id} · 第 ${report.version} 版`;
+  function runSource(role: string, run: NonNullable<MeetingExperimentSnapshot["baseline"]>) {
+    function inputSource(label: string, input: typeof run.dataset_input) {
+      return input ? `${label} ${input.name} · ${input.version} · ${input.id}${input.sha256 ? ` · SHA-256 ${input.sha256}` : ""}`
+        : `${label}未绑定固定版本`;
+    }
+    return safeText([
+      `${role} ${run.title} · 运行 ${run.id} · 登记 ${run.created_at} · Git ${run.commit}`,
+      inputSource("数据集", run.dataset_input), inputSource("环境", run.environment_input),
+    ].join("\n"));
+  }
+
+  const chart: PptxGenJS.IChartOpts = {
+    x: 0.85, y: 2.05, w: 11.6, h: 4.45,
+    chartArea: { fill: { color: theme.gantt.day } },
+    chartColors: [theme.gantt.bars?.doing ?? STATUS_COLORS.doing],
+    showTitle: false, showLegend: false,
+    catAxisLabelColor: theme.body, catAxisLabelFontFace: theme.bodyFont, catAxisLabelFontSize: 12,
+    valAxisLabelColor: theme.body, valAxisLabelFontFace: theme.bodyFont, valAxisLabelFontSize: 12,
+    catAxisLineColor: theme.gantt.border, valAxisLineColor: theme.gantt.border,
+    valGridLine: { color: theme.gantt.border },
+  };
+  const description = {
+    x: 0.85, y: 1.35, w: 11.6, h: 0.6, fontFace: theme.bodyFont, lang: "zh-CN",
+    margin: 0, fontSize: 16, color: theme.body, fit: "shrink" as const,
+  };
+  const caption = { ...description, y: 6.55, h: 0.25, color: theme.secondary, fontSize: 10 };
+
+  if (baseline) for (const metric of measurements) {
+    const item = slide("实验性能对比");
+    const unit = metric.unit || "未登记单位";
+    item.addText(safeText(`${metric.name}（${unit}）`), description);
+    item.addChart(pptx.ChartType.bar, [
+      { name: "实测值", labels: ["基线", "对比"], values: [metric.baseline, metric.candidate] },
+    ], {
+      ...chart, barDir: "bar", barGrouping: "clustered",
+      showValue: true, dataLabelPosition: "outEnd", dataLabelColor: theme.body, dataLabelFormatCode: "General",
+      valAxisMinVal: Math.min(metric.baseline, metric.candidate) >= 0 ? 0 : undefined,
+      valAxisMaxVal: Math.max(metric.baseline, metric.candidate) < 0 ? 0 : undefined,
+    });
+    item.addText(`基线 ${taskTitle(baseline.title)}  ·  对比 ${taskTitle(candidate.title)}`, caption);
+    item.addNotes([
+      reportSource, safeText(`指标 ${metric.name} · 单位 ${unit} · 基线 ${metric.baseline} · 对比 ${metric.candidate}`),
+      runSource("基线实验", baseline), runSource("对比实验", candidate),
+    ].join("\n"));
+  }
+
+  if (loss) {
+    const item = slide("Loss 曲线");
+    const axis = loss.stepUnit === "step" ? "训练步数（step）" : "训练轮次（epoch）";
+    const unit = loss.unit ? `Loss（${loss.unit}）` : "Loss";
+    item.addText(`对比实验 ${taskTitle(candidate.title)} · ${loss.points.length} 个已记录点`, description);
+    item.addChart(pptx.ChartType.scatter, [
+      { name: axis, values: loss.points.map(({ step }) => step) },
+      { name: safeText(unit), values: loss.points.map(({ value }) => value) },
+    ], {
+      ...chart, lineSize: 2, lineDataSymbol: "circle", lineDataSymbolSize: 4, lineSmooth: false,
+      showCatAxisTitle: true, catAxisTitle: axis, catAxisTitleColor: theme.body,
+      catAxisTitleFontFace: theme.bodyFont, catAxisTitleFontSize: 12,
+      showValAxisTitle: true, valAxisTitle: safeText(unit), valAxisTitleColor: theme.body,
+      valAxisTitleFontFace: theme.bodyFont, valAxisTitleFontSize: 12,
+    });
+    item.addText(safeText(`数据文件 ${loss.artifact.filename}`), caption);
+    item.addNotes([
+      reportSource, runSource("对比实验", candidate),
+      safeText(`数据文件 ${loss.artifact.filename} · 附件 ${loss.artifact.id} · 上传 ${loss.artifact.created_at} · SHA-256 ${loss.artifact.sha256}`),
+      safeText(`横轴单位 ${loss.stepUnit} · 纵轴指标 Loss · 纵轴单位 ${loss.unit || "未登记单位"}`),
+      ...(baseline && measurements.length === 0 ? [
+        "未生成标量对比，两次运行没有同名同单位的可比较指标。", runSource("基线实验", baseline),
+      ] : []),
+    ].join("\n"));
+  }
+}
+
 export function buildMeetingPptx(
   report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: Schedule,
-  themeId: MeetingThemeId = DEFAULT_MEETING_THEME,
+  themeId: MeetingThemeId = DEFAULT_MEETING_THEME, experiments?: MeetingExperimentSnapshot,
 ) {
   if (schedule && (schedule.reportId !== report.id || schedule.reportVersion !== report.version ||
     schedule.window.start !== report.period.start || schedule.window.due !== report.period.end)) {
@@ -176,6 +256,7 @@ export function buildMeetingPptx(
     activity.addNotes(report.sources.map((event) => `${event.id} · ${label(event.event_type)} · ${event.created_at}`).join("\n"));
   }
   if (schedule) addGanttSlides(pptx, slide, schedule, theme);
+  if (experiments) experimentSlides(pptx, slide, report, experiments, theme);
   for (const [key, heading] of SECTIONS) {
     const chunks = pages(report.sections[key]);
     chunks.forEach((body, i) => slide(chunks.length > 1 ? `${heading}（${i + 1}/${chunks.length}）` : heading, body));
@@ -185,13 +266,14 @@ export function buildMeetingPptx(
 
 export async function downloadMeetingPptx(
   report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: MeetingGanttSnapshot,
-  themeId: MeetingThemeId = DEFAULT_MEETING_THEME,
+  themeId: MeetingThemeId = DEFAULT_MEETING_THEME, experiments?: MeetingExperimentSnapshot,
 ) {
-  const deck = buildMeetingPptx(report, label, schedule, themeId);
+  const deck = buildMeetingPptx(report, label, schedule, themeId, experiments);
   const suffix = schedule ? "-schedule" : "";
   const themeSuffix = themeId === DEFAULT_MEETING_THEME ? "" : `-${themeId}`;
+  const experimentSuffix = experiments ? "-experiments" : "";
   await deck.writeFile({
-    fileName: `meeting-${report.period.start}-${report.period.end}-v${report.version}${themeSuffix}${suffix}.pptx`,
+    fileName: `meeting-${report.period.start}-${report.period.end}-v${report.version}${themeSuffix}${suffix}${experimentSuffix}.pptx`,
     compression: true,
   });
 }
