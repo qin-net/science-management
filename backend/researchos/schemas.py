@@ -197,6 +197,24 @@ class BlocksPage(BaseModel):
     parsed: bool
 
 
+class PaperStructureItem(BaseModel):
+    id: uuid.UUID
+    seq: int
+    kind: Literal["section_header", "table"]
+    title: str | None
+    page_no: int
+    bbox: list[float] | None
+
+
+class PaperStructure(BaseModel):
+    version_id: uuid.UUID
+    parse_job_id: uuid.UUID | None
+    parser: str | None
+    docling_available: bool
+    truncated: bool = False
+    items: list[PaperStructureItem]
+
+
 class SelectionGeometryItem(BaseModel):
     block_id: uuid.UUID
     boxes: list[list[float] | None]

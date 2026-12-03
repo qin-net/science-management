@@ -6,6 +6,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "
 import { AskPanel } from "@/components/AskPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
 import { Notes } from "@/components/Notes";
+import { PaperStructurePanel } from "@/components/PaperStructurePanel";
 import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
 import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
@@ -736,6 +737,30 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
                 setPage(target);
               }} />
             )}
+            <PaperStructurePanel
+              key={parseKey}
+              base={`${base}/versions/${version.id}`}
+              version={version}
+              onLocate={(item) => {
+                setRange(null);
+                pick(blocks.data?.items.find((block) => block.id === item.id) ?? {
+                  id: item.id,
+                  seq: item.seq,
+                  page_no: item.page_no,
+                  kind: item.kind,
+                  text: item.title ?? "",
+                  bbox: item.bbox,
+                  granularity: item.bbox ? "block" : "page",
+                  content_hash: "",
+                });
+              }}
+              onParse={!readOnly && version.id === current?.id && !isActive(job)
+                ? (parser) => void run(() =>
+                    sendJson(`${base}/versions/${version.id}/parse?parser=${parser}`, "POST"),
+                  )
+                : undefined}
+              offerPdfium={job?.parser === "docling" && job.status === "failed"}
+            />
             <Blocks
               blocks={blocks}
               translations={translated}

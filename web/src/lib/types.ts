@@ -92,6 +92,24 @@ export type Block = {
 
 export type PdfBox = [number, number, number, number];
 
+export type PaperStructureItem = {
+  id: string;
+  seq: number;
+  kind: "section_header" | "table";
+  title: string | null;
+  page_no: number;
+  bbox: PdfBox | null;
+};
+
+export type PaperStructure = {
+  version_id: string;
+  parse_job_id: string | null;
+  parser: string | null;
+  docling_available: boolean;
+  truncated: boolean;
+  items: PaperStructureItem[];
+};
+
 export type GlyphGeometry = {
   block_id: string;
   boxes: (PdfBox | null)[];

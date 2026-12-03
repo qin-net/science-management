@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -33,6 +33,7 @@ from researchos.models import (
     User,
     WorkerHeartbeat,
 )
+from researchos.parsers.registry import docling_status
 from researchos.schemas import (
     BlockOut,
     BlocksPage,
@@ -41,6 +42,8 @@ from researchos.schemas import (
     JobOut,
     PaperOut,
     PaperPatch,
+    PaperStructure,
+    PaperStructureItem,
     PapersPage,
     SelectionGeometry,
     SelectionGeometryItem,
@@ -53,6 +56,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects/{project_id}", tags=["papers"])
 
 STATUSES = "^(queued|running|succeeded|failed|cancelled)$"
+STRUCTURE_LIMIT = 300
 
 
 def _latest_job(db: Session, version_id: uuid.UUID | None) -> Job | None:
@@ -668,6 +672,66 @@ def get_blocks(
         limit=limit,
         parsed=True,
     )
+
+
+@router.get("/papers/{paper_id}/versions/{version_id}/structure", response_model=PaperStructure)
+def get_structure(
+    response: Response,
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> PaperStructure:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    job_id = version.current_parse_job_id
+    job = db.get(Job, job_id) if job_id is not None else None
+    parser = (job.result.get("parser") or job.parser) if job else None
+    result = PaperStructure(
+        version_id=version.id,
+        parse_job_id=job_id,
+        parser=parser,
+        docling_available=docling_status() == "available",
+        items=[],
+    )
+    if parser != "docling":
+        return result
+
+    # Tables may contain large Markdown blocks. Return only their locator, never the table text.
+    title = case((PaperBlock.kind == "section_header", func.left(PaperBlock.text, 240)))
+    rows = db.execute(
+        select(
+            PaperBlock.id, PaperBlock.seq, PaperBlock.kind, title, PaperBlock.page_no, PaperBlock.bbox
+        )
+        .where(
+            PaperBlock.paper_version_id == version.id,
+            PaperBlock.parse_job_id == job_id,
+            PaperBlock.kind.in_(("section_header", "table")),
+            (PaperBlock.kind == "table") | (func.trim(PaperBlock.text) != ""),
+        )
+        .order_by(PaperBlock.seq)
+        .limit(STRUCTURE_LIMIT + 1)
+    ).all()
+    result.truncated = len(rows) > STRUCTURE_LIMIT
+    for item_id, seq, kind, label, page_no, bbox in rows[:STRUCTURE_LIMIT]:
+        # Existing parses may carry a zero-area box after clipping. Keep a reliable page link.
+        if bbox is not None and (
+            len(bbox) != 4 or not (0 <= bbox[0] < bbox[2] <= 1 and 0 <= bbox[1] < bbox[3] <= 1)
+        ):
+            bbox = None
+        result.items.append(
+            PaperStructureItem(
+                id=item_id,
+                seq=seq,
+                kind="table" if kind == "table" else "section_header",
+                title=label,
+                page_no=page_no,
+                bbox=bbox,
+            )
+        )
+    return result
 
 
 @router.get(
