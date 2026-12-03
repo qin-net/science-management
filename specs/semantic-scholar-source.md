@@ -13,4 +13,6 @@
 
 隔离替身覆盖默认三源、显式单源、限定年份、公共与请求头密钥、数据融合及来源、空结果、异常响应和跨请求 429 冷却。浏览器验证项目文献页和雷达均可选用并打开来源页面。这些验收不依赖真实配额或密钥。
 
+远端候选 `7fb8f27` 在隔离数据库与回环假源完成上述 API 回归及 Chromium 单独来源场景。该场景断言选择 Semantic Scholar 后在本地排序。真实 NCBI、DBLP 与 Graph API 的在线配额、延迟和密钥仍在独立验证范围内。
+
 参考 [Graph API](https://api.semanticscholar.org/api-docs)、[API 配额](https://www.semanticscholar.org/product/api) 和 [API 条款](https://api.semanticscholar.org/license/)。
