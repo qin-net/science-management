@@ -196,7 +196,7 @@
 | EXTRA-06 | Paper-to-Code | P3 | 未做 |  |
 | EXTRA-07 | Research Debate | P3 | 未做 |  |
 | EXTRA-08 | Reproducibility Check | P2 | 进行中 | 实验输入、结果和文件哈希可导出为清单（specs/035）；未做复现检查或复跑 |
-| EXTRA-09 | Academic Digital Twin | P3 | 未做 |  |
+| EXTRA-09 | Academic Digital Twin | P3 | 进行中 | 只读行为模式、专长覆盖与工作节奏，带证据 id（specs/extra-twin）；本地静态检查通过，远端验收待补 |
 | EXTRA-10 | 一键科研成果交付 | P1–P2 | 进行中 | 组会周报 TXT/PPTX ZIP，含版本、SHA-256、来源范围和缺件标记（specs/027）；同项目固定周报版本可归档并重新下载（specs/029）；其他成果格式待做 |
 
 ## AUDIT 审计补项

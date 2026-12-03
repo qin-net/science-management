@@ -3027,3 +3027,119 @@ class CopilotOut(BaseModel):
     generated_at: datetime
     model: str | None
     usage: AskUsageOut | None
+
+
+class DigitalTwinWindow(BaseModel):
+    """The single UTC window every activity and rhythm query is bounded to."""
+
+    since: datetime
+    until: datetime
+    days: int
+    basis: Literal["last_90_days"]
+
+
+class DigitalTwinSource(BaseModel):
+    key: Literal[
+        "papers", "notes", "experiments", "tasks", "manuscripts", "meetings"
+    ]
+    label: str
+    count: int
+    percent: int | None
+    evidence_ids: list[uuid.UUID]
+
+
+class DigitalTwinActivity(BaseModel):
+    status: Literal["ok", "insufficient"]
+    reason: Literal["no_recorded_activity", "insufficient_activity"] | None
+    total: int
+    minimum_sample: int
+    window: DigitalTwinWindow
+    rule: str
+    sources: list[DigitalTwinSource]
+
+
+class DigitalTwinCoverageGroup(BaseModel):
+    key: str
+    label: str
+    count: int
+    percent: int | None
+    evidence_ids: list[uuid.UUID]
+
+
+class DigitalTwinCoverage(BaseModel):
+    status: Literal["ok", "insufficient"]
+    reason: Literal["no_papers", "small_sample"] | None
+    total_papers: int
+    minimum_sample: int
+    truncated: bool
+    rule: str
+    by_venue: list[DigitalTwinCoverageGroup]
+    by_year: list[DigitalTwinCoverageGroup]
+
+
+class DigitalTwinRhythmBucket(BaseModel):
+    key: str
+    label: str
+    count: int
+    percent: int | None
+
+
+class DigitalTwinRhythm(BaseModel):
+    status: Literal["ok", "insufficient"]
+    reason: Literal["no_events", "small_sample"] | None
+    total_events: int
+    minimum_sample: int
+    active_days: int
+    active_weeks: int
+    truncated: bool
+    peak_weekday: str | None
+    peak_hour: str | None
+    rule: str
+    weekday: list[DigitalTwinRhythmBucket]
+    hour: list[DigitalTwinRhythmBucket]
+    evidence_ids: list[uuid.UUID]
+
+
+class DigitalTwinEvidenceRef(BaseModel):
+    kind: str
+    id: uuid.UUID
+    label: str
+    occurred_at: datetime
+    project_id: uuid.UUID | None
+    route: str | None
+
+
+class DigitalTwinProjects(BaseModel):
+    active: int
+    archived: int
+
+
+class DigitalTwinLimits(BaseModel):
+    window_days: int
+    minimum_activity: int
+    minimum_papers: int
+    minimum_rhythm_events: int
+    evidence_per_source: int
+    evidence_total: int
+    group_limit: int
+    paper_scan_limit: int
+    event_scan_limit: int
+
+
+class DigitalTwin(BaseModel):
+    scope: Literal["workspace", "project"]
+    scope_id: uuid.UUID
+    scope_name: str
+    generated_at: datetime
+    researcher_id: uuid.UUID
+    researcher_name: str
+    status: Literal["ok", "insufficient"]
+    reason: Literal["no_recorded_activity", "insufficient_activity"] | None
+    disclaimer: str
+    projects: DigitalTwinProjects
+    window: DigitalTwinWindow
+    activity: DigitalTwinActivity
+    coverage: DigitalTwinCoverage
+    rhythm: DigitalTwinRhythm
+    evidence: list[DigitalTwinEvidenceRef]
+    limits: DigitalTwinLimits

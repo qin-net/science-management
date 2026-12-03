@@ -17,6 +17,7 @@ import { CapabilityProfile } from "@/components/CapabilityProfile";
 import { ResearchDna } from "@/components/ResearchDna";
 import { DailyReport } from "@/components/DailyReport";
 import { ExperimentProgress } from "@/components/ExperimentProgress";
+import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
 import { RadarSummary } from "@/components/RadarSummary";
 import { NextSteps } from "@/components/NextSteps";
 import { ResearchPulse } from "@/components/ResearchPulse";
@@ -77,6 +78,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
           <Activity data={overview.data} />
           <CapabilityProfile workspaceId={workspace.id} />
           <ResearchDna key={`dna:${workspace.id}`} workspaceId={workspace.id} />
+          <DigitalTwinPanel key={`twin:${workspace.id}`} workspaceId={workspace.id} />
           <RecentEvents data={overview.data} />
           <Basis today={overview.data.today} taskProgressAt={overview.data.task_progress_at} />
         </>

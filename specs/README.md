@@ -99,6 +99,7 @@
 | [idea-galaxy.md](./idea-galaxy.md) | P3 项目内技术/问题/方法组合/假设图谱，可展开且有来源（EXTRA-05） |
 | [research-capability-profile.md](./research-capability-profile.md) | P3 首页科研能力画像：可解释维度、样本口径与数据不足状态（HOME-12） |
 | [research-dna.md](./research-dna.md) | P3 Research DNA：七个解释性维度、固定公式与上限、证据回查与仅响应自评（EXTRA-04） |
+| [extra-twin.md](./extra-twin.md) | P3 学术数字孪生：只读行为模式、专长覆盖与工作节奏，带证据 id（EXTRA-09） |
 | [daily-report.md](./daily-report.md) | P1 AI 科研日报：按事件生成并校验来源（HOME-02） |
 | [brain-project-memory-decisions.md](./brain-project-memory-decisions.md) | P1 项目记忆与决策记忆、长期复查提醒（BRAIN-07、BRAIN-10） |
 | [brain-research-graph.md](./brain-research-graph.md) | P1 统一科研对象与关系图谱、2D 图谱与表格（BRAIN-01、BRAIN-03、BRAIN-04） |

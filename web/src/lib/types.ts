@@ -2225,3 +2225,117 @@ export type CopilotAnswer = {
   model: string | null;
   usage: { input_tokens: number | null; output_tokens: number | null } | null;
 };
+
+
+export type DigitalTwinSourceKey =
+  | "papers"
+  | "notes"
+  | "experiments"
+  | "tasks"
+  | "manuscripts"
+  | "meetings";
+
+export type DigitalTwinWindow = {
+  since: string;
+  until: string;
+  days: number;
+  basis: "last_90_days";
+};
+
+export type DigitalTwinSource = {
+  key: DigitalTwinSourceKey;
+  label: string;
+  count: number;
+  percent: number | null;
+  evidence_ids: string[];
+};
+
+export type DigitalTwinActivity = {
+  status: "ok" | "insufficient";
+  reason: "no_recorded_activity" | "insufficient_activity" | null;
+  total: number;
+  minimum_sample: number;
+  window: DigitalTwinWindow;
+  rule: string;
+  sources: DigitalTwinSource[];
+};
+
+export type DigitalTwinCoverageGroup = {
+  key: string;
+  label: string;
+  count: number;
+  percent: number | null;
+  evidence_ids: string[];
+};
+
+export type DigitalTwinCoverage = {
+  status: "ok" | "insufficient";
+  reason: "no_papers" | "small_sample" | null;
+  total_papers: number;
+  minimum_sample: number;
+  truncated: boolean;
+  rule: string;
+  by_venue: DigitalTwinCoverageGroup[];
+  by_year: DigitalTwinCoverageGroup[];
+};
+
+export type DigitalTwinRhythmBucket = {
+  key: string;
+  label: string;
+  count: number;
+  percent: number | null;
+};
+
+export type DigitalTwinRhythm = {
+  status: "ok" | "insufficient";
+  reason: "no_events" | "small_sample" | null;
+  total_events: number;
+  minimum_sample: number;
+  active_days: number;
+  active_weeks: number;
+  truncated: boolean;
+  peak_weekday: string | null;
+  peak_hour: string | null;
+  rule: string;
+  weekday: DigitalTwinRhythmBucket[];
+  hour: DigitalTwinRhythmBucket[];
+  evidence_ids: string[];
+};
+
+export type DigitalTwinEvidenceRef = {
+  kind: string;
+  id: string;
+  label: string;
+  occurred_at: string;
+  project_id: string | null;
+  route: string | null;
+};
+
+export type DigitalTwin = {
+  scope: "workspace" | "project";
+  scope_id: string;
+  scope_name: string;
+  generated_at: string;
+  researcher_id: string;
+  researcher_name: string;
+  status: "ok" | "insufficient";
+  reason: "no_recorded_activity" | "insufficient_activity" | null;
+  disclaimer: string;
+  projects: { active: number; archived: number };
+  window: DigitalTwinWindow;
+  activity: DigitalTwinActivity;
+  coverage: DigitalTwinCoverage;
+  rhythm: DigitalTwinRhythm;
+  evidence: DigitalTwinEvidenceRef[];
+  limits: {
+    window_days: number;
+    minimum_activity: number;
+    minimum_papers: number;
+    minimum_rhythm_events: number;
+    evidence_per_source: number;
+    evidence_total: number;
+    group_limit: number;
+    paper_scan_limit: number;
+    event_scan_limit: number;
+  };
+};

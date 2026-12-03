@@ -9,6 +9,7 @@ import { AskPanel } from "@/components/AskPanel";
 import { BrainGraphPanel } from "@/components/BrainGraph";
 import { ConflictsPanel } from "@/components/ConflictsPanel";
 import { Decisions } from "@/components/Decisions";
+import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
 import { LiteratureComparison } from "@/components/LiteratureComparison";
@@ -529,6 +530,7 @@ export default function ProjectPage() {
               canWrite={canWrite && project.data.status === "active"}
             />
             <ResearchDna key={`dna:${project.data.id}`} projectId={project.data.id} />
+            <DigitalTwinPanel key={`twin:${project.data.id}`} projectId={project.data.id} />
             <div className="grid-2">
               <div className="stack">
                 <Papers
