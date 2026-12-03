@@ -72,6 +72,9 @@ export function ProjectCounts({
   return (
     <div data-testid="project-counts">
       {progress && <ProjectProgress progress={progress} name={project.name} />}
+      {project.writing_progress && (
+        <ProjectWritingProgress projectId={project.id} writing={project.writing_progress} />
+      )}
       <span className="muted small">
         文献 {project.paper_count}（已解析 {project.parsed_paper_count}，有笔记 {project.noted_paper_count}）
         {project.reading_coverage && (
@@ -87,6 +90,49 @@ export function ProjectCounts({
           ? ` · 最近活动 ${formatTime(project.last_activity_at)}`
           : " · 暂无活动"}
       </span>
+    </div>
+  );
+}
+
+function ProjectWritingProgress({ projectId, writing }: {
+  projectId: string;
+  writing: NonNullable<OverviewProject["writing_progress"]>;
+}) {
+  const hasReadableDraft = writing.drafted + writing.outline_only > 0;
+  const citations = writing.current_citations + writing.unchecked_citations;
+  return (
+    <div className={styles.progress} data-testid="project-writing-progress">
+      <div className={styles.readout}>
+        <strong>写作进度</strong>
+        <Link className="small" href={`/projects/${projectId}#project-questions`}>查看稿件</Link>
+      </div>
+      {writing.manuscripts === 0 ? (
+        <span className="muted small">暂无稿件</span>
+      ) : (
+        <>
+          <span className="muted small">
+            {writing.manuscripts} 份稿件 · 已有草稿 {writing.drafted} · 仅大纲 {writing.outline_only}
+            {writing.unknown > 0 && ` · 版本待核对 ${writing.unknown}`}
+          </span>
+          <span className="small" data-testid="project-chapter-count">
+            {writing.chapters > 0
+              ? `已确认章节 ${writing.confirmed_chapters} / ${writing.chapters}`
+              : "未记录章节范围"}
+            {writing.chapters > 0 && writing.tracked_manuscripts < writing.manuscripts
+              && `（覆盖 ${writing.tracked_manuscripts} / ${writing.manuscripts} 份稿件）`}
+          </span>
+          {hasReadableDraft && (
+            <span className="muted small">
+              {citations > 0
+                ? `当前出处 ${writing.current_citations} · 待核对出处 ${writing.unchecked_citations}`
+                : "已载入的稿件未附原文出处"}
+            </span>
+          )}
+          {writing.latest_saved_at && (
+            <span className="muted small">最近保存 {formatTime(writing.latest_saved_at)}</span>
+          )}
+        </>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
@@ -12,11 +12,17 @@ type Citation = Anchor & {
   paper_id: string; paper_title: string | null; version_id: string; page_no: number;
   status: "current" | "superseded_version" | "superseded_parse" | "missing";
 };
-type Version = { manuscript_id: string; version_no: number; title: string; outline: string; draft: string; plan_version: number | null; citations: Citation[] };
+type Chapter = { title: string; status: "planned" | "confirmed" };
+type ChapterDraft = Chapter & { id: number };
+type Version = {
+  manuscript_id: string; version_no: number; title: string; outline: string; draft: string;
+  plan_version: number | null; citations: Citation[]; chapters?: Chapter[] | null;
+};
 type Listing = { latest: Version | null; versions: { version_no: number }[]; has_more: boolean };
 type Diff = { lines: string[]; truncated: boolean };
 const LIMIT = 10;
 const BLOCK_LIMIT = 100;
+const MAX_CHAPTERS = 40;
 const LABEL = { superseded_version: "PDF 已换版", superseded_parse: "PDF 已重新解析", missing: "来源已不可用" };
 
 const EXPORT_FORMATS = ["docx", "pdf", "tex"] as const;
@@ -66,6 +72,12 @@ function Content({ version, projectId, base }: { version: Version; projectId: st
     {version.plan_version && <p>研究方案版本：{version.plan_version}</p>}
     <div><strong>大纲</strong><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{version.outline || "未填写"}</p></div>
     <div><strong>草稿</strong><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{version.draft || "未填写"}</p></div>
+    <div>
+      <strong>章节确认</strong>
+      {version.chapters?.length ? <ul>{version.chapters.map((chapter) => (
+        <li key={chapter.title}>{chapter.title} · {chapter.status === "confirmed" ? "已确认" : "待确认"}</li>
+      ))}</ul> : <p className="muted small">未记录章节范围。</p>}
+    </div>
     <div><strong>原文引用</strong>
       {version.citations.length ? <ul>{version.citations.map((item) => (
         <li key={item.key}><code>{item.key}</code> · {item.paper_title ?? "未命名文献"} · 第 {item.page_no} 页 · {item.status === "current" ? (
@@ -121,15 +133,31 @@ function Editor({ base, projectId, version, close, saved }: {
   const [draft, setDraft] = useState(version?.draft ?? "");
   const [plan, setPlan] = useState(version?.plan_version ?? null);
   const [citations, setCitations] = useState<Anchor[]>(version?.citations.filter((item) => item.status === "current").map(({ key, block_id }) => ({ key, block_id })) ?? []);
+  const [chapters, setChapters] = useState<ChapterDraft[]>(
+    () => (version?.chapters ?? []).map((chapter, id) => ({ ...chapter, id })),
+  );
+  const nextChapterId = useRef(chapters.length);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
+
+  function resetConfirmations() {
+    setChapters((current) => current.map((chapter) => ({ ...chapter, status: "planned" })));
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await sendJson(base, "PUT", { title, outline, draft, plan_version: plan, citations, expected_version: version?.version_no ?? 0 });
+      await sendJson(base, "PUT", {
+        title,
+        outline,
+        draft,
+        plan_version: plan,
+        citations,
+        chapters: chapters.map(({ title, status }) => ({ title, status })),
+        expected_version: version?.version_no ?? 0,
+      });
       await saved();
     } catch (err) {
       setError(err as ApiFailure);
@@ -141,15 +169,83 @@ function Editor({ base, projectId, version, close, saved }: {
   return <form className="stack" aria-label="编辑稿件" onSubmit={submit}>
     <label>稿件标题<input required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
     <label>关联研究方案版本（可选）<input type="number" min={1} value={plan ?? ""} onChange={(e) => setPlan(e.target.valueAsNumber || null)} /></label>
-    <label>大纲<textarea maxLength={8000} value={outline} onChange={(e) => setOutline(e.target.value)} /></label>
-    <label>草稿<textarea maxLength={16000} value={draft} onChange={(e) => setDraft(e.target.value)} /></label>
+    <label>大纲<textarea maxLength={8000} value={outline} onChange={(e) => {
+      setOutline(e.target.value);
+      resetConfirmations();
+    }} /></label>
+    <label>草稿<textarea maxLength={16000} value={draft} onChange={(e) => {
+      setDraft(e.target.value);
+      resetConfirmations();
+    }} /></label>
     <p>在大纲或草稿中用 <code>[[cite:引用键]]</code> 标记出处。旧出处失效时，重新绑定或删除标记后才能保存。</p>
-    <AddSource projectId={projectId} add={(item) => setCitations((old) => [...old.filter((c) => c.key !== item.key), item])} />
-    <ul>{citations.map((item) => <li key={item.key}><code>{`[[cite:${item.key}]]`}</code> <button type="button" onClick={() => setCitations((old) => old.filter((c) => c.key !== item.key))}>移除绑定</button></li>)}</ul>
+    <AddSource projectId={projectId} add={(item) => {
+      if (citations.some((old) => old.key === item.key && old.block_id === item.block_id)) return;
+      setCitations((old) => [...old.filter((c) => c.key !== item.key), item]);
+      resetConfirmations();
+    }} />
+    <ul>{citations.map((item) => <li key={item.key}>
+      <code>{`[[cite:${item.key}]]`}</code>
+      <button type="button" onClick={() => {
+        setCitations((old) => old.filter((c) => c.key !== item.key));
+        resetConfirmations();
+      }}>移除绑定</button>
+    </li>)}</ul>
+    <fieldset className="stack" disabled={busy}>
+      <legend>章节确认</legend>
+      <p className="muted small">有草稿后可确认章节。修改大纲、草稿或引用后，请重新核对章节。</p>
+      {chapters.map((chapter, index) => (
+        <div className="row" key={chapter.id}>
+          <label>
+            第 {index + 1} 章标题
+            <input
+              required
+              maxLength={120}
+              value={chapter.title}
+              onChange={(event) => {
+                const title = event.target.value;
+                setChapters((current) => current.map((candidate) => candidate.id === chapter.id
+                  ? { ...candidate, title, status: "planned" } : candidate));
+              }}
+            />
+          </label>
+          <label className="row">
+            <input
+              type="checkbox"
+              aria-label={`确认第 ${index + 1} 章`}
+              checked={chapter.status === "confirmed"}
+              disabled={!draft.trim() || !chapter.title.trim()}
+              onChange={(event) => {
+                const status = event.target.checked ? "confirmed" : "planned";
+                setChapters((current) => current.map((candidate) => candidate.id === chapter.id
+                  ? { ...candidate, status } : candidate));
+              }}
+            />
+            已确认
+          </label>
+          <button
+            type="button"
+            aria-label={`移除第 ${index + 1} 章`}
+            onClick={() => setChapters((current) =>
+              current.filter((candidate) => candidate.id !== chapter.id))}
+          >
+            移除
+          </button>
+        </div>
+      ))}
+      <div className="row">
+        <button type="button" disabled={chapters.length >= MAX_CHAPTERS} onClick={() => {
+          const id = nextChapterId.current++;
+          setChapters((current) => [...current, { id, title: "", status: "planned" }]);
+        }}>添加章节</button>
+      </div>
+    </fieldset>
     {error && <ErrorNotice error={error} />}
     {error?.status === 422 && <p>请检查引用标记与绑定是否一一对应，并确认有大纲或草稿内容。</p>}
     <div className="row">
-      <button type="submit" disabled={busy || !title.trim() || (!outline.trim() && !draft.trim()) || citations.length > 10}>保存稿件新版本</button>
+      <button type="submit" disabled={busy || !title.trim() || (!outline.trim() && !draft.trim())
+        || citations.length > 10 || chapters.some((chapter) => !chapter.title.trim())}>
+        保存稿件新版本
+      </button>
       <button type="button" disabled={busy} onClick={close}>取消稿件编辑</button>
     </div>
   </form>;

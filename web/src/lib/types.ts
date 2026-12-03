@@ -289,6 +289,18 @@ export type OverviewProject = {
   noted_paper_count: number;
   tasks: Record<TaskStatus | "overdue", number>;
   reading_coverage?: ReadingCoverage;
+  writing_progress?: {
+    manuscripts: number;
+    outline_only: number;
+    drafted: number;
+    unknown: number;
+    tracked_manuscripts: number;
+    chapters: number;
+    confirmed_chapters: number;
+    current_citations: number;
+    unchecked_citations: number;
+    latest_saved_at: string | null;
+  };
   progress?: {
     completed_tasks: number;
     eligible_tasks: number;

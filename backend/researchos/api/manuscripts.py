@@ -15,6 +15,7 @@ from researchos.agent_records import EvidenceStatus
 from researchos.api.research_plans import VersionSummary
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
+from researchos.manuscript_chapters import ManuscriptChapters, carry_chapters, saved_chapters
 from researchos.manuscript_export import MEDIA_TYPES, ExportFormat, Paragraph, render
 from researchos.models import (
     Manuscript,
@@ -42,6 +43,7 @@ class ManuscriptFields(BaseModel):
     outline: str = Field(default="", max_length=8000)
     draft: str = Field(default="", max_length=16000)
     plan_version: int | None = Field(default=None, ge=1, le=2147483647, strict=True)
+    chapters: ManuscriptChapters | None = None
 
 
 class CitationInput(BaseModel):
@@ -67,6 +69,8 @@ class ManuscriptInput(ManuscriptFields):
     def check_citations(self) -> Self:
         if not self.outline and not self.draft:
             raise ValueError("outline or draft is required")
+        if not self.draft and any(chapter.status == "confirmed" for chapter in self.chapters or []):
+            raise ValueError("a draft is required to confirm chapters")
         keys = [item.key for item in self.citations]
         text = self.outline + "\n" + self.draft
         if (
@@ -172,6 +176,7 @@ def _show(db: Session, project: uuid.UUID, version: ManuscriptVersion) -> Manusc
     return ManuscriptOut.model_validate(
         {
             **data,
+            "chapters": saved_chapters(data.get("chapters")),
             "citations": citations,
             "id": version.id,
             "version_no": version.version_no,
@@ -362,6 +367,21 @@ def append_version(
                 "content_hash": block.content_hash,
             }
         )
+    content = payload.model_dump(exclude={"chapters", "citations", "expected_version"})
+    content["citations"] = citations
+    chapters = payload.chapters
+    if chapters is None and manuscript is not None:
+        previous = db.scalar(
+            select(ManuscriptVersion.content).where(
+                ManuscriptVersion.manuscript_id == manuscript.id,
+                ManuscriptVersion.version_no == latest,
+            )
+        )
+        if previous is not None:
+            chapters = carry_chapters(previous, content)
+    if chapters is not None:
+        content["chapters"] = [chapter.model_dump() for chapter in chapters]
+
     if manuscript is None:
         manuscript = Manuscript(question_id=question_id, latest_version=1)
         db.add(manuscript)
@@ -372,10 +392,7 @@ def append_version(
         manuscript_id=manuscript.id,
         version_no=latest + 1,
         created_by=user.id,
-        content={
-            **payload.model_dump(exclude={"citations", "expected_version"}),
-            "citations": citations,
-        },
+        content=content,
     )
     db.add(saved_version)
     db.commit()

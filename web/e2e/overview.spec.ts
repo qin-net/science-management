@@ -51,6 +51,50 @@ const total = (page: Page, key: string) =>
     `[data-testid="overview-total"][data-key="${key}"] .total-value`,
   );
 
+test("HOME-04: the workspace shows confirmed chapters from the current manuscript version", async ({
+  page,
+}) => {
+  await signUp(page);
+  await createProject(page, "Writing progress");
+  await page.goto("/");
+  const writingProgress = page.getByTestId("project-writing-progress");
+  await expect(writingProgress).toContainText("暂无稿件");
+  await writingProgress.getByRole("link", { name: "查看稿件" }).click();
+  await expect(page).toHaveURL(/#project-questions$/);
+
+  const questions = page.getByRole("region", { name: "研究问题" });
+  await questions.getByRole("button", { name: "新建研究问题" }).click();
+  await questions.getByLabel("问题", { exact: true }).fill("What can we write?");
+  await questions.getByRole("button", { name: "保存研究问题" }).click();
+  await questions.getByRole("button", { name: "打开写作工作区" }).click();
+  const writing = questions.getByRole("region", { name: "写作工作区" });
+  await writing.getByRole("button", { name: "新建稿件" }).click();
+  await writing.getByLabel("稿件标题").fill("Confirmed methods");
+  await writing.getByLabel("草稿", { exact: true }).fill("Original draft");
+  await writing.getByRole("button", { name: "添加章节" }).click();
+  await writing.getByLabel("第 1 章标题").fill("Methods");
+  await writing.getByLabel("确认第 1 章").check();
+  await writing.getByRole("button", { name: "添加章节" }).click();
+  await writing.getByLabel("第 2 章标题").fill("Results");
+  await writing.getByRole("button", { name: "保存稿件新版本" }).click();
+  await expect(writing.getByText("Methods · 已确认")).toBeVisible();
+
+  await page.goto("/");
+  await expect(writingProgress.getByTestId("project-chapter-count")).toHaveText("已确认章节 1 / 2");
+  await writingProgress.getByRole("link", { name: "查看稿件" }).click();
+  await questions.getByRole("button", { name: "打开写作工作区" }).click();
+  await writing.getByRole("button", { name: "修订当前稿件" }).click();
+  await writing.getByLabel("草稿", { exact: true }).fill("Edited draft");
+  await expect(writing.getByLabel("确认第 1 章")).not.toBeChecked();
+  await writing.getByRole("button", { name: "保存稿件新版本" }).click();
+  await expect(writing.getByText("Methods · 待确认")).toBeVisible();
+  await writing.getByLabel("打开稿件版本").selectOption("1");
+  await expect(writing.getByText("Methods · 已确认")).toBeVisible();
+
+  await page.goto("/");
+  await expect(writingProgress.getByTestId("project-chapter-count")).toHaveText("已确认章节 0 / 2");
+});
+
 async function viewerOf(browser: Browser, owner: Page, projectUrl: string) {
   const context = await browser.newContext();
   const page = await context.newPage();

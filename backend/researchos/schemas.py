@@ -636,6 +636,19 @@ class ReadingCoverage(BaseModel):
     read_versions: int
 
 
+class OverviewWritingProgress(BaseModel):
+    manuscripts: int = 0
+    outline_only: int = 0
+    drafted: int = 0
+    unknown: int = 0
+    tracked_manuscripts: int = 0
+    chapters: int = 0
+    confirmed_chapters: int = 0
+    current_citations: int = 0
+    unchecked_citations: int = 0
+    latest_saved_at: datetime | None = None
+
+
 class OverviewProject(BaseModel):
     id: uuid.UUID
     name: str
@@ -646,6 +659,7 @@ class OverviewProject(BaseModel):
     tasks: dict[str, int]
     progress: OverviewProjectProgress | None
     reading_coverage: ReadingCoverage
+    writing_progress: OverviewWritingProgress
     last_activity_at: datetime | None
 
 

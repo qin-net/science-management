@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, nulls_last, select
 from sqlalchemy.orm import Session, aliased
 
-from researchos import reading, task_dependencies
+from researchos import reading, task_dependencies, writing_progress
 from researchos.api.tasks import overdue_condition
 from researchos.db import get_db
 from researchos.models import (
@@ -34,6 +34,7 @@ from researchos.schemas import (
     OverviewProjectProgress,
     OverviewTask,
     OverviewTotals,
+    OverviewWritingProgress,
     ReadingCoverage,
 )
 from researchos.security import current_user, require_workspace
@@ -100,6 +101,8 @@ def overview(
     )
     reading_coverage = reading.coverage_by_project(db, workspace_id, user.id)
     no_current_pdf = ReadingCoverage(current_versions=0, read_versions=0)
+    writing = writing_progress.by_project(db, workspace_id)
+    no_manuscripts = OverviewWritingProgress()
     prerequisite = aliased(Task)
     has_unfinished_prerequisite = (
         select(TaskDependency.task_id)
@@ -184,6 +187,7 @@ def overview(
                 tasks=counts,
                 progress=progress,
                 reading_coverage=reading_coverage.get(project.id, no_current_pdf),
+                writing_progress=writing.get(project.id, no_manuscripts),
                 last_activity_at=last_seen.get(project.id),
             )
         )
@@ -256,7 +260,9 @@ def overview(
         today=today,
         task_progress_at=task_progress_at,
         reading_coverage=ReadingCoverage(
-            current_versions=sum(coverage.current_versions for coverage in reading_coverage.values()),
+            current_versions=sum(
+                coverage.current_versions for coverage in reading_coverage.values()
+            ),
             read_versions=sum(coverage.read_versions for coverage in reading_coverage.values()),
         ),
         activity=_activity(db, workspace_id, today),
