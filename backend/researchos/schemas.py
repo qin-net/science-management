@@ -1620,6 +1620,7 @@ class LimitationsOut(BaseModel):
     model_settings: str
     generated_at: datetime
     cached: bool
+    usage: AskUsageOut
 
 
 class ExperimentDesignRequest(Strict):

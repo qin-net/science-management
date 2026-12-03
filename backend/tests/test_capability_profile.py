@@ -313,7 +313,13 @@ def test_s6_tasks_are_mine_with_overdue_evidence_and_clear_empty_reasons(owner: 
     }
 
     empty = dims(profile(viewer))["tasks"]
-    assert empty["reason"] == "no_assigned_tasks" and empty["percent"] is None
+    # The viewer was given one open task above, so this is a small sample, not an empty one.
+    assert (empty["numerator"], empty["denominator"]) == (0, 1)
+    assert empty["reason"] == "small_sample" and empty["percent"] is None
+
+    stranger = sign_up()
+    no_tasks = dims(profile(stranger))["tasks"]
+    assert no_tasks["reason"] == "no_assigned_tasks" and no_tasks["percent"] is None
 
     other = sign_up()
     theirs = other.new_project()["id"]

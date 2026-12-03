@@ -129,7 +129,7 @@ def test_trend_empty_noyears_viewer_and_archived_are_readable(owner, outsider):
         f"/api/v1/projects/{pid}/literature-matrix/timeline"
     ).status_code == 404
 
-    paper, _ = upload(owner, pid)
+    paper = upload(owner, pid)
     no_years = timeline(viewer, pid)
     assert no_years.status_code == 200
     body = no_years.json()

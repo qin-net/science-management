@@ -174,7 +174,7 @@
 后端用例使用真实 PostgreSQL 与本地 fake 模型（`tests/fake_model.py`），不联网。
 
 - D1 权限：非成员 404；viewer 与 member 都能 200；成功响应头是 `private, no-store`。
-- D2 聚合：只取本工作区、目标 UTC 日、`project_id` 非空的事件；其他项目、其他工作区、前一天/后一天、无项目的事件不进入 `sources` 和提示词。
+- D2 聚合：只取本工作区、目标 UTC 日、`project_id` 非空的事件；其他工作区（含其项目）、前一天/后一天、无项目的事件不进入 `sources` 和提示词。本工作区的其他项目属于当天日报。
 - D3 来源字段：`sources` 含事件 ID、类型、中文标签、项目名/ID、操作者、对象类型/ID、标题与 UTC 时间；标题来自数据库对象。
 - D4 提示词：只有工作区和项目名、日期与事件列表；模型系统提示词和 JSON Schema 固定；客户端额外查询参数不能注入事件。
 - D5 来源校验：有效 ID 保留并去重；无效 ID 计入 `dropped_sources`；无有效来源的 item 丢弃并计入 `dropped_items`，文本不出现在响应；`sources` 仍是服务端完整事件列表。

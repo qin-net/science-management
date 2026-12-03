@@ -85,21 +85,23 @@ def test_d2_only_this_workspace_and_day_are_aggregated(owner: Account, model_api
     stranger = sign_up()
     foreign_project = stranger.new_project("Foreign")["id"]
 
+    start = datetime(2026, 11, 15, tzinfo=UTC)
     inside = event(owner, project, event_type="task.created")
-    before = event(owner, project, at=AT - timedelta(microseconds=1))
-    after = event(owner, project, at=AT + timedelta(days=1))
+    before = event(owner, project, at=start - timedelta(microseconds=1))
+    after = event(owner, project, at=start + timedelta(days=1))
     other_project = event(owner, other)
     other_workspace = event(stranger, foreign_project)
     no_project = event(owner, None, event_type="workspace.created", object_type="workspace")
     generated(model_api)
 
     data = fetch(owner).json()
-    assert [source["id"] for source in data["sources"]] == [inside]
+    # The report is workspace-wide: other projects of the workspace belong to the day.
+    assert {source["id"] for source in data["sources"]} == {inside, other_project}
     sent = prompt(model_api)
-    assert inside in sent
-    for absent in (before, after, other_project, other_workspace, no_project):
+    assert inside in sent and other_project in sent
+    for absent in (before, after, other_workspace, no_project):
         assert absent not in sent
-    assert "Alpha" in sent and "Other" not in sent
+    assert "Alpha" in sent and "Other" in sent and "Foreign" not in sent
 
 
 def test_d3_source_events_carry_database_titles_and_utc_times(owner: Account, model_api):
