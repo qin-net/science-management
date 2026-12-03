@@ -13,6 +13,7 @@ from pydantic import (
     Field,
     StrictBool,
     StrictInt,
+    StrictStr,
     field_validator,
     model_validator,
 )
@@ -3191,6 +3192,23 @@ class FormulaExplanationOut(BaseModel):
     usage: AskUsageOut
 
 
+ExperimentMemoryCategory = Literal["tried", "outcome", "lesson", "decision"]
+
+EXPERIMENT_CATEGORY_KIND: dict[str, str] = {
+    "tried": "context",
+    "outcome": "fact",
+    "lesson": "preference",
+    "decision": "constraint",
+}
+EXPERIMENT_KIND_CATEGORY: dict[str, str] = {
+    kind: category for category, kind in EXPERIMENT_CATEGORY_KIND.items()
+}
+
+ExperimentMemoryLinkType = Literal[
+    "paper", "note", "task", "meeting", "submission", "milestone", "decision"
+]
+
+
 class ExperimentMemoryLink(Strict):
     object_type: ExperimentMemoryLinkType
     object_id: uuid.UUID
@@ -3325,7 +3343,6 @@ class ExperimentMemoryRemindersPage(BaseModel):
     total: int
     now: datetime
     stale_after_days: int
-    StrictStr,
 
 
 # --- Code workspace (LAB-06/07/10, specs/lab-code-workspace.md) -----------------------------
@@ -3539,3 +3556,56 @@ class RawCodeAssist(BaseModel):
     suggestions: list[RawCodeSuggestion]
     proposed_content: StrictStr
     caveats: list[StrictStr]
+
+
+# --- Paper-to-code sketch (EXTRA-06, specs/extra-paper-code.md) ------------------------------
+
+
+class PaperCodeRequest(Strict):
+    """One parsed paper, optionally narrowed to specific block ids, plus output languages."""
+
+    block_ids: list[uuid.UUID] | None = None
+    refresh: bool = False
+    code_language: Literal["python"] = "python"
+    notes_language: Literal["zh", "en"] = "zh"
+
+
+class PaperCodeDetailOut(BaseModel):
+    detail: str
+    evidence: list[EvidenceOut]
+
+
+class PaperCodeResultOut(BaseModel):
+    name: str
+    value: str
+    evidence: list[EvidenceOut]
+
+
+class PaperCodeOut(BaseModel):
+    paper_id: uuid.UUID
+    version_id: uuid.UUID
+    version_no: int
+    parse_fingerprint: str
+    coverage: str
+    code_language: Literal["python"]
+    notes_language: Literal["zh", "en"]
+    filename: str
+    code: str | None
+    summary: str
+    grounded_details: list[PaperCodeDetailOut]
+    dependencies: list[str]
+    assumptions: list[str]
+    reported_results: list[PaperCodeResultOut]
+    dropped_details: int
+    dropped_citations: int
+    dropped_results: int
+    truncated: bool
+    not_found: bool
+    warnings: list[str]
+    disclaimer: str
+    prompt_version: int
+    model: str
+    model_settings: str
+    generated_at: datetime
+    cached: bool
+    usage: AskUsageOut
