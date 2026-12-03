@@ -2720,3 +2720,110 @@ export type GpuAllocation = {
   granted_at: string | null;
   expires_at: string | null;
 };
+
+export type CodeFileSummary = {
+  path: string;
+  language: string;
+  version: number;
+  sha256: string;
+  size_bytes: number;
+  source_url: string;
+  updated_at: string;
+  updated_by: string;
+};
+
+export type CodeFileContent = CodeFileSummary & {
+  content: string;
+  message: string;
+  change_set_id: string;
+  created_at: string;
+};
+
+export type CodeFileTree = {
+  items: CodeFileSummary[];
+  limit: number;
+  has_more: boolean;
+};
+
+export type CodeVersionItem = {
+  version: number;
+  sha256: string;
+  size_bytes: number;
+  message: string;
+  source_url: string;
+  change_set_id: string;
+  created_at: string;
+  created_by: string;
+};
+
+export type CodeVersionPage = {
+  path: string;
+  items: CodeVersionItem[];
+  has_more: boolean;
+};
+
+export type CodeDiff = {
+  path: string;
+  from_version: number;
+  to_version: number;
+  from_sha256: string;
+  to_sha256: string;
+  unified_diff: string;
+  added_lines: number;
+  removed_lines: number;
+};
+
+export type CodeGitCommit = {
+  commit: string;
+  change_set_id: string;
+  message: string;
+  file_count: number;
+  created_at: string;
+  created_by: string;
+};
+
+export type CodeGitCommitPage = {
+  items: CodeGitCommit[];
+  has_more: boolean;
+};
+
+export type CodeGitStatus = {
+  mode: "patch_export";
+  external_git_configured: boolean;
+  note: string;
+  file_count: number;
+  commit_count: number;
+  latest_commit: string | null;
+  latest_commit_at: string | null;
+  source_urls: string[];
+};
+
+export type CodeEvidence = {
+  line: number;
+  quote: string;
+};
+
+export type CodeSuggestion = {
+  title: string;
+  explanation: string;
+  evidence: CodeEvidence[];
+  proposed_code: string | null;
+};
+
+export type CodeAssistAction = "generate" | "explain" | "debug" | "optimize";
+
+export type CodeAssistResult = {
+  action: CodeAssistAction;
+  path: string;
+  version: number;
+  sha256: string;
+  answerable: boolean;
+  summary: string;
+  suggestions: CodeSuggestion[];
+  proposed_content: string | null;
+  caveats: string[];
+  dropped_evidence: number;
+  disclaimer: string;
+  model: string | null;
+  usage: { input_tokens: number | null; output_tokens: number | null } | null;
+};

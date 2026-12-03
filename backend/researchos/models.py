@@ -1875,3 +1875,64 @@ class GpuAllocation(Base):
     created_at: Mapped[datetime] = timestamp()
     granted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CodeFileVersion(Base):
+    """One immutable snapshot of a code file (LAB-06/07/10).
+
+    A file is identified by its project-relative path; its current content is the row with the
+    highest version for that path. Saving and restoring only append rows, so history and diffs
+    never depend on a mutable working copy.
+    """
+
+    __tablename__ = "code_file_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "path", "version", name="uq_code_file_version_path_version"
+        ),
+        CheckConstraint("version >= 1", name="ck_code_file_version_number"),
+        CheckConstraint(
+            "char_length(path) between 1 and 300", name="ck_code_file_version_path_length"
+        ),
+        CheckConstraint(
+            "char_length(content) <= 200000", name="ck_code_file_version_content_length"
+        ),
+        CheckConstraint("size_bytes between 0 and 800000", name="ck_code_file_version_size"),
+        CheckConstraint(
+            "char_length(message) <= 200", name="ck_code_file_version_message_length"
+        ),
+        CheckConstraint(
+            "char_length(source_url) <= 2000", name="ck_code_file_version_source_length"
+        ),
+        Index(
+            "ix_code_file_versions_project_path",
+            "project_id",
+            "path",
+            "version",
+        ),
+        Index(
+            "ix_code_file_versions_project_change",
+            "project_id",
+            "change_set_id",
+        ),
+        Index(
+            "ix_code_file_versions_project_created",
+            "project_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    path: Mapped[str] = mapped_column(String(300))
+    language: Mapped[str] = mapped_column(String(32))
+    version: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    change_set_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    message: Mapped[str] = mapped_column(String(200))
+    source_url: Mapped[str] = mapped_column(String(2000))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()

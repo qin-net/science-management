@@ -122,14 +122,14 @@
 | LAB-01 | 研究方向分析、代表论文与技术路线 | P1 | 进行中 | specs/047 已实现按需方向、代表论文与真实年份路线；远端验收待补 |
 | LAB-02 | 空白、候选问题、创新性/可行性评估 | P2 | 进行中 | specs/047 已实现带证据的空白、候选问题与显式 Rubric；远端验收待补 |
 | LAB-03 | Research Opportunity Report | P1 | 进行中 | specs/047 已实现报告组装、空状态与 Markdown 导出；远端验收待补 |
-| LAB-04 | 目标/变量/对照/指标/消融方案 | P2 | 进行中 | specs/experiment-protocols：项目内版本化结构化协议、中文一致性校验、权限/归档与审计事件；本地静态检查通过，远端验收待补 |
-| LAB-05 | 配置、评价脚本、结果模板 | P2 | 进行中 | specs/experiment-protocols：训练配置 schema、五个固定评价模板与有界样例数组自检（不落库、不执行用户代码）；本地静态检查通过，远端验收待补 |
-| LAB-06 | 在线代码编辑、文件树 | P2 | 未做 |  |
-| LAB-07 | AI 代码生成/解释/Debug/优化 | P2 | 未做 |  |
-| LAB-08 | Jupyter Notebook | P2 | 进行中 | 本地静态检查通过，远端验收待补；specs/lab-notebook-runner.md |
-| LAB-09 | Python 沙箱/Docker 环境 | P2 | 进行中 | 本地静态检查通过，远端验收待补；specs/lab-notebook-runner.md |
-| LAB-10 | Git 版本管理 | P2 | 未做 |  |
-| LAB-11 | GPU 资源管理 | P2 | 进行中 | 本地静态检查通过，远端验收待补；specs/lab-notebook-runner.md |
+| LAB-04 | 目标/变量/对照/指标/消融方案 | P2 | 未做 |  |
+| LAB-05 | 配置、评价脚本、结果模板 | P2 | 未做 |  |
+| LAB-06 | 在线代码编辑、文件树 | P2 | 进行中 | specs/lab-code-workspace 已实现 Monaco 文件树与不可变文件快照；本地静态检查通过，远端验收待补 |
+| LAB-07 | AI 代码生成/解释/Debug/优化 | P2 | 进行中 | specs/lab-code-workspace 已实现按文件版本逐字接地与严格证据校验；本地静态检查通过，远端验收待补 |
+| LAB-08 | Jupyter Notebook | P2 | 未做 |  |
+| LAB-09 | Python 沙箱/Docker 环境 | P2 | 未做 |  |
+| LAB-10 | Git 版本管理 | P2 | 进行中 | specs/lab-code-workspace 已实现变更集、diff、恢复与标准 Git 补丁导出及外部接缝；本地静态检查通过，远端验收待补 |
+| LAB-11 | GPU 资源管理 | P2 | 未做 |  |
 | LAB-12 | 参数配置、日志、训练监控、结果存储 | P2 | 进行中 | 已可登记外部结果、参数，并追加带哈希的附件（specs/032、034），未接运行器、日志和监控 |
 | LAB-13 | 数据分析、统计检验与科学图表 | P2 | 进行中 | 已登记指标、按名称和单位对比及同尺度横条图（specs/036），隔离数据库与 Chromium 验收通过；已实现 Welch/Mann–Whitney 检验、Cohen's d 与固定种子 bootstrap 置信区间（specs/experiment-statistics），未做多重比较校正，远端验收待补 |
 | LAB-14 | 超参搜索/贝叶斯优化/多目标优化 | P2 | 未做 |  |

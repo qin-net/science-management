@@ -10,6 +10,7 @@ import { BrainGraphPanel } from "@/components/BrainGraph";
 import { ConflictsPanel } from "@/components/ConflictsPanel";
 import { DebatePanel } from "@/components/DebatePanel";
 import { BrainStarMap } from "@/components/BrainStarMap";
+import { CodeWorkspace } from "@/components/CodeWorkspace";
 import { Decisions } from "@/components/Decisions";
 import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
 import { ExperimentMemoryPanel } from "@/components/ExperimentMemory";
@@ -645,6 +646,11 @@ export default function ProjectPage() {
             />
             <LabNotebook
               key={`lab-notebook:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <CodeWorkspace
+              key={`code:${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />

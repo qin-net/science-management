@@ -3325,3 +3325,217 @@ class ExperimentMemoryRemindersPage(BaseModel):
     total: int
     now: datetime
     stale_after_days: int
+    StrictStr,
+
+
+# --- Code workspace (LAB-06/07/10, specs/lab-code-workspace.md) -----------------------------
+
+
+class CodeFileCreate(Strict):
+    """A new file starts at version 1; the server detects the language from the path."""
+
+    path: str = Field(min_length=1, max_length=300)
+    content: str = Field(default="", max_length=200_000)
+    message: str = Field(default="", max_length=200)
+    source_url: str = Field(default="", max_length=2000)
+
+    @field_validator("path", "content", "message", "source_url")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        value.encode("utf-8")
+        return value
+
+
+class CodeFileUpdate(Strict):
+    """`expected_version` is the optimistic lock; a stale editor gets 409, never overwrites."""
+
+    path: str = Field(min_length=1, max_length=300)
+    content: str = Field(max_length=200_000)
+    expected_version: int = Field(strict=True, ge=1)
+    message: str = Field(default="", max_length=200)
+    source_url: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("path", "content", "message")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        value.encode("utf-8")
+        return value
+
+    @field_validator("source_url")
+    @classmethod
+    def validate_source(cls, value: str | None) -> str | None:
+        if value is not None:
+            if "\x00" in value:
+                raise ValueError("NUL is not allowed")
+            value.encode("utf-8")
+        return value
+
+
+class CodeFileRestore(Strict):
+    """Restoring an old snapshot appends a new version; the old rows stay immutable."""
+
+    path: str = Field(min_length=1, max_length=300)
+    version: int = Field(strict=True, ge=1)
+    expected_version: int = Field(strict=True, ge=1)
+    message: str = Field(default="", max_length=200)
+
+    @field_validator("path", "message")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        value.encode("utf-8")
+        return value
+
+
+class CodeFileSummary(BaseModel):
+    path: str
+    language: str
+    version: int
+    sha256: str
+    size_bytes: int
+    source_url: str
+    updated_at: datetime
+    updated_by: uuid.UUID
+
+
+class CodeFileContent(CodeFileSummary):
+    content: str
+    message: str
+    change_set_id: uuid.UUID
+    created_at: datetime
+
+
+class CodeFileTree(BaseModel):
+    items: list[CodeFileSummary]
+    limit: int
+    has_more: bool
+
+
+class CodeVersionItem(BaseModel):
+    version: int
+    sha256: str
+    size_bytes: int
+    message: str
+    source_url: str
+    change_set_id: uuid.UUID
+    created_at: datetime
+    created_by: uuid.UUID
+
+
+class CodeVersionPage(BaseModel):
+    path: str
+    items: list[CodeVersionItem]
+    has_more: bool
+
+
+class CodeDiffOut(BaseModel):
+    path: str
+    from_version: int
+    to_version: int
+    from_sha256: str
+    to_sha256: str
+    unified_diff: str
+    added_lines: int
+    removed_lines: int
+
+
+class CodeGitCommit(BaseModel):
+    commit: str
+    change_set_id: uuid.UUID
+    message: str
+    file_count: int
+    created_at: datetime
+    created_by: uuid.UUID
+
+
+class CodeGitCommitPage(BaseModel):
+    items: list[CodeGitCommit]
+    has_more: bool
+
+
+class CodeGitStatus(BaseModel):
+    mode: Literal["patch_export"]
+    external_git_configured: bool
+    note: str
+    file_count: int
+    commit_count: int
+    latest_commit: str | None
+    latest_commit_at: datetime | None
+    source_urls: list[str]
+
+
+class CodeAssistRequest(Strict):
+    path: str = Field(min_length=1, max_length=300)
+    version: StrictInt | None = Field(default=None, ge=1)
+    action: Literal["generate", "explain", "debug", "optimize"]
+    instruction: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("path", "instruction")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        value.encode("utf-8")
+        return value
+
+
+class CodeEvidenceOut(BaseModel):
+    line: int
+    quote: str
+
+
+class CodeSuggestionOut(BaseModel):
+    title: str
+    explanation: str
+    evidence: list[CodeEvidenceOut]
+    proposed_code: str | None
+
+
+class CodeUsageOut(BaseModel):
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+class CodeAssistOut(BaseModel):
+    action: Literal["generate", "explain", "debug", "optimize"]
+    path: str
+    version: int
+    sha256: str
+    answerable: bool
+    summary: str
+    suggestions: list[CodeSuggestionOut]
+    proposed_content: str | None
+    caveats: list[str]
+    dropped_evidence: int
+    disclaimer: str
+    model: str | None
+    usage: CodeUsageOut | None
+
+
+class RawCodeEvidence(BaseModel):
+    """Only a quote: the server derives the line number from the verbatim match."""
+
+    model_config = ConfigDict(extra="forbid")
+    quote: StrictStr
+
+
+class RawCodeSuggestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: StrictStr
+    explanation: StrictStr
+    evidence: list[RawCodeEvidence]
+    proposed_code: StrictStr
+
+
+class RawCodeAssist(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answerable: StrictBool
+    summary: StrictStr
+    suggestions: list[RawCodeSuggestion]
+    proposed_content: StrictStr
+    caveats: list[StrictStr]

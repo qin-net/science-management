@@ -528,6 +528,33 @@ def conflict_candidates_reply(body: dict) -> ModelReply:
             }
         )
     )
+def lab_code_reply(body: dict) -> ModelReply:
+    """Quote one real line from the file snapshot plus one fabricated line."""
+    content = body["messages"][0]["content"]
+    root = ET.fromstring(f"<root>{content}</root>")
+    file_element = root.find("file")
+    request = root.find("request")
+    action = request.get("action") if request is not None else "explain"
+    text = (file_element.text or "") if file_element is not None else ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    quote = lines[0] if lines else ""
+    suggestion = {
+        "title": "当前逻辑",
+        "explanation": "这里引用了当前文件版本中的真实一行。",
+        "evidence": [
+            {"quote": quote},
+            {"quote": "This quote was never in the file."},
+        ],
+        "proposed_code": "",
+    }
+    payload = {
+        "answerable": bool(lines),
+        "summary": "当前文件包含一段可核对的代码；这只是解释，不是正确性证明。",
+        "suggestions": [suggestion] if lines else [],
+        "proposed_content": "print('draft')\n" if action == "generate" else "",
+        "caveats": ["仅根据当前版本可见内容。"],
+    }
+    return message_reply(text=json.dumps(payload))
 
 
 def apply_model_mode(model: FakeModel, mode: str) -> None:
@@ -835,6 +862,8 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         model.responder = lab_reply
     elif mode == "conflicts":
         model.responder = conflict_candidates_reply
+    elif mode == "lab_code":
+        model.responder = lab_code_reply
     elif mode == "motivation_empty":
         model.default = message_reply(
             text=json.dumps({"author_statements": [], "interpretations": []})
