@@ -1,0 +1,168 @@
+.flow {
+  height: 520px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #172033;
+}
+
+.card {
+  display: grid;
+  gap: 0.18rem;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.card span {
+  color: var(--muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+}
+
+.card strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+/* Node type accents; the same classes are reused by the legend. */
+.paper { border-left: 3px solid #62c9cf; }
+.method { border-left: 3px solid #b18cf2; }
+.experiment { border-left: 3px solid #e7b874; }
+.dataset { border-left: 3px solid #7fc97f; }
+.note { border-left: 3px solid #e49a9a; }
+.decision { border-left: 3px solid #d6c36a; }
+.meeting { border-left: 3px solid #8fb3e8; }
+.question { border-left: 3px solid #6ee7d2; }
+.hypothesis { border-left: 3px solid #f0a6ca; }
+.technique { border-left: 3px solid #a0a8b8; }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  align-items: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.legend > span {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.08rem 0.5rem;
+}
+
+.legendDivider {
+  border: 0 !important;
+  padding-left: 0 !important;
+  color: var(--cyan) !important;
+}
+
+.tableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.tableWrap table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tableWrap th,
+.tableWrap td {
+  padding: 0.45rem 0.55rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.tableWrap th {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tableWrap tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.rowButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cyan);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.rowButton:hover {
+  text-decoration: underline;
+}
+
+.sourceQuote {
+  margin-top: 0.15rem;
+  color: var(--muted);
+  max-width: 52ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail {
+  display: grid;
+  gap: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.7rem;
+}
+
+.detail strong {
+  margin-left: 0.45rem;
+}
+
+.typeBadge {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.provenance {
+  display: grid;
+  gap: 0.4rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.provenance li {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 0.45rem;
+  align-items: baseline;
+}
+
+.provenanceType {
+  font-size: 0.78rem;
+  color: var(--cyan);
+}
+
+.quote {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0.35rem 0.55rem;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  font-size: 0.8rem;
+  max-height: 6rem;
+  overflow: auto;
+}

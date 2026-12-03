@@ -1,0 +1,825 @@
+"""Read-only research knowledge graph assembled from stored project objects (BRAIN-01/03/04).
+
+The graph is computed per request. Nothing is inferred by a model and nothing is persisted.
+Nodes exist only for real rows in this project; edges exist only where a stored reference
+(foreign key, JSON id list, or a manually entered matrix cell) resolves to another real row.
+References that are missing, foreign or of an unsupported type are counted as dropped
+evidence instead of being guessed.
+"""
+
+import hashlib
+import uuid
+from collections import Counter
+from datetime import UTC, datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query, Response
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session, undefer
+
+from researchos.db import get_db
+from researchos.errors import not_found
+from researchos.models import (
+    Decision,
+    ExperimentInputVersion,
+    ExperimentRun,
+    LiteratureMatrixCell,
+    Meeting,
+    Note,
+    Paper,
+    ProjectMemory,
+    ResearchHypothesis,
+    ResearchPlan,
+    ResearchPlanVersion,
+    ResearchQuestion,
+    User,
+)
+from researchos.security import current_user, require_project
+
+router = APIRouter(prefix="/projects/{project_id}/brain-graph", tags=["brain graph"])
+
+PRIVATE = "private, no-store"
+NODE_CAP = 300
+EDGE_CAP = 600
+EXPANSION_NODE_CAP = 200
+MAX_DEPTH = 3
+TITLE_CHARS = 160
+DETAIL_CHARS = 500
+QUOTE_CHARS = 500
+
+NodeType = Literal[
+    "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
+    "question", "hypothesis", "technique",
+]
+Relation = Literal[
+    "支持", "反驳", "改进", "派生", "验证", "复用", "对比", "冲突", "依赖"
+]
+
+NODE_TYPES: tuple[tuple[NodeType, str], ...] = (
+    ("paper", "论文"),
+    ("method", "方法"),
+    ("experiment", "实验"),
+    ("dataset", "数据集"),
+    ("note", "笔记"),
+    ("decision", "决策"),
+    ("meeting", "会议"),
+    ("question", "问题"),
+    ("hypothesis", "假设"),
+    ("technique", "技术"),
+)
+RELATIONS: tuple[Relation, ...] = (
+    "支持", "反驳", "改进", "派生", "验证", "复用", "对比", "冲突", "依赖",
+)
+NODE_RANK = {name: index for index, (name, _) in enumerate(NODE_TYPES)}
+NODE_LABEL = dict(NODE_TYPES)
+RELATION_RANK = {name: index for index, name in enumerate(RELATIONS)}
+
+
+class Provenance(BaseModel):
+    object_type: str
+    object_id: uuid.UUID
+    field: str
+    quote: str | None = None
+
+
+class GraphNode(BaseModel):
+    id: str
+    type: NodeType
+    type_label: str
+    title: str
+    detail: str | None
+    created_at: datetime | None
+    updated_at: datetime | None
+    link: str
+    provenance: list[Provenance]
+
+
+class GraphEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    relation: Relation
+    relation_label: str
+    provenance: list[Provenance]
+
+
+class GraphRow(BaseModel):
+    node_id: str
+    type: NodeType
+    type_label: str
+    title: str
+    relation: str | None
+    relation_label: str | None
+    target_id: str | None
+    target_title: str | None
+    source: Provenance
+
+
+class TypeSpec(BaseModel):
+    type: NodeType
+    label: str
+
+
+class RelationSpec(BaseModel):
+    relation: Relation
+    label: str
+
+
+class GraphCounts(BaseModel):
+    nodes: int
+    edges: int
+    table_rows: int
+
+
+class GraphCoverage(BaseModel):
+    source_objects: dict[str, int]
+    candidate_edges: int
+    accepted_edges: int
+    dropped_edges: int
+    dropped_by_reason: dict[str, int]
+    truncated: bool
+    node_cap: int
+    edge_cap: int
+    notes: str
+
+
+class ExpansionInfo(BaseModel):
+    root: str
+    depth: int
+    visited: int
+    truncated: bool
+
+
+class GraphResponse(BaseModel):
+    project_id: uuid.UUID
+    generated_at: datetime
+    empty: bool
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    table: list[GraphRow]
+    node_types: list[TypeSpec]
+    relation_types: list[RelationSpec]
+    counts: GraphCounts
+    coverage: GraphCoverage
+    expansion: ExpansionInfo | None
+
+
+class _MutableNode(BaseModel):
+    id: str
+    type: NodeType
+    title: str
+    detail: str | None
+    created_at: datetime | None
+    updated_at: datetime | None
+    provenance: list[Provenance]
+
+
+class _MutableEdge(BaseModel):
+    source: str
+    target: str
+    relation: Relation
+    provenance: list[Provenance]
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _collapse(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _clip(value: str, limit: int) -> str:
+    text = _collapse(value)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _link(project_id: uuid.UUID, object_type: str, object_id: uuid.UUID) -> str:
+    base = f"/projects/{project_id}"
+    if object_type == "paper":
+        return f"{base}/papers/{object_id}"
+    if object_type in {"research_question", "research_hypothesis"}:
+        return f"{base}#project-questions"
+    if object_type in {"experiment_run", "experiment_input_version", "literature_matrix_cell"}:
+        return f"{base}#project-experiments"
+    if object_type == "note":
+        return f"{base}#notes"
+    if object_type == "decision":
+        return f"{base}#project-decisions"
+    if object_type == "meeting":
+        return f"{base}#project-meetings"
+    return base
+
+
+def _prov(
+    object_type: str, object_id: uuid.UUID, field: str, quote: str | None = None
+) -> Provenance:
+    return Provenance(
+        object_type=object_type,
+        object_id=object_id,
+        field=field,
+        quote=quote,
+    )
+
+
+class _Builder:
+    def __init__(self, project_id: uuid.UUID) -> None:
+        self.project_id = project_id
+        self.nodes: dict[str, _MutableNode] = {}
+        self.edges: dict[tuple[str, str, Relation], _MutableEdge] = {}
+        self.dropped: Counter[str] = Counter()
+        self._dropped_keys: set[tuple[str, str, str]] = set()
+        self.source_objects: dict[str, int] = {}
+
+    def node(
+        self,
+        node_type: NodeType,
+        object_id: uuid.UUID | str,
+        title: str,
+        detail: str | None,
+        created_at: datetime | None,
+        updated_at: datetime | None,
+        provenance: Provenance,
+    ) -> str:
+        ident = f"{node_type}:{object_id}"
+        current = self.nodes.get(ident)
+        if current is None:
+            self.nodes[ident] = _MutableNode(
+                id=ident,
+                type=node_type,
+                title=_clip(title, TITLE_CHARS) or "（未命名）",
+                detail=_clip(detail, DETAIL_CHARS) if detail else None,
+                created_at=_utc(created_at),
+                updated_at=_utc(updated_at),
+                provenance=[provenance],
+            )
+        elif provenance not in current.provenance:
+            current.provenance.append(provenance)
+        return ident
+
+    def edge(self, source: str, target: str, relation: Relation, prov: Provenance) -> None:
+        key = (source, target, relation)
+        current = self.edges.get(key)
+        if current is None:
+            self.edges[key] = _MutableEdge(
+                source=source, target=target, relation=relation, provenance=[prov]
+            )
+        elif prov not in current.provenance:
+            current.provenance.append(prov)
+
+    def drop(self, reason: str, source: str, target: str) -> None:
+        key = (reason, source, target)
+        if key not in self._dropped_keys:
+            self._dropped_keys.add(key)
+            self.dropped[reason] += 1
+
+
+def _parse_uuid(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _build(db: Session, project_id: uuid.UUID) -> _Builder:
+    builder = _Builder(project_id)
+
+    papers = list(
+        db.scalars(
+            select(Paper)
+            .where(Paper.project_id == project_id)
+            .order_by(Paper.created_at, Paper.id)
+        )
+    )
+    for paper in papers:
+        detail = ", ".join(paper.authors or [])
+        if paper.year is not None:
+            detail = f"{detail} ({paper.year})" if detail else str(paper.year)
+        builder.node(
+            "paper", paper.id, paper.title or "（未命名文献）", detail,
+            paper.created_at, paper.updated_at,
+            _prov("paper", paper.id, "title"),
+        )
+
+    questions = list(
+        db.scalars(
+            select(ResearchQuestion)
+            .where(ResearchQuestion.project_id == project_id)
+            .order_by(ResearchQuestion.created_at, ResearchQuestion.id)
+        )
+    )
+    for question in questions:
+        builder.node(
+            "question", question.id, question.question, question.scope,
+            question.created_at, question.updated_at,
+            _prov("research_question", question.id, "question"),
+        )
+        for paper_ref in question.paper_ids or []:
+            paper_id = _parse_uuid(paper_ref)
+            target = f"paper:{paper_id}" if paper_id else ""
+            if paper_id is None:
+                builder.drop("invalid_reference", f"question:{question.id}", str(paper_ref))
+            elif target not in builder.nodes:
+                builder.drop("missing_target", f"question:{question.id}", target)
+            else:
+                builder.edge(
+                    f"question:{question.id}", target, "依赖",
+                    _prov("research_question", question.id, "paper_ids"),
+                )
+
+    question_ids = [question.id for question in questions]
+    hypotheses = (
+        list(
+            db.scalars(
+                select(ResearchHypothesis)
+                .where(ResearchHypothesis.question_id.in_(question_ids))
+                .order_by(ResearchHypothesis.created_at, ResearchHypothesis.id)
+            )
+        )
+        if question_ids
+        else []
+    )
+    for hypothesis in hypotheses:
+        builder.node(
+            "hypothesis", hypothesis.id, hypothesis.statement, hypothesis.falsification,
+            hypothesis.created_at, hypothesis.updated_at,
+            _prov("research_hypothesis", hypothesis.id, "statement"),
+        )
+        question_node = f"question:{hypothesis.question_id}"
+        if question_node in builder.nodes:
+            builder.edge(
+                question_node, f"hypothesis:{hypothesis.id}", "派生",
+                _prov("research_hypothesis", hypothesis.id, "question_id"),
+            )
+        else:
+            builder.drop(
+                "missing_target", f"hypothesis:{hypothesis.id}", question_node
+            )
+
+    plan_rows = (
+        db.execute(
+            select(ResearchPlan, ResearchPlanVersion)
+            .join(ResearchPlanVersion, ResearchPlanVersion.plan_id == ResearchPlan.id)
+            .join(ResearchQuestion, ResearchQuestion.id == ResearchPlan.question_id)
+            .where(
+                ResearchQuestion.project_id == project_id,
+                ResearchPlanVersion.version_no == ResearchPlan.latest_version,
+            )
+            .options(undefer(ResearchPlanVersion.content))
+            .order_by(ResearchPlan.question_id)
+        )
+    ).all()
+    for plan, version in plan_rows:
+        question_node = f"question:{plan.question_id}"
+        content = version.content if isinstance(version.content, dict) else {}
+        for item in content.get("papers", []):
+            paper_id = _parse_uuid(item.get("id") if isinstance(item, dict) else item)
+            if paper_id is None:
+                builder.drop("invalid_reference", f"plan:{plan.id}", str(item))
+                continue
+            target = f"paper:{paper_id}"
+            if target not in builder.nodes:
+                builder.drop("missing_target", f"plan:{plan.id}", target)
+                continue
+            if question_node in builder.nodes:
+                builder.edge(
+                    question_node, target, "依赖",
+                    _prov("research_plan_version", version.id, "papers"),
+                )
+        for item in content.get("hypotheses", []):
+            hypothesis_id = _parse_uuid(item.get("id") if isinstance(item, dict) else item)
+            if hypothesis_id is None:
+                builder.drop("invalid_reference", f"plan:{plan.id}", str(item))
+                continue
+            target = f"hypothesis:{hypothesis_id}"
+            if target not in builder.nodes:
+                builder.drop("missing_target", f"plan:{plan.id}", target)
+                continue
+            if question_node in builder.nodes:
+                builder.edge(
+                    question_node, target, "派生",
+                    _prov("research_plan_version", version.id, "hypotheses"),
+                )
+
+    notes = list(
+        db.scalars(
+            select(Note)
+            .where(Note.project_id == project_id)
+            .order_by(Note.created_at, Note.id)
+        )
+    )
+    for note in notes:
+        anchor = note.anchor if isinstance(note.anchor, dict) else None
+        quote = None
+        field = "body"
+        if anchor:
+            quote = anchor.get("quote") or anchor.get("text")
+            if quote:
+                field = "anchor.quote"
+        body = _collapse(note.body) if note.body else ""
+        title = body or (quote or "笔记")
+        builder.node(
+            "note", note.id, title, note.body or quote,
+            note.created_at, note.updated_at,
+            _prov("note", note.id, field, _clip(quote, QUOTE_CHARS) if quote else None),
+        )
+        if note.paper_id is not None:
+            target = f"paper:{note.paper_id}"
+            if target in builder.nodes:
+                builder.edge(
+                    f"note:{note.id}", target, "依赖",
+                    _prov("note", note.id, "paper_id"),
+                )
+            else:
+                builder.drop("missing_target", f"note:{note.id}", target)
+
+    meetings = list(
+        db.scalars(
+            select(Meeting)
+            .where(Meeting.project_id == project_id)
+            .order_by(Meeting.created_at, Meeting.id)
+        )
+    )
+    for meeting in meetings:
+        builder.node(
+            "meeting", meeting.id, meeting.title, meeting.location,
+            meeting.created_at, meeting.updated_at,
+            _prov("meeting", meeting.id, "title"),
+        )
+
+    decisions = list(
+        db.scalars(
+            select(Decision)
+            .where(Decision.project_id == project_id)
+            .order_by(Decision.created_at, Decision.id)
+        )
+    )
+    for decision in decisions:
+        builder.node(
+            "decision", decision.id, decision.title, decision.decision,
+            decision.created_at, decision.updated_at,
+            _prov("decision", decision.id, "title"),
+        )
+
+    inputs = list(
+        db.scalars(
+            select(ExperimentInputVersion)
+            .where(ExperimentInputVersion.project_id == project_id)
+            .order_by(ExperimentInputVersion.created_at, ExperimentInputVersion.id)
+        )
+    )
+    input_by_id = {item.id: item for item in inputs}
+    for item in inputs:
+        if item.kind == "dataset":
+            builder.node(
+                "dataset", item.id, f"{item.name} · {item.version}", item.source or None,
+                item.created_at, item.created_at,
+                _prov("experiment_input_version", item.id, "name"),
+            )
+
+    runs = list(
+        db.scalars(
+            select(ExperimentRun)
+            .where(ExperimentRun.project_id == project_id)
+            .order_by(ExperimentRun.created_at, ExperimentRun.id)
+        )
+    )
+    for run in runs:
+        record = run.record if isinstance(run.record, dict) else {}
+        builder.node(
+            "experiment", run.id, str(record.get("title") or "（未命名实验）"),
+            str(record.get("result")) if record.get("result") else None,
+            run.created_at, run.created_at,
+            _prov("experiment_run", run.id, "record.title"),
+        )
+        if run.dataset_input_id is not None:
+            target = f"dataset:{run.dataset_input_id}"
+            if target in builder.nodes:
+                builder.edge(
+                    f"experiment:{run.id}", target, "复用",
+                    _prov("experiment_run", run.id, "dataset_input_id"),
+                )
+            else:
+                builder.drop("missing_target", f"experiment:{run.id}", target)
+        if run.environment_input_id is not None:
+            target = f"environment:{run.environment_input_id}"
+            if run.environment_input_id in input_by_id:
+                # Environment versions are real rows, but the BRAIN node vocabulary for this
+                # slice has no environment type, so the link is reported as dropped, not drawn.
+                builder.drop("unsupported_entity_type", f"experiment:{run.id}", target)
+            else:
+                builder.drop("missing_target", f"experiment:{run.id}", target)
+
+    cells = list(
+        db.scalars(
+            select(LiteratureMatrixCell)
+            .join(Paper, Paper.id == LiteratureMatrixCell.paper_id)
+            .where(
+                Paper.project_id == project_id,
+                LiteratureMatrixCell.dimension == "method",
+            )
+            .order_by(LiteratureMatrixCell.paper_id, LiteratureMatrixCell.dimension)
+        )
+    )
+    for cell in cells:
+        text = cell.text.strip()
+        line = next((part.strip() for part in text.splitlines() if part.strip()), "")
+        if not line:
+            continue
+        normalized = line.casefold()
+        method_id = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
+        source = f"paper:{cell.paper_id}"
+        if source not in builder.nodes:
+            builder.drop("missing_target", f"matrix_cell:{cell.paper_id}:method", source)
+            continue
+        builder.node(
+            "method", method_id, line, text, None, None,
+            _prov(
+                "literature_matrix_cell", cell.paper_id, "method",
+                _clip(text, QUOTE_CHARS),
+            ),
+        )
+        builder.edge(
+            source, f"method:{method_id}", "依赖",
+            _prov(
+                "literature_matrix_cell", cell.paper_id, "method",
+                _clip(text, QUOTE_CHARS),
+            ),
+        )
+
+    memories = list(
+        db.scalars(
+            select(ProjectMemory)
+            .where(ProjectMemory.project_id == project_id)
+            .order_by(ProjectMemory.created_at, ProjectMemory.id)
+        )
+    )
+    for memory in memories:
+        for item in memory.source_refs or []:
+            ref_type = str(item.get("object_type", "")) if isinstance(item, dict) else ""
+            ref_id = _parse_uuid(item.get("object_id")) if isinstance(item, dict) else None
+            target = f"{ref_type}:{ref_id}" if ref_id else f"{ref_type}:?"
+            if ref_id is None or ref_type not in NODE_RANK:
+                builder.drop("unsupported_entity_type", f"memory:{memory.id}", target)
+            elif target not in builder.nodes:
+                builder.drop("missing_target", f"memory:{memory.id}", target)
+            else:
+                # A project memory has no graph node in this slice, so the reference cannot be
+                # drawn as a typed edge from a memory node. Counted, never guessed.
+                builder.drop("unsupported_entity_type", f"memory:{memory.id}", target)
+
+    builder.source_objects = {
+        "papers": len(papers),
+        "questions": len(questions),
+        "hypotheses": len(hypotheses),
+        "plans": len(plan_rows),
+        "notes": len(notes),
+        "meetings": len(meetings),
+        "decisions": len(decisions),
+        "experiments": len(runs),
+        "datasets": sum(1 for item in inputs if item.kind == "dataset"),
+        "method_cells": len(cells),
+        "memories": len(memories),
+    }
+    return builder
+
+
+def _node_sort_key(node: _MutableNode) -> tuple[int, str, str]:
+    return (NODE_RANK[node.type], node.title.casefold(), node.id)
+
+
+def _edge_sort_key(edge: _MutableEdge) -> tuple[int, str, str]:
+    return (RELATION_RANK[edge.relation], edge.source, edge.target)
+
+
+def _public_node(builder: _Builder, node: _MutableNode) -> GraphNode:
+    return GraphNode(
+        id=node.id,
+        type=node.type,
+        type_label=NODE_LABEL[node.type],
+        title=node.title,
+        detail=node.detail,
+        created_at=node.created_at,
+        updated_at=node.updated_at,
+        link=_link(
+            builder.project_id,
+            node.provenance[0].object_type,
+            node.provenance[0].object_id,
+        ),
+        provenance=node.provenance,
+    )
+
+
+def _public_edge(edge: _MutableEdge) -> GraphEdge:
+    return GraphEdge(
+        id=f"{edge.source}|{edge.relation}|{edge.target}",
+        source=edge.source,
+        target=edge.target,
+        relation=edge.relation,
+        relation_label=edge.relation,
+        provenance=edge.provenance,
+    )
+
+
+def _table(
+    nodes: list[_MutableNode], edges: list[_MutableEdge]
+) -> list[GraphRow]:
+    outgoing: dict[str, list[_MutableEdge]] = {}
+    for edge in edges:
+        outgoing.setdefault(edge.source, []).append(edge)
+    rows: list[GraphRow] = []
+    for node in nodes:
+        selected = outgoing.get(node.id)
+        if selected:
+            for edge in selected:
+                target = next((item for item in nodes if item.id == edge.target), None)
+                rows.append(
+                    GraphRow(
+                        node_id=node.id,
+                        type=node.type,
+                        type_label=NODE_LABEL[node.type],
+                        title=node.title,
+                        relation=edge.relation,
+                        relation_label=edge.relation,
+                        target_id=edge.target,
+                        target_title=target.title if target else None,
+                        source=edge.provenance[0],
+                    )
+                )
+        else:
+            rows.append(
+                GraphRow(
+                    node_id=node.id,
+                    type=node.type,
+                    type_label=NODE_LABEL[node.type],
+                    title=node.title,
+                    relation=None,
+                    relation_label=None,
+                    target_id=None,
+                    target_title=None,
+                    source=node.provenance[0],
+                )
+            )
+    rows.sort(
+        key=lambda row: (
+            NODE_RANK[row.type],
+            row.title.casefold(),
+            row.node_id,
+            RELATION_RANK.get(row.relation, 99) if row.relation else 99,
+            row.target_id or "",
+        )
+    )
+    return rows
+
+
+def _expand(
+    nodes: dict[str, _MutableNode],
+    edges: dict[tuple[str, str, Relation], _MutableEdge],
+    root: str,
+    depth: int,
+) -> tuple[list[_MutableNode], list[_MutableEdge], ExpansionInfo]:
+    adjacency: dict[str, set[str]] = {ident: set() for ident in nodes}
+    for edge in edges.values():
+        adjacency.setdefault(edge.source, set()).add(edge.target)
+        adjacency.setdefault(edge.target, set()).add(edge.source)
+    included = {root}
+    frontier = [root]
+    truncated = False
+    for _ in range(depth):
+        following: list[str] = []
+        for ident in frontier:
+            for neighbour in sorted(adjacency.get(ident, ())):
+                if neighbour in included:
+                    continue
+                if len(included) >= EXPANSION_NODE_CAP:
+                    truncated = True
+                    continue
+                included.add(neighbour)
+                following.append(neighbour)
+        frontier = sorted(following)
+        if not frontier:
+            break
+    selected_nodes = sorted(
+        (nodes[ident] for ident in included if ident in nodes), key=_node_sort_key
+    )
+    picked_edges = []
+    for edge in edges.values():
+        if edge.source in included and edge.target in included:
+            picked_edges.append(edge)
+    picked_edges.sort(key=_edge_sort_key)
+    if len(picked_edges) > EDGE_CAP:
+        picked_edges = picked_edges[:EDGE_CAP]
+        truncated = True
+    info = ExpansionInfo(
+        root=root, depth=depth, visited=len(selected_nodes), truncated=truncated
+    )
+    return selected_nodes, picked_edges, info
+
+
+def _response(
+    db: Session,
+    project_id: uuid.UUID,
+    *,
+    node_id: str | None,
+    depth: int,
+) -> GraphResponse:
+    builder = _build(db, project_id)
+    full_nodes = builder.nodes
+    full_edges = builder.edges
+
+    expansion: ExpansionInfo | None = None
+    if node_id is not None:
+        if node_id not in full_nodes:
+            raise not_found("graph node")
+        selected_nodes, selected_edges, expansion = _expand(
+            full_nodes, full_edges, node_id, depth
+        )
+        truncated = expansion.truncated
+    else:
+        ordered_nodes = sorted(full_nodes.values(), key=_node_sort_key)
+        truncated = len(ordered_nodes) > NODE_CAP
+        selected_nodes = ordered_nodes[:NODE_CAP]
+        selected_ids = {node.id for node in selected_nodes}
+        available_edges = sorted(
+            (
+                edge
+                for edge in full_edges.values()
+                if edge.source in selected_ids and edge.target in selected_ids
+            ),
+            key=_edge_sort_key,
+        )
+        if len(available_edges) > EDGE_CAP:
+            available_edges = available_edges[:EDGE_CAP]
+            truncated = True
+        selected_edges = available_edges
+
+    nodes = [_public_node(builder, node) for node in selected_nodes]
+    edges = [_public_edge(edge) for edge in selected_edges]
+    accepted = len(builder.edges)
+    dropped = sum(builder.dropped.values())
+    coverage = GraphCoverage(
+        source_objects=builder.source_objects,
+        candidate_edges=accepted + dropped,
+        accepted_edges=accepted,
+        dropped_edges=dropped,
+        dropped_by_reason=dict(sorted(builder.dropped.items())),
+        truncated=truncated,
+        node_cap=EXPANSION_NODE_CAP if node_id is not None else NODE_CAP,
+        edge_cap=EDGE_CAP,
+        notes=(
+            "Only stored references are drawn. Model inference, text similarity and "
+            "unpersisted citation-provider edges are omitted; unresolved references are "
+            "counted as dropped."
+        ),
+    )
+    return GraphResponse(
+        project_id=project_id,
+        generated_at=datetime.now(UTC),
+        empty=not nodes,
+        nodes=nodes,
+        edges=edges,
+        table=_table(selected_nodes, selected_edges),
+        node_types=[TypeSpec(type=name, label=label) for name, label in NODE_TYPES],
+        relation_types=[RelationSpec(relation=name, label=name) for name in RELATIONS],
+        counts=GraphCounts(nodes=len(nodes), edges=len(edges), table_rows=0),
+        coverage=coverage,
+        expansion=expansion,
+    )
+
+
+def _finish(response: GraphResponse) -> GraphResponse:
+    response.counts.table_rows = len(response.table)
+    return response
+
+
+@router.get("", response_model=GraphResponse)
+def get_graph(
+    project_id: uuid.UUID,
+    response: Response,
+    node_id: str | None = Query(default=None, min_length=3, max_length=200),
+    depth: int = Query(default=1, ge=1, le=MAX_DEPTH),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> GraphResponse:
+    require_project(db, user, project_id)
+    response.headers["Cache-Control"] = PRIVATE
+    return _finish(_response(db, project_id, node_id=node_id, depth=depth))
+
+
+@router.get("/nodes/{node_id}", response_model=GraphResponse)
+def expand_node(
+    project_id: uuid.UUID,
+    node_id: str,
+    response: Response,
+    depth: int = Query(default=1, ge=1, le=MAX_DEPTH),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> GraphResponse:
+    require_project(db, user, project_id)
+    response.headers["Cache-Control"] = PRIVATE
+    return _finish(_response(db, project_id, node_id=node_id, depth=depth))

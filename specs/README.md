@@ -88,6 +88,7 @@
 | [research-dna.md](./research-dna.md) | P3 Research DNA：七个解释性维度、固定公式与上限、证据回查与仅响应自评（EXTRA-04） |
 | [daily-report.md](./daily-report.md) | P1 AI 科研日报：按事件生成并校验来源（HOME-02） |
 | [brain-project-memory-decisions.md](./brain-project-memory-decisions.md) | P1 项目记忆与决策记忆、长期复查提醒（BRAIN-07、BRAIN-10） |
+| [brain-research-graph.md](./brain-research-graph.md) | P1 统一科研对象与关系图谱、2D 图谱与表格（BRAIN-01、BRAIN-03、BRAIN-04） |
 | [task-dependencies-contract.md](task-dependencies-contract.md) | P1 任务依赖图与里程碑版本实施契约（PROJ-04） |
 | [project-analytics.md](./project-analytics.md) | P1 项目进度统计与确定性风险规则（PROJ-05、PROJ-08 部分） |
 | [project-goal-planning.md](./project-goal-planning.md) | P1–P2 目标分期草案与进度调整建议（PROJ-06、PROJ-07） |

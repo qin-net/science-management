@@ -6,6 +6,7 @@ import { type ChangeEvent, type FormEvent, useState } from "react";
 
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
+import { BrainGraphPanel } from "@/components/BrainGraph";
 import { Decisions } from "@/components/Decisions";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
@@ -508,6 +509,7 @@ export default function ProjectPage() {
             </div>
             <ProjectMaterials key={project.data.id} projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"} refresh={notesRefresh} />
+            <BrainGraphPanel key={`brain-graph:${project.data.id}`} projectId={project.data.id} />
             <ProjectAnalytics key={`analytics:${project.data.id}`} projectId={project.data.id} />
             <ProjectPlanning
               key={`planning:${project.data.id}`}
