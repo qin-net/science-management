@@ -20,6 +20,19 @@ type Version = {
 };
 type Listing = { latest: Version | null; versions: { version_no: number }[]; has_more: boolean };
 type Diff = { lines: string[]; truncated: boolean };
+type FormatFinding = {
+  rule: string; severity: "info" | "warning"; path: string[]; paragraph_index: number;
+  excerpt: string; message: string;
+};
+type FormatCoverage = {
+  rule: string; label: string; status: "ran" | "not_checkable"; findings: number;
+  note: string | null;
+};
+type FormatResult = {
+  manuscript_id: string; question_id: string; version_no: number | null; available: boolean;
+  reason: string | null; findings: FormatFinding[]; total_findings: number; truncated: boolean;
+  coverage: FormatCoverage[];
+};
 const LIMIT = 10;
 const BLOCK_LIMIT = 100;
 const MAX_CHAPTERS = 40;
@@ -266,6 +279,75 @@ function Compare({ base, before, after }: { base: string; before: number; after:
   </section>;
 }
 
+function FormatCheck({ projectId, version }: { projectId: string; version: Version }) {
+  const [result, setResult] = useState<FormatResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+
+  async function run() {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await api<FormatResult>(
+        `/projects/${projectId}/manuscripts/${version.manuscript_id}/format-check`,
+      ));
+    } catch (err) {
+      setError(err as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const groups = (result?.findings ?? []).reduce<Record<string, FormatFinding[]>>(
+    (all, finding) => {
+      (all[finding.rule] ??= []).push(finding);
+      return all;
+    },
+    {},
+  );
+
+  return <section aria-label="格式检查" className="stack">
+    <div className="row">
+      <strong>格式检查</strong>
+      <button type="button" data-testid="format-check-run" disabled={busy} onClick={() => void run()}>
+        {busy ? "正在检查" : "运行格式检查"}
+      </button>
+      <span className="muted small">只检查当前版本（第 {version.version_no} 版），不写入数据。</span>
+    </div>
+    {error && <ErrorNotice error={error} onRetry={() => void run()} />}
+    {result && !result.available && <p data-testid="format-check-unavailable">{result.reason}</p>}
+    {result?.available && <>
+      {result.findings.length === 0
+        ? <p data-testid="format-check-empty">未发现格式问题</p>
+        : Object.entries(groups).map(([rule, findings]) => {
+          const label = result.coverage.find((item) => item.rule === rule)?.label ?? rule;
+          return <div key={rule}>
+            <h5>{label}（{findings.length} 条）</h5>
+            <ul>{findings.map((finding, index) => <li
+              key={`${finding.rule}:${finding.paragraph_index}:${index}`}
+              data-testid="format-finding"
+              data-rule={finding.rule}
+              data-severity={finding.severity}
+            >
+              <span>{finding.severity === "warning" ? "警告" : "提示"}</span>
+              {" · "}{finding.path.join(" / ")} · 第 {finding.paragraph_index + 1} 段
+              <div>{finding.message}</div>
+              {finding.excerpt && <code>{finding.excerpt}</code>}
+            </li>)}</ul>
+          </div>;
+        })}
+      {result.truncated && <p>仅显示前 {result.findings.length} 条，共 {result.total_findings} 条。</p>}
+      <div data-testid="format-coverage">
+        <strong>规则覆盖</strong>
+        <ul>{result.coverage.map((item) => <li key={item.rule}>
+          {item.label}：{item.status === "ran" ? "已检查" : "无法检查"}
+          {item.note ? `（${item.note}）` : ""}
+        </li>)}</ul>
+      </div>
+    </>}
+  </section>;
+}
+
 export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
   projectId: string; questionId: string; canWrite: boolean; onSaved?: () => Promise<void>;
 }) {
@@ -299,6 +381,7 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
           {[...new Set([latest.version_no, ...items.data.versions.map((item) => item.version_no), ...(compareWith ? [compareWith] : [])])].filter((v) => v !== current).map((v) => <option value={v} key={v}>第 {v} 版</option>)}
         </select></label>}
         {compareWith && current && compareWith !== current && <Compare key={`${compareWith}:${current}`} base={base} before={compareWith} after={current} />}
+        <FormatCheck key={latest.version_no} projectId={projectId} version={latest} />
       </>}
       <div className="row">
         {canWrite && <button type="button" onClick={() => setEditing({ version: latest ?? null })}>{latest ? "修订当前稿件" : "新建稿件"}</button>}

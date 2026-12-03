@@ -1,10 +1,9 @@
 """Immutable drafts with checked source anchors; the workbench does not execute content."""
 
-import re
 import uuid
 from difflib import unified_diff
 from itertools import islice
-from typing import Self
+from typing import Literal, Self
 
 from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -17,6 +16,7 @@ from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.manuscript_chapters import ManuscriptChapters, carry_chapters, saved_chapters
 from researchos.manuscript_export import MEDIA_TYPES, ExportFormat, Paragraph, render
+from researchos.manuscript_format import CITE, RULES, lint_manuscript
 from researchos.models import (
     Manuscript,
     ManuscriptVersion,
@@ -34,7 +34,9 @@ router = APIRouter(
     prefix="/projects/{project_id}/research-questions/{question_id}/manuscript",
     tags=["manuscripts"],
 )
-CITE = re.compile(r"\[\[cite:([a-zA-Z0-9_-]{1,32})\]\]")
+# A second view: linting is addressed by manuscript id so viewers can check the current
+# version without knowing its research-question path.
+project_router = APIRouter(prefix="/projects/{project_id}/manuscripts", tags=["manuscripts"])
 PRIVATE = "private, no-store"
 
 
@@ -398,3 +400,128 @@ def append_version(
     db.commit()
     db.refresh(saved_version)
     return _show(db, project_id, saved_version)
+
+
+class FormatFindingOut(BaseModel):
+    rule: str
+    severity: Literal["info", "warning"]
+    path: list[str]
+    paragraph_index: int
+    excerpt: str
+    message: str
+
+
+class FormatCoverageOut(BaseModel):
+    rule: str
+    label: str
+    status: Literal["ran", "not_checkable"]
+    findings: int
+    note: str | None
+
+
+class FormatCheckOut(BaseModel):
+    manuscript_id: uuid.UUID
+    question_id: uuid.UUID
+    version_no: int | None
+    available: bool
+    reason: str | None
+    findings: list[FormatFindingOut]
+    total_findings: int
+    truncated: bool
+    coverage: list[FormatCoverageOut]
+
+
+def _unavailable_coverage(reason: str) -> list[FormatCoverageOut]:
+    return [
+        FormatCoverageOut(
+            rule=rule, label=label, status="not_checkable", findings=0, note=reason
+        )
+        for rule, label in RULES
+    ]
+
+
+@project_router.get("/{manuscript_id}/format-check", response_model=FormatCheckOut)
+def format_check(
+    project_id: uuid.UUID,
+    manuscript_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> FormatCheckOut:
+    """Lint the current version without writing or storing any result."""
+    require_project(db, user, project_id)
+    manuscript = db.scalar(
+        select(Manuscript)
+        .join(ResearchQuestion, ResearchQuestion.id == Manuscript.question_id)
+        .where(Manuscript.id == manuscript_id, ResearchQuestion.project_id == project_id)
+    )
+    if manuscript is None:
+        raise not_found("manuscript")
+    response.headers["Cache-Control"] = PRIVATE
+    version = db.scalar(
+        select(ManuscriptVersion)
+        .options(undefer(ManuscriptVersion.content))
+        .where(
+            ManuscriptVersion.manuscript_id == manuscript.id,
+            ManuscriptVersion.version_no == manuscript.latest_version,
+        )
+    )
+    reason = "当前稿件版本不存在"
+    if version is None:
+        return FormatCheckOut(
+            manuscript_id=manuscript.id,
+            question_id=manuscript.question_id,
+            version_no=None,
+            available=False,
+            reason=reason,
+            findings=[],
+            total_findings=0,
+            truncated=False,
+            coverage=_unavailable_coverage(reason),
+        )
+    content = version.content if isinstance(version.content, dict) else {}
+    chapters = content.get("chapters")
+    chapter_rows = chapters if isinstance(chapters, list) else []
+    citations = content.get("citations")
+    bound_keys: set[str] = set()
+    if isinstance(citations, list):
+        for citation in citations:
+            if isinstance(citation, dict) and isinstance(citation.get("key"), str):
+                bound_keys.add(citation["key"])
+    result = lint_manuscript(
+        title=str(content.get("title") or ""),
+        outline=content.get("outline") if isinstance(content.get("outline"), str) else "",
+        draft=content.get("draft") if isinstance(content.get("draft"), str) else "",
+        chapters=chapter_rows,
+        bound_keys=bound_keys,
+    )
+    return FormatCheckOut(
+        manuscript_id=manuscript.id,
+        question_id=manuscript.question_id,
+        version_no=version.version_no,
+        available=True,
+        reason=None,
+        findings=[
+            FormatFindingOut(
+                rule=finding.rule,
+                severity=finding.severity,
+                path=list(finding.path),
+                paragraph_index=finding.paragraph_index,
+                excerpt=finding.excerpt,
+                message=finding.message,
+            )
+            for finding in result.findings
+        ],
+        total_findings=result.total_findings,
+        truncated=result.truncated,
+        coverage=[
+            FormatCoverageOut(
+                rule=row.rule,
+                label=row.label,
+                status=row.status,
+                findings=row.findings,
+                note=row.note,
+            )
+            for row in result.coverage
+        ],
+    )

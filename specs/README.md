@@ -40,6 +40,7 @@
 | [022-p1-research-questions.md](./022-p1-research-questions.md) | P1.3：研究问题与可证伪假设 |
 | [023-p1-research-plans.md](./023-p1-research-plans.md) | P1.3：版本化研究方案 |
 | [024-p1-writing-workspace.md](./024-p1-writing-workspace.md) | P1.4：可追溯写作工作区（人工切片） |
+| [manuscript-format-check.md](./manuscript-format-check.md) | WRITE-11：稿件图表与格式规范检查（确定性 lint） |
 | [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报 |
 | [026-p1-meeting-pptx.md](./026-p1-meeting-pptx.md) | P1.5：离线组会 PPTX |
 | [027-p1-delivery-bundle.md](./027-p1-delivery-bundle.md) | P1.6：可核对的组会成果包 |

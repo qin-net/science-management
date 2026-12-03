@@ -126,6 +126,9 @@ def create_app() -> FastAPI:
         agent_executions,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
+    app.include_router(
+        manuscripts.project_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)]
+    )
     app.include_router(radar.home_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
     app.include_router(health.router)
     return app
