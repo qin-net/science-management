@@ -1,7 +1,7 @@
 """Project-defined literature matrix dimensions (specs/matrix-custom-dimensions.md, MATRIX-02)."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -81,8 +81,9 @@ def render_dimension(item: MatrixDimension) -> DimensionOut:
         position=item.position,
         version=item.version,
         created_by=item.created_by,
-        created_at=item.created_at,
-        updated_at=item.updated_at,
+        # Instants leave the API in UTC; the display zone is a separate field.
+        created_at=item.created_at.astimezone(UTC),
+        updated_at=item.updated_at.astimezone(UTC),
     )
 
 
