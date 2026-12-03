@@ -202,6 +202,7 @@ export type SearchResponse = {
 };
 
 export type NoteKind = "project" | "paper" | "annotation";
+export type NoteBodyFormat = "plain" | "markdown";
 
 export type NoteAnchor = {
   version_id: string;
@@ -227,6 +228,7 @@ export type Note = {
   author_id: string;
   author_name: string;
   body: string;
+  body_format: NoteBodyFormat;
   version: number;
   editable: boolean;
   deletable: boolean;

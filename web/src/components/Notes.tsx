@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
+import { NoteBody, NoteBodyEditor } from "@/components/NoteBody";
 import { ErrorNotice, formatTime, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
-import type { Note, NotesPage } from "@/lib/types";
+import type { Note, NoteBodyFormat, NotesPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
 const KIND_LABELS = { project: "项目笔记", paper: "无来源", annotation: "批注" } as const;
@@ -88,20 +89,21 @@ function NoteItem({
   onJump?: (note: Note) => void;
   onChanged: () => Promise<void>;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(note.body);
+  const [draft, setDraft] = useState<Pick<Note, "body" | "body_format" | "version"> | null>(null);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function save() {
+    if (!draft) return;
     setBusy(true);
     setError(null);
     try {
       await sendJson(`/projects/${projectId}/notes/${note.id}`, "PATCH", {
-        body: draft,
-        expected_version: note.version,
+        body: draft.body,
+        body_format: draft.body_format,
+        expected_version: draft.version,
       });
-      setEditing(false);
+      setDraft(null);
       await onChanged();
     } catch (failure) {
       // The draft stays in the box: a conflict must not cost the user what they typed.
@@ -144,19 +146,20 @@ function NoteItem({
         </Link>
       )}
       <Anchor note={note} currentVersionNo={currentVersionNo} onJump={onJump} />
-      {editing ? (
+      {draft ? (
         <>
-          <textarea
-            aria-label="编辑笔记"
-            value={draft}
-            maxLength={20000}
-            rows={4}
-            onChange={(event) => setDraft(event.target.value)}
+          <NoteBodyEditor
+            editing
+            body={draft.body}
+            format={draft.body_format}
+            disabled={busy}
+            onBodyChange={(body) => setDraft({ ...draft, body })}
+            onFormatChange={(body_format) => setDraft({ ...draft, body_format })}
           />
           <div className="row">
             <button
               className="primary"
-              disabled={busy || (note.kind !== "annotation" && draft.trim() === "")}
+              disabled={busy || (note.kind !== "annotation" && draft.body.trim() === "")}
               onClick={() => void save()}
             >
               保存
@@ -164,8 +167,7 @@ function NoteItem({
             <button
               disabled={busy}
               onClick={() => {
-                setEditing(false);
-                setDraft(note.body);
+                setDraft(null);
                 setError(null);
               }}
             >
@@ -174,22 +176,17 @@ function NoteItem({
           </div>
         </>
       ) : (
-        note.body && (
-          <p className="note-body" data-testid="note-body">
-            {note.body}
-          </p>
-        )
+        note.body && <NoteBody body={note.body} format={note.body_format} testId="note-body" />
       )}
       {error && <ErrorNotice error={error} />}
-      {!editing && (note.editable || note.deletable) && (
+      {!draft && (note.editable || note.deletable) && (
         <div className="row">
           {note.editable && (
             <button
               disabled={busy}
-              onClick={() => {
-                setDraft(note.body);
-                setEditing(true);
-              }}
+              onClick={() =>
+                setDraft({ body: note.body, body_format: note.body_format, version: note.version })
+              }
             >
               编辑
             </button>
@@ -240,6 +237,7 @@ export function Notes({
     `${projectId}:${paperId ?? "all"}:${refresh}`,
   );
   const [body, setBody] = useState("");
+  const [bodyFormat, setBodyFormat] = useState<NoteBodyFormat>("plain");
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -247,7 +245,7 @@ export function Notes({
     setBusy(true);
     setError(null);
     try {
-      const payload: Record<string, unknown> = { body };
+      const payload: Record<string, unknown> = { body, body_format: bodyFormat };
       if (paperId) {
         payload.paper_id = paperId;
       }
@@ -263,6 +261,7 @@ export function Notes({
       }
       await sendJson(`/projects/${projectId}/notes`, "POST", payload);
       setBody("");
+      setBodyFormat("plain");
       await notes.reload();
       onNotesChanged?.();
       if (anchored === "selection") {
@@ -285,17 +284,13 @@ export function Notes({
       <h2>笔记{notes.data ? `（${notes.data.total}）` : ""}</h2>
       {canWrite && (
         <form className="stack" onSubmit={submit}>
-          <label>
-            笔记内容
-            <textarea
-              name="note"
-              value={body}
-              maxLength={20000}
-              rows={3}
-              disabled={busy}
-              onChange={(event) => setBody(event.target.value)}
-            />
-          </label>
+          <NoteBodyEditor
+            body={body}
+            format={bodyFormat}
+            onBodyChange={setBody}
+            onFormatChange={setBodyFormat}
+            disabled={busy}
+          />
           <div className="row">
             <button className="primary" disabled={busy || body.trim() === ""}>
               {paperId ? "添加文献笔记（无来源）" : "添加项目笔记"}

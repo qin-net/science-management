@@ -117,6 +117,7 @@ def _render(
                 author_id=note.author_id,
                 author_name=authors.get(note.author_id, ""),
                 body=note.body,
+                body_format=note.body_format,
                 version=note.version,
                 editable=writable and mine,
                 deletable=writable and (mine or manager),
@@ -261,6 +262,7 @@ def create_note(
         version_id=version_id,
         author_id=user.id,
         body=payload.body,
+        body_format=payload.body_format,
         anchor=anchor,
         version=1,
     )
@@ -305,6 +307,8 @@ def update_note(
     if note.anchor is None and not payload.body:
         raise ApiError(422, "validation_error", "the note is empty", {"fields": [{"loc": "body"}]})
     note.body = payload.body
+    if "body_format" in payload.model_fields_set:
+        note.body_format = payload.body_format
     note.version += 1
     events.record(
         db,

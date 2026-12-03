@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, date, datetime
+from typing import Literal
 
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
@@ -297,6 +298,9 @@ class PaperChunk(Base):
     embedding: Mapped[list[float]] = mapped_column(VECTOR(384), deferred=True)
 
 
+NoteBodyFormat = Literal["plain", "markdown"]
+
+
 class Note(Base):
     """A project note, a paper note, or an annotation anchored to a block (specs/003).
 
@@ -307,6 +311,7 @@ class Note(Base):
     __tablename__ = "notes"
     __table_args__ = (
         CheckConstraint("char_length(body) <= 20000", name="ck_note_body_length"),
+        CheckConstraint("body_format in ('plain','markdown')", name="ck_note_body_format"),
         CheckConstraint("anchor IS NULL OR version_id IS NOT NULL", name="ck_note_anchor_version"),
         CheckConstraint("version_id IS NULL OR paper_id IS NOT NULL", name="ck_note_version_paper"),
         CheckConstraint(
@@ -322,6 +327,7 @@ class Note(Base):
     version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("paper_versions.id"))
     author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     body: Mapped[str] = mapped_column(Text)
+    body_format: Mapped[NoteBodyFormat] = mapped_column(String(8), server_default="plain")
     # {page_no, text, content_hash, bbox, granularity, block_seq}; SQL NULL when not anchored.
     anchor: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     version: Mapped[int] = mapped_column(Integer, default=1)

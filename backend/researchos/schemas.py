@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from researchos.models import NoteBodyFormat
+
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -288,6 +290,7 @@ class NoteAnchorIn(Strict):
 
 class NoteCreate(Strict):
     body: str
+    body_format: NoteBodyFormat = "plain"
     paper_id: uuid.UUID | None = None
     anchor: NoteAnchorIn | None = None
 
@@ -299,6 +302,7 @@ class NoteCreate(Strict):
 
 class NotePatch(Strict):
     body: str
+    body_format: NoteBodyFormat = "plain"
     expected_version: int = Field(ge=1)
 
     @field_validator("body")
@@ -329,6 +333,7 @@ class NoteOut(BaseModel):
     author_id: uuid.UUID
     author_name: str
     body: str
+    body_format: NoteBodyFormat
     version: int
     editable: bool
     deletable: bool

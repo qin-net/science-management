@@ -53,6 +53,42 @@ def setup(owner: Account):
     return project["id"], paper_id, version_id, blocks
 
 
+def test_note_body_format_is_opt_in_and_follows_the_note_version(owner: Account):
+    project_id = owner.new_project()["id"]
+    notes = api(project_id, "/notes")
+    body = "**保留正文**\n- 示例"
+    created = owner.client.post(notes, json={"body": body})
+    assert created.status_code == 201, created.text
+    note = created.json()
+    assert (note["body"], note["body_format"]) == (body, "plain")
+    url = f"{notes}/{note['id']}"
+
+    for value in ("html", None):
+        invalid = {"body": body, "body_format": value}
+        assert owner.client.post(notes, json=invalid).status_code == 422
+        assert owner.client.patch(url, json={**invalid, "expected_version": 1}).status_code == 422
+
+    formatted = {"body": body, "body_format": "markdown", "expected_version": 1}
+    updated = owner.client.patch(url, json=formatted)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["version"] == 2
+    assert owner.client.patch(url, json={**formatted, "body_format": "plain"}).status_code == 409
+
+    # Older clients omit the format when editing. Their write must preserve the current format.
+    updated_body = f"{body}\n新行"
+    updated = owner.client.patch(url, json={"body": updated_body, "expected_version": 2})
+    assert updated.status_code == 200, updated.text
+    viewer = add_member(owner, "viewer")
+    saved = viewer.client.get(notes).json()["items"][0]
+    assert (saved["body"], saved["body_format"], saved["version"]) == (updated_body, "markdown", 3)
+    assert saved["editable"] is False
+
+    plain = {"body": updated_body, "body_format": "plain", "expected_version": 3}
+    updated = owner.client.patch(url, json=plain)
+    assert updated.status_code == 200, updated.text
+    assert (updated.json()["body"], updated.json()["body_format"]) == (updated_body, "plain")
+
+
 # --- K1, K2, K3, K4: who may do what -------------------------------------------------------
 
 
