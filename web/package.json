@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@xyflow/react": "13.0.0",
     "jszip": "3.10.2",
     "next": "16.4.6",
     "pdfjs-dist": "6.4.299",

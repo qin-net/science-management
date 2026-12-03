@@ -18,6 +18,7 @@ import { RadarPanel } from "@/components/RadarPanel";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
 import { WeeklyReport } from "@/components/WeeklyReport";
 import { Tasks } from "@/components/Tasks";
+import { Milestones } from "@/components/Milestones";
 import {
   ErrorNotice,
   formatBytes,
@@ -511,6 +512,8 @@ export default function ProjectPage() {
                   canWrite={canWrite && project.data.status === "active"}
                   refresh={notesRefresh}
                 />
+                <Milestones key={project.data.id} projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"} />
                 <section className="panel">
                   <Notes
                     projectId={project.data.id}

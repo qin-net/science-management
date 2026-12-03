@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { type FormEvent, useRef, useState } from "react";
 
@@ -13,9 +14,13 @@ import type { Member, PapersPage, Task, TaskPriority, TaskReference, TaskStatus,
 import { useResource } from "@/lib/useResource";
 
 const PAGE_SIZE = 50;
+const TaskGraph = dynamic(() => import("./TaskGraph").then((module) => module.TaskGraph), {
+  ssr: false,
+  loading: () => <Loading />,
+});
 
-type View = "board" | "timeline" | "calendar";
-const VIEW_LABELS: Record<View, string> = { board: "看板", timeline: "时间轴", calendar: "日历" };
+type View = "board" | "timeline" | "calendar" | "graph";
+const VIEW_LABELS: Record<View, string> = { board: "看板", timeline: "时间轴", calendar: "日历", graph: "依赖图" };
 
 export type Choices = {
   projectId: string;
@@ -572,7 +577,11 @@ export function Tasks({
       )}
       {canWrite && <TaskDrafts projectId={projectId} choices={choices} onAccepted={afterCreate} />}
       {error && <ErrorNotice error={error} />}
-      {view !== "board" && (
+      {view === "graph" && (
+        <TaskGraph key={`${projectId}:${assignee}`} projectId={projectId} assignee={assignee}
+          refresh={`${refresh}:${scheduleRefresh}`} />
+      )}
+      {(view === "timeline" || view === "calendar") && (
         <TaskSchedule
           view={view}
           projectId={projectId}

@@ -12,6 +12,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     field_validator,
+    model_validator,
 )
 
 
@@ -506,6 +507,73 @@ class MeetingsPage(BaseModel):
     total: int
 
 
+def _acceptance_text(value: str | None) -> str:
+    if value is None:
+        raise ValueError("verification text is required")
+    result = _plain_text(value, limit=2000, field="verification text")
+    if not result:
+        raise ValueError("verification text is required")
+    return result
+
+
+class MilestoneCreate(Strict):
+    title: str
+    criteria: str
+    due_date: date | None = None
+
+    _title_ok = field_validator("title")(lambda cls, v: _title(v))
+    _criteria_ok = field_validator("criteria")(lambda cls, v: _acceptance_text(v))
+
+
+class MilestonePatch(Strict):
+    expected_version: int = Field(ge=1)
+    title: str | None = None
+    criteria: str | None = None
+    due_date: date | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("title is required")
+        return _title(value)
+
+    _criteria_ok = field_validator("criteria")(lambda cls, v: _acceptance_text(v))
+
+
+class MilestoneTransition(Strict):
+    expected_version: int = Field(ge=1)
+    action: Literal["accept", "reopen", "archive", "restore"]
+    verification: str | None = None
+
+    @model_validator(mode="after")
+    def _verification_ok(self):
+        if self.action == "accept":
+            self.verification = _acceptance_text(self.verification)
+        elif self.verification is not None:
+            raise ValueError("verification is only used when accepting a milestone")
+        return self
+
+
+class MilestoneOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    version: int
+    current_version: int
+    title: str
+    criteria: str
+    due_date: date | None
+    state: str
+    verification: str | None
+    updated_by: uuid.UUID
+    updated_at: datetime
+
+
+class MilestonesPage(BaseModel):
+    items: list[MilestoneOut]
+    total: int
+
+
 class OverviewMeeting(BaseModel):
     id: uuid.UUID
     title: str
@@ -561,6 +629,8 @@ class OverviewEvent(BaseModel):
     project_name: str | None
     actor_name: str | None
     created_at: datetime
+    milestone_id: uuid.UUID | None = None
+    milestone_version: int | None = None
 
 
 class OverviewDay(BaseModel):

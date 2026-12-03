@@ -167,7 +167,14 @@ export function RecentEvents({ data }: { data: OverviewData }) {
             <li className="small" key={event.id} data-testid="overview-event">
               {event.actor_name ?? "未知用户"} 在{" "}
               {event.project_name ?? "已删除的项目"}：
-              {EVENT_LABELS[event.event_type] ?? event.event_type}{" "}
+              {event.project_id && event.milestone_id && event.milestone_version ? (
+                <Link data-testid="overview-milestone-link"
+                  href={`/projects/${event.project_id}?${new URLSearchParams({
+                    milestone: event.milestone_id, milestone_version: String(event.milestone_version),
+                  })}#milestones`}>
+                  {EVENT_LABELS[event.event_type] ?? event.event_type}
+                </Link>
+              ) : EVENT_LABELS[event.event_type] ?? event.event_type}{" "}
               <span className="muted">{formatTime(event.created_at)}</span>
             </li>
           ))}

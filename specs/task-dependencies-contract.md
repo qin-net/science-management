@@ -23,3 +23,7 @@
 4. React Flow 通过 Chromium 在正常项目路由验证节点、边和点选。生产测试在临时 PostgreSQL 和浏览器上覆盖里程碑建档、验收与首页链接。
 
 技术依据：[React Flow 13](https://reactflow.dev/whats-new/2026-11-16)。
+
+## 交接状态
+
+已接通 0037 迁移、里程碑版本 API、任务图和历史活动链接，React Flow 固定为 13.0.0。Ruff、需求映射和补丁检查通过。已加入 API 与 Chromium 回归用例，隔离数据库迁移往返、前端构建和浏览器实跑留待验收窗口。当前需求映射仍记录为进行中。

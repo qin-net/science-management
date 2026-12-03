@@ -107,6 +107,34 @@ test("D4: selecting and completing a prerequisite updates the board and home", a
   await expect(page.getByTestId("my-tasks").getByTestId("task-waiting")).toHaveCount(0);
 });
 
+test("G1: React Flow draws the dependency and shows live prerequisite status", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await addTask(page, "Collect source samples");
+  const editor = form(page);
+  await editor.getByLabel("标题", { exact: true }).fill("Validate measurements");
+  await editor.getByRole("button", { name: "添加前置任务", exact: true }).click();
+  await editor.getByRole("button", { name: "添加前置任务 Collect source samples" }).click();
+  await editor.getByRole("button", { name: "新建任务" }).click();
+
+  await board(page).getByTestId("tasks-view-graph").click();
+  const graph = board(page).getByTestId("task-dependency-graph");
+  await expect(graph.locator(".react-flow__node")).toHaveCount(2);
+  await expect(graph.locator(".react-flow__edge")).toHaveCount(1);
+  await graph.getByText("Validate measurements", { exact: true }).click();
+  await expect(graph.getByTestId("task-graph-detail")).toContainText("Collect source samples · 待办");
+
+  await board(page).getByTestId("tasks-view-board").click();
+  const prerequisite = page.getByTestId("task").filter({
+    has: page.getByTestId("task-title").filter({ hasText: /^Collect source samples$/ }),
+  });
+  await prerequisite.getByTestId("task-status").selectOption("done");
+  await expect(column(page, "done").getByTestId("task-title")).toHaveText("Collect source samples");
+  await board(page).getByTestId("tasks-view-graph").click();
+  await graph.getByText("Validate measurements", { exact: true }).click();
+  await expect(graph.getByTestId("task-graph-detail")).toContainText("Collect source samples · 完成");
+});
+
 test("M2: blocking asks for a reason, and done moves the card and stays after a reload", async ({
   page,
 }) => {

@@ -274,6 +274,22 @@ export type OverviewTask = {
   dependencies: TaskReference[];
 };
 
+export type Milestone = {
+  id: string;
+  project_id: string;
+  version: number;
+  current_version: number;
+  title: string;
+  criteria: string;
+  due_date: string | null;
+  state: "planned" | "accepted" | "archived";
+  verification: string | null;
+  updated_by: string;
+  updated_at: string;
+};
+
+export type MilestonesPage = { items: Milestone[]; total: number };
+
 export type OverviewEvent = {
   id: string;
   event_type: string;
@@ -281,6 +297,8 @@ export type OverviewEvent = {
   project_name: string | null;
   actor_name: string | null;
   created_at: string;
+  milestone_id?: string | null;
+  milestone_version?: number | null;
 };
 
 export type OverviewDay = {

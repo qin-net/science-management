@@ -190,6 +190,10 @@ def overview(
             project_name=names.get(event.project_id) if event.project_id else None,
             actor_name=actor_name,
             created_at=event.created_at,
+            milestone_id=event.object_id if event.object_type == "milestone" else None,
+            milestone_version=(
+                event.payload.get("version") if event.object_type == "milestone" else None
+            ),
         )
         for event, actor_name in event_rows
     ]

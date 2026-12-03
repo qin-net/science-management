@@ -404,6 +404,45 @@ class TaskDependency(Base):
     prerequisite_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
 
 
+class Milestone(Base):
+    """Stable project object pointing at its current immutable revision."""
+
+    __tablename__ = "milestones"
+    __table_args__ = (
+        CheckConstraint("current_version > 0", name="ck_milestone_current_version"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    current_version: Mapped[int] = mapped_column(Integer)
+
+
+class MilestoneVersion(Base):
+    __tablename__ = "milestone_versions"
+    __table_args__ = (
+        CheckConstraint("version > 0", name="ck_milestone_version"),
+        CheckConstraint("state IN ('planned','accepted','archived')", name="ck_milestone_state"),
+        CheckConstraint("char_length(title) BETWEEN 1 AND 200", name="ck_milestone_title"),
+        CheckConstraint("char_length(criteria) BETWEEN 1 AND 2000", name="ck_milestone_criteria"),
+        CheckConstraint(
+            "(state = 'accepted' AND verification IS NOT NULL "
+            "AND char_length(verification) BETWEEN 1 AND 2000) "
+            "OR (state <> 'accepted' AND verification IS NULL)",
+            name="ck_milestone_verification",
+        ),
+    )
+
+    milestone_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("milestones.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    criteria: Mapped[str] = mapped_column(Text)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    state: Mapped[str] = mapped_column(String(12))
+    verification: Mapped[str | None] = mapped_column(Text)
+    updated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = timestamp()
+
+
 class Meeting(Base):
     """A scheduled group meeting (specs/010). `starts_at` is an absolute instant; how it is shown
     is the browser's business."""

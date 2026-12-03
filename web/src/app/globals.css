@@ -1,3 +1,5 @@
+@import "@xyflow/react/style.css";
+
 :root {
   --bg: #080b14;
   --panel: #101625;
@@ -790,3 +792,35 @@ button.note-quote.jump {
 .search-filters p {
   margin: 0;
 }
+
+
+.task-flow {
+  height: clamp(23rem, 60vh, 36rem);
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.task-flow .react-flow__node-default {
+  width: 184px;
+  text-align: left;
+  padding: 0.65rem 0.8rem;
+  color: var(--text);
+  background: var(--panel-raised);
+  border-color: var(--line);
+}
+
+.task-flow .task-node-waiting { border-left: 3px solid var(--amber); }
+.task-flow .task-node-ready { border-left: 3px solid var(--cyan); }
+.task-flow .react-flow__node.selected { border-color: var(--cyan); }
+.task-flow .task-edge-done .react-flow__edge-path { stroke: var(--green); }
+.task-flow .task-edge-waiting .react-flow__edge-path { stroke: var(--amber); }
+
+.task-node-label { display: grid; gap: 0.2rem; }
+.task-node-label strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-node-label span { color: var(--muted); font-size: 0.75rem; }
