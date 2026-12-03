@@ -69,6 +69,7 @@ const MESSAGES: Record<string, string> = {
   experiment_data_stale: "抽取结果不属于当前 PDF 版本，已丢弃，请重新抽取",
   empty_experiment_artifact: "结果文件为空",
   input_version_in_use: "该数据或环境版本已被实验运行引用，不能删除",
+  experiment_memory_links: "来源链接最多 20 项，请删掉一些再保存",
   project_archived: "项目已归档，只读",
   file_too_large: "文件超过上传上限",
   not_a_pdf: "这不是有效的 PDF 文件",

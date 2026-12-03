@@ -3189,3 +3189,139 @@ class FormulaExplanationOut(BaseModel):
     dropped_citations: int
     model: str
     usage: AskUsageOut
+
+
+class ExperimentMemoryLink(Strict):
+    object_type: ExperimentMemoryLinkType
+    object_id: uuid.UUID
+    label: str | None = None
+
+    @field_validator("label")
+    @classmethod
+    def _label_ok(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        result = " ".join(value.split())
+        if len(result) > 200:
+            raise ValueError("the source label is longer than 200 characters")
+        return result or None
+
+
+class ExperimentMemoryCreate(Strict):
+    category: ExperimentMemoryCategory
+    title: str
+    body: str
+    run_id: uuid.UUID
+    dataset_input_id: uuid.UUID | None = None
+    environment_input_id: uuid.UUID | None = None
+    # The run and the two input versions are already refs; 15 more keep the stored list at <= 18.
+    links: list[ExperimentMemoryLink] = Field(default_factory=list, max_length=15)
+
+    @field_validator("title")
+    @classmethod
+    def _title_ok(cls, value: str) -> str:
+        return _memory_title(value)
+
+    @field_validator("body")
+    @classmethod
+    def _body_ok(cls, value: str) -> str:
+        return _memory_body(value)
+
+
+class ExperimentMemoryPatch(Strict):
+    expected_version: int = Field(ge=1)
+    category: ExperimentMemoryCategory | None = None
+    title: str | None = None
+    body: str | None = None
+    run_id: uuid.UUID | None = None
+    dataset_input_id: uuid.UUID | None = None
+    environment_input_id: uuid.UUID | None = None
+    links: list[ExperimentMemoryLink] | None = Field(default=None, max_length=15)
+
+    @field_validator("category")
+    @classmethod
+    def _category_ok(cls, value: ExperimentMemoryCategory | None) -> ExperimentMemoryCategory:
+        if value is None:
+            raise ValueError("the category cannot be cleared")
+        return value
+
+    @field_validator("title")
+    @classmethod
+    def _title_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the title cannot be cleared")
+        return _memory_title(value)
+
+    @field_validator("body")
+    @classmethod
+    def _body_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the body cannot be cleared")
+        return _memory_body(value)
+
+    @field_validator("run_id")
+    @classmethod
+    def _run_ok(cls, value: uuid.UUID | None) -> uuid.UUID:
+        if value is None:
+            raise ValueError("the experiment run cannot be cleared")
+        return value
+
+    @field_validator("links")
+    @classmethod
+    def _links_ok(cls, value: list[ExperimentMemoryLink] | None) -> list[ExperimentMemoryLink]:
+        if value is None:
+            raise ValueError("send an empty list to clear the links")
+        return value
+
+
+class ExperimentRunRef(BaseModel):
+    id: uuid.UUID
+    title: str
+    outcome: str | None = None
+    available: bool
+
+
+class ExperimentInputRef(BaseModel):
+    id: uuid.UUID
+    label: str
+    available: bool
+
+
+class ExperimentMemoryOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    category: str
+    title: str
+    body: str
+    run: ExperimentRunRef
+    dataset_input: ExperimentInputRef | None = None
+    environment_input: ExperimentInputRef | None = None
+    links: list[MemorySourceRefOut]
+    created_by: uuid.UUID
+    updated_by: uuid.UUID
+    version: int
+    editable: bool
+    deletable: bool
+    created_at: datetime
+    updated_at: datetime
+    # The memory's update time is its explicit long-term review clock: no new column stores one.
+    last_confirmed_at: datetime
+
+
+class ExperimentMemoriesPage(BaseModel):
+    items: list[ExperimentMemoryOut]
+    total: int
+    offset: int
+    limit: int
+
+
+class ExperimentMemoryReminderOut(ExperimentMemoryOut):
+    next_review_at: datetime
+    due: bool
+
+
+class ExperimentMemoryRemindersPage(BaseModel):
+    items: list[ExperimentMemoryReminderOut]
+    total: int
+    now: datetime
+    stale_after_days: int

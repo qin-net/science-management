@@ -11,6 +11,7 @@ import { ConflictsPanel } from "@/components/ConflictsPanel";
 import { DebatePanel } from "@/components/DebatePanel";
 import { Decisions } from "@/components/Decisions";
 import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
+import { ExperimentMemoryPanel } from "@/components/ExperimentMemory";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
 import { LiteratureComparison } from "@/components/LiteratureComparison";
@@ -571,6 +572,10 @@ export default function ProjectPage() {
                   canWrite={canWrite && project.data.status === "active"}
                 />
                 <DebatePanel key={`debate:${project.data.id}`} projectId={project.data.id} />
+                <ExperimentMemoryPanel
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
                 <Decisions
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}

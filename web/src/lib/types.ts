@@ -2474,3 +2474,71 @@ export type PaperCode = {
   cached: boolean;
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
+
+
+export type ExperimentMemoryCategory = "tried" | "outcome" | "lesson" | "decision";
+
+export type ExperimentMemoryLink = {
+  object_type:
+    | "paper"
+    | "note"
+    | "task"
+    | "meeting"
+    | "submission"
+    | "milestone"
+    | "decision";
+  object_id: string;
+  label: string | null;
+};
+
+export type ExperimentMemoryRunRef = {
+  id: string;
+  title: string;
+  outcome: "completed" | "failed" | null;
+  available: boolean;
+};
+
+export type ExperimentMemoryInputRef = {
+  id: string;
+  label: string;
+  available: boolean;
+};
+
+export type ExperimentMemory = {
+  id: string;
+  project_id: string;
+  category: ExperimentMemoryCategory;
+  title: string;
+  body: string;
+  run: ExperimentMemoryRunRef;
+  dataset_input: ExperimentMemoryInputRef | null;
+  environment_input: ExperimentMemoryInputRef | null;
+  links: ExperimentMemoryLink[];
+  created_by: string;
+  updated_by: string;
+  version: number;
+  editable: boolean;
+  deletable: boolean;
+  created_at: string;
+  updated_at: string;
+  last_confirmed_at: string;
+};
+
+export type ExperimentMemoriesPage = {
+  items: ExperimentMemory[];
+  total: number;
+  offset: number;
+  limit: number;
+};
+
+export type ExperimentMemoryReminder = ExperimentMemory & {
+  next_review_at: string;
+  due: boolean;
+};
+
+export type ExperimentMemoryRemindersPage = {
+  items: ExperimentMemoryReminder[];
+  total: number;
+  now: string;
+  stale_after_days: number;
+};
