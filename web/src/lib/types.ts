@@ -860,6 +860,95 @@ export type ProjectAnalytics = {
   risks_empty_reason: "no_risks" | null;
 };
 
+export type ProjectMemoryKind = "fact" | "context" | "preference" | "constraint";
+
+export type MemorySourceRef = {
+  object_type:
+    | "paper"
+    | "note"
+    | "task"
+    | "meeting"
+    | "submission"
+    | "milestone"
+    | "decision";
+  object_id: string;
+  label: string | null;
+};
+
+export type ProjectMemory = {
+  id: string;
+  project_id: string;
+  kind: ProjectMemoryKind;
+  title: string;
+  body: string;
+  source_refs: MemorySourceRef[];
+  created_by: string;
+  updated_by: string;
+  version: number;
+  editable: boolean;
+  deletable: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ProjectMemoriesPage = {
+  items: ProjectMemory[];
+  total: number;
+  offset: number;
+  limit: number;
+};
+
+export type ProjectMemoryContext = {
+  items: ProjectMemory[];
+  total: number;
+  limit: number;
+};
+
+export type DecisionStatus = "open" | "superseded" | "revisit";
+
+export type Decision = {
+  id: string;
+  project_id: string;
+  title: string;
+  decision: string;
+  rationale: string;
+  alternatives: string;
+  status: DecisionStatus;
+  decided_at: string;
+  review_at: string | null;
+  due: boolean;
+  created_by: string;
+  updated_by: string;
+  version: number;
+  editable: boolean;
+  deletable: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type DecisionsPage = {
+  items: Decision[];
+  total: number;
+  offset: number;
+  limit: number;
+};
+
+export type RemindersPage = {
+  items: Decision[];
+  total: number;
+  now: string;
+  horizon_days: number;
+};
+
+export type WorkspaceReminder = Decision & { project_name: string };
+
+export type WorkspaceRemindersPage = {
+  items: WorkspaceReminder[];
+  total: number;
+  now: string;
+  horizon_days: number;
+};
+
 export type PaperFigure = {
   id: string;
   kind: "figure" | "table";

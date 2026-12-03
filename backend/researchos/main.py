@@ -36,6 +36,7 @@ from researchos.api import (
     notes,
     overview,
     papers,
+    project_memory,
     projects,
     radar,
     reproducibility,
@@ -123,6 +124,7 @@ def create_app() -> FastAPI:
         search_plans,
         meetings,
         milestones,
+        project_memory,
         submissions,
         notes,
         tasks,
@@ -146,6 +148,11 @@ def create_app() -> FastAPI:
         manuscripts.project_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)]
     )
     app.include_router(radar.home_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
+    app.include_router(
+        project_memory.workspace_router,
+        prefix="/api/v1",
+        dependencies=[Depends(csrf_guard)],
+    )
     app.include_router(health.router)
     return app
 

@@ -6,6 +6,8 @@ import { type ChangeEvent, type FormEvent, useState } from "react";
 
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
+import { Decisions } from "@/components/Decisions";
+import { ProjectMemoryPanel } from "@/components/ProjectMemory";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
 import { MultiSummaryPanel } from "@/components/MultiSummaryPanel";
@@ -520,6 +522,14 @@ export default function ProjectPage() {
                   canWrite={canWrite && project.data.status === "active"}
                 />
                 <Submissions
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <ProjectMemoryPanel
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <Decisions
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />

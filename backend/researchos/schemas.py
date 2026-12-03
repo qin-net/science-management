@@ -720,6 +720,261 @@ class SubmissionDeadlinesPage(BaseModel):
     total: int
 
 
+MemoryKindName = Literal["fact", "context", "preference", "constraint"]
+DecisionStatusName = Literal["open", "superseded", "revisit"]
+MemorySourceType = Literal[
+    "paper", "note", "task", "meeting", "submission", "milestone", "decision"
+]
+
+
+def _memory_title(value: str) -> str:
+    """One line, 1-200 characters; control characters never reach the database."""
+    result = " ".join(value.split())
+    if not 1 <= len(result) <= 200:
+        raise ValueError("the title must be 1 to 200 characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in result):
+        raise ValueError("the title contains control characters")
+    return result
+
+
+def _memory_body(value: str, *, field: str = "the body") -> str:
+    result = _plain_text(value, limit=5000, field=field)
+    if not result:
+        raise ValueError(f"{field} is empty")
+    return result
+
+
+def _memory_optional_text(value: str, *, field: str) -> str:
+    return _plain_text(value, limit=5000, field=field)
+
+
+class MemorySourceRef(Strict):
+    object_type: MemorySourceType
+    object_id: uuid.UUID
+    label: str | None = None
+
+    @field_validator("label")
+    @classmethod
+    def _label_ok(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        result = " ".join(value.split())
+        if len(result) > 200:
+            raise ValueError("the source label is longer than 200 characters")
+        return result or None
+
+
+class MemorySourceRefOut(BaseModel):
+    object_type: str
+    object_id: uuid.UUID
+    label: str | None = None
+
+
+class ProjectMemoryCreate(Strict):
+    kind: MemoryKindName
+    title: str
+    body: str
+    source_refs: list[MemorySourceRef] = Field(default_factory=list, max_length=20)
+
+    _title_ok = field_validator("title")(lambda cls, v: _memory_title(v))
+    _body_ok = field_validator("body")(lambda cls, v: _memory_body(v))
+
+
+class ProjectMemoryPatch(Strict):
+    expected_version: int = Field(ge=1)
+    kind: MemoryKindName | None = None
+    title: str | None = None
+    body: str | None = None
+    source_refs: list[MemorySourceRef] | None = Field(default=None, max_length=20)
+
+    @field_validator("kind")
+    @classmethod
+    def _kind_ok(cls, value: MemoryKindName | None) -> MemoryKindName:
+        if value is None:
+            raise ValueError("the kind cannot be cleared")
+        return value
+
+    @field_validator("title")
+    @classmethod
+    def _title_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the title cannot be cleared")
+        return _memory_title(value)
+
+    @field_validator("body")
+    @classmethod
+    def _body_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the body cannot be cleared")
+        return _memory_body(value)
+
+    @field_validator("source_refs")
+    @classmethod
+    def _refs_ok(
+        cls, value: list[MemorySourceRef] | None
+    ) -> list[MemorySourceRef]:
+        if value is None:
+            raise ValueError("send an empty list to clear the sources")
+        return value
+
+
+class ProjectMemoryOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    kind: str
+    title: str
+    body: str
+    source_refs: list[MemorySourceRefOut]
+    created_by: uuid.UUID
+    updated_by: uuid.UUID
+    version: int
+    editable: bool
+    deletable: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectMemoriesPage(BaseModel):
+    items: list[ProjectMemoryOut]
+    total: int
+    offset: int
+    limit: int
+
+
+class ProjectMemoryContext(BaseModel):
+    items: list[ProjectMemoryOut]
+    total: int
+    limit: int
+
+
+class DecisionCreate(Strict):
+    title: str
+    decision: str
+    rationale: str = ""
+    alternatives: str = ""
+    status: DecisionStatusName = "open"
+    decided_at: datetime | None = None
+    review_at: datetime | None = None
+
+    _title_ok = field_validator("title")(lambda cls, v: _memory_title(v))
+    _decision_ok = field_validator("decision")(lambda cls, v: _memory_body(v, field="the decision"))
+    _rationale_ok = field_validator("rationale")(
+        lambda cls, v: _memory_optional_text(v, field="the rationale")
+    )
+    _alternatives_ok = field_validator("alternatives")(
+        lambda cls, v: _memory_optional_text(v, field="the alternatives")
+    )
+
+    @field_validator("decided_at", "review_at")
+    @classmethod
+    def _instant_ok(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else _aware(value)
+
+
+class DecisionPatch(Strict):
+    expected_version: int = Field(ge=1)
+    title: str | None = None
+    decision: str | None = None
+    rationale: str | None = None
+    alternatives: str | None = None
+    status: DecisionStatusName | None = None
+    decided_at: datetime | None = None
+    review_at: datetime | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the title cannot be cleared")
+        return _memory_title(value)
+
+    @field_validator("decision")
+    @classmethod
+    def _decision_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the decision cannot be cleared")
+        return _memory_body(value, field="the decision")
+
+    @field_validator("rationale")
+    @classmethod
+    def _rationale_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the rationale cannot be cleared; send an empty string")
+        return _memory_optional_text(value, field="the rationale")
+
+    @field_validator("alternatives")
+    @classmethod
+    def _alternatives_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the alternatives cannot be cleared; send an empty string")
+        return _memory_optional_text(value, field="the alternatives")
+
+    @field_validator("status")
+    @classmethod
+    def _status_ok(cls, value: DecisionStatusName | None) -> DecisionStatusName:
+        if value is None:
+            raise ValueError("the status cannot be cleared")
+        return value
+
+    @field_validator("decided_at")
+    @classmethod
+    def _decided_ok(cls, value: datetime | None) -> datetime:
+        if value is None:
+            raise ValueError("the decided time cannot be cleared")
+        return _aware(value)
+
+    @field_validator("review_at")
+    @classmethod
+    def _review_ok(cls, value: datetime | None) -> datetime | None:
+        # An explicit null clears the review date (the "mark reviewed" action).
+        return None if value is None else _aware(value)
+
+
+class DecisionOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    title: str
+    decision: str
+    rationale: str
+    alternatives: str
+    status: str
+    decided_at: datetime
+    review_at: datetime | None
+    due: bool
+    created_by: uuid.UUID
+    updated_by: uuid.UUID
+    version: int
+    editable: bool
+    deletable: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class DecisionsPage(BaseModel):
+    items: list[DecisionOut]
+    total: int
+    offset: int
+    limit: int
+
+
+class RemindersPage(BaseModel):
+    items: list[DecisionOut]
+    total: int
+    now: datetime
+    horizon_days: int
+
+
+class WorkspaceReminderOut(DecisionOut):
+    project_name: str
+
+
+class WorkspaceRemindersPage(BaseModel):
+    items: list[WorkspaceReminderOut]
+    total: int
+    now: datetime
+    horizon_days: int
+
+
 def _acceptance_text(value: str | None) -> str:
     if value is None:
         raise ValueError("verification text is required")

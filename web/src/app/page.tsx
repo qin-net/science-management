@@ -17,6 +17,7 @@ import { CapabilityProfile } from "@/components/CapabilityProfile";
 import { DailyReport } from "@/components/DailyReport";
 import { RadarSummary } from "@/components/RadarSummary";
 import { NextSteps } from "@/components/NextSteps";
+import { WorkspaceReminders } from "@/components/WorkspaceReminders";
 import { Memories } from "@/components/Memories";
 import { ErrorNotice, formatTime, Header, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
@@ -67,6 +68,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
             <NextSubmission data={overview.data} />
           </div>
           <MyTasks data={overview.data} />
+          <WorkspaceReminders key={workspace.id} workspaceId={workspace.id} />
           <Activity data={overview.data} />
           <CapabilityProfile workspaceId={workspace.id} />
           <RecentEvents data={overview.data} />

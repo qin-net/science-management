@@ -26,4 +26,10 @@ export const EVENT_LABELS: Record<string, string> = {
   "glossary.created": "添加术语",
   "glossary.updated": "修改术语",
   "glossary.deleted": "删除术语",
+  "memory.create": "新建项目记忆",
+  "memory.update": "修改项目记忆",
+  "memory.delete": "删除项目记忆",
+  "decision.create": "记录决策",
+  "decision.update": "修改决策",
+  "decision.delete": "删除决策",
 };

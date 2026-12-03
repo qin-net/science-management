@@ -541,6 +541,87 @@ class SubmissionDeadline(Base):
     updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
 
 
+MEMORY_KINDS = ("fact", "context", "preference", "constraint")
+DECISION_STATUSES = ("open", "superseded", "revisit")
+REMINDER_STATUSES = ("open", "revisit")
+
+
+class ProjectMemory(Base):
+    """An explicit, project-scoped fact, context, preference or constraint (specs/BRAIN-07).
+
+    Written only by a person; `source_refs` are provenance hints (type + object id), not foreign
+    keys, so a deleted source can still be named. Editing and deletion are versioned."""
+
+    __tablename__ = "project_memories"
+    __table_args__ = (
+        CheckConstraint(
+            "kind in ('fact','context','preference','constraint')",
+            name="ck_project_memory_kind",
+        ),
+        CheckConstraint(
+            "char_length(title) between 1 and 200", name="ck_project_memory_title_length"
+        ),
+        CheckConstraint(
+            "char_length(body) between 1 and 5000", name="ck_project_memory_body_length"
+        ),
+        CheckConstraint("version >= 1", name="ck_project_memory_version"),
+        Index("ix_project_memories_project_created", "project_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    source_refs: Mapped[list] = mapped_column(JSONB, default=list)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    updated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class Decision(Base):
+    """A project decision, its rationale and an optional review date (specs/BRAIN-10).
+
+    Reminders are computed when queried; there is no background job and no notification."""
+
+    __tablename__ = "decisions"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('open','superseded','revisit')", name="ck_decision_status"
+        ),
+        CheckConstraint("char_length(title) between 1 and 200", name="ck_decision_title_length"),
+        CheckConstraint(
+            "char_length(decision) between 1 and 5000", name="ck_decision_text_length"
+        ),
+        CheckConstraint("char_length(rationale) <= 5000", name="ck_decision_rationale_length"),
+        CheckConstraint(
+            "char_length(alternatives) <= 5000", name="ck_decision_alternatives_length"
+        ),
+        CheckConstraint("version >= 1", name="ck_decision_version"),
+        Index("ix_decisions_project_review", "project_id", "review_at"),
+        Index("ix_decisions_workspace_review", "workspace_id", "review_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    title: Mapped[str] = mapped_column(Text)
+    decision: Mapped[str] = mapped_column(Text)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    alternatives: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    updated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
 class GlossaryTerm(Base):
     """A project's fixed wording for a term in one target language (specs/014)."""
 
