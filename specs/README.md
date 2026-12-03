@@ -63,6 +63,7 @@
 | [045-p0-paperqa-adapter.md](./045-p0-paperqa-adapter.md) | P0 PaperQA2 文献问答与版本化引用（READ-21） |
 | [046-p0-task-dependencies.md](./046-p0-task-dependencies.md) | P0 前置任务、AI 草案接受与首页待办（HOME-03） |
 | [reading-speech.md](./reading-speech.md) | P1：PDF 阅读器文本块语音朗读（READ-09） |
+| [reading-mindmap.md](./reading-mindmap.md) | P1：按章节或页码生成的文献结构思维导图（READ-16） |
 | [submission-deadline.md](./submission-deadline.md) | P1 投稿目标与首页下一次投稿倒计时（HOME-11） |
 | [task-dependencies-contract.md](task-dependencies-contract.md) | P1 任务依赖图与里程碑版本实施契约（PROJ-04） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |

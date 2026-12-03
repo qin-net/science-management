@@ -6,6 +6,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "
 import { AskPanel } from "@/components/AskPanel";
 import { CitationNetworkPanel } from "@/components/CitationNetworkPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
+import { MindmapPanel } from "@/components/MindmapPanel";
 import { Notes } from "@/components/Notes";
 import { PaperReadingMark } from "@/components/PaperReadingMark";
 import { PaperStructurePanel } from "@/components/PaperStructurePanel";
@@ -924,6 +925,29 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               onPage={(next) => {
                 setSelected(null);
                 setPage(next);
+              }}
+            />
+            <MindmapPanel
+              key={`mindmap-${parseKey}`}
+              base={`${base}/versions/${version.id}`}
+              version={version}
+              paperTitle={paper.data.title}
+              filename={version.original_filename}
+              blocks={blocks.data?.items ?? []}
+              blocksLoading={blocks.loading}
+              onJump={(ref) => {
+                setRange(null);
+                if (ref.blockId) {
+                  const target = blocks.data?.items.find((block) => block.id === ref.blockId);
+                  if (target) {
+                    pick(target);
+                    return;
+                  }
+                }
+                if (ref.pageNo) {
+                  setSelected(null);
+                  setPage(ref.pageNo);
+                }
               }}
             />
             <h2>文献信息</h2>
