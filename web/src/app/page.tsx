@@ -14,6 +14,7 @@ import {
   Totals,
 } from "@/components/Overview";
 import { CapabilityProfile } from "@/components/CapabilityProfile";
+import { DailyReport } from "@/components/DailyReport";
 import { RadarSummary } from "@/components/RadarSummary";
 import { Memories } from "@/components/Memories";
 import { ErrorNotice, formatTime, Header, Loading } from "@/components/ui";
@@ -71,6 +72,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
           <Basis today={overview.data.today} taskProgressAt={overview.data.task_progress_at} />
         </>
       )}
+      <DailyReport key={`daily:${workspace.id}`} workspaceId={workspace.id} />
       <RadarSummary key={workspace.id} workspaceId={workspace.id} />
       <Memories workspaceId={workspace.id} />
       {canWrite && (

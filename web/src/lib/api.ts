@@ -18,6 +18,7 @@ const MESSAGES: Record<string, string> = {
   meeting_occurrence_inactive: "该场次已开始、取消或重新排期，请刷新列表。",
   meeting_occurrence_collision: "这个时间已有同一系列的场次，请选择其他时间。",
   invalid_report_period: "请选择 1970 至 2099 年间的 1 至 7 个连续自然日",
+  invalid_report_date: "请选择 1970 至 2099 年间的 UTC 日期",
   version_conflict: "内容已被他人修改，请刷新后再试",
   matrix_dimension_exists: "已有同名矩阵维度（不区分大小写），请换一个名称",
   invalid_dimension_order: "维度顺序无效，请刷新后重试",

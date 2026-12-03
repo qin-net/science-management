@@ -567,6 +567,41 @@ export type Limitations = {
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
 
+export type DailyReportSource = {
+  id: string;
+  event_type: string;
+  label: string;
+  title: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  actor_name: string | null;
+  object_type: string;
+  object_id: string;
+  created_at: string;
+};
+
+export type DailyReportSection = {
+  heading: string;
+  items: { text: string; source_ids: string[] }[];
+};
+
+export type DailyReport = {
+  status: "completed" | "empty";
+  generated_at: string;
+  date: string;
+  reason: "no_events" | null;
+  truncated: boolean;
+  sources: DailyReportSource[];
+  report: {
+    summary: string;
+    sections: DailyReportSection[];
+    dropped_sources: number;
+    dropped_items: number;
+    model: string;
+    usage: { input_tokens: number | null; output_tokens: number | null };
+  } | null;
+};
+
 export type TaskDraft = {
   title: string;
   description: string;
