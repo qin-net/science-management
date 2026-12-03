@@ -1,20 +1,33 @@
 """Questions about the papers in a project, answered with evidence (specs/007)."""
 
+import hashlib
+import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from researchos import knowledge, model, paperqa_adapter
+from researchos import knowledge, model, paperqa_adapter, summary_cache
 from researchos.api.papers import _load_version
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
-from researchos.models import ModelCall, Paper, PaperBlock, PaperVersion, Project, User
+from researchos.models import (
+    ModelCall,
+    Paper,
+    PaperBlock,
+    PaperSummaryCache,
+    PaperVersion,
+    Project,
+    User,
+    utcnow,
+)
 from researchos.pdf_geometry import range_box
 from researchos.schemas import (
     AnswerSegmentOut,
@@ -36,6 +49,8 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["ask"])
 
 MAX_EVIDENCE = 5
 MAX_RETRIEVED = 24
+# Bump when the summary pipeline changes in a way not captured by the rendered prompt.
+SUMMARY_CACHE_REVISION = 1
 
 SUMMARY_QUESTIONS = {
     "zh": (
@@ -363,6 +378,34 @@ def run_cited_question(
             retrieval_query=(question if not history else f"{question}\n{history[-1].question}")
             if kind == "ask" else None,
         )
+    out, _ = _generate_cited_answer(
+        db,
+        user,
+        project,
+        settings,
+        sources=sources,
+        unavailable=unavailable,
+        question=question,
+        kind=kind,
+        history=history,
+        retrieved=selection is None and any(source.span for source in sources),
+    )
+    return out
+
+
+def _generate_cited_answer(
+    db: Session,
+    user: User,
+    project: Project,
+    settings: Settings,
+    *,
+    sources: list[Source],
+    unavailable: list[UnavailablePaperOut],
+    question: str,
+    kind: str,
+    retrieved: bool,
+    history: Sequence[AskTurn] = (),
+) -> tuple[AskOut, model.ModelResult[model.RawAnswer]]:
     lookup = {source.number: source for source in sources}
     model.require_configured(settings)
     call: ModelCall | None = None
@@ -397,7 +440,6 @@ def run_cited_question(
             lookup = {number: lookup[number] for number in used}
         else:
             result = ask_model(build_prompt(sources, question, history))
-        retrieved = selection is None and any(source.span for source in sources)
         out = _present(result, lookup, unavailable, retrieved)
     except model.ModelFailure as failure:
         if call is not None:
@@ -405,7 +447,7 @@ def run_cited_question(
         raise failure.error from None
     assert call is not None
     model.finish(db, call, result=result)
-    return out
+    return out, result
 
 
 @router.post("/knowledge/query", response_model=list[KnowledgeHitOut])
@@ -482,22 +524,143 @@ def ask_version(
     )
 
 
+def _summary_key(
+    project_id: uuid.UUID, sources: list[Source], body: SummaryRequest, settings: Settings
+) -> str:
+    first = sources[0]
+    key = {
+        "revision": SUMMARY_CACHE_REVISION,
+        "project": str(project_id),
+        "paper": str(first.paper.id),
+        "version": str(first.block.paper_version_id),
+        "parse": str(first.block.parse_job_id),
+        "language": body.language,
+        "sources": [(str(s.block.id), s.block.content_hash, s.span) for s in sources],
+        "prompt": build_prompt(sources, SUMMARY_QUESTIONS[body.language]),
+        "system": model.SYSTEM_PROMPT,
+        "schema": model.ANSWER_SCHEMA,
+        "model": settings.model_name,
+        "output_limit": settings.model_max_output_tokens,
+        "gateway": settings.anthropic_base_url.rstrip("/"),
+        "gateway_version": model.ANTHROPIC_VERSION,
+        "paperqa": settings.paperqa_enabled,
+    }
+    return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+
+
+def _check_summary_source(
+    db: Session, user: User, project_id: uuid.UUID, source: Source, *, take_lock: bool = False
+) -> None:
+    if not db.scalar(select(User.is_active).where(User.id == user.id)):
+        raise ApiError(401, "not_authenticated", "account is not active")
+    require_project(db, user, project_id, "member")
+    statement = (
+        select(PaperVersion.id, PaperVersion.current_parse_job_id, Paper.title)
+        .select_from(PaperVersion)
+        .join(Paper, Paper.current_version_id == PaperVersion.id)
+        .where(Paper.id == source.paper.id, Paper.project_id == project_id)
+    )
+    # Keep the referenced parse available during the short lease write or publication.
+    if take_lock:
+        statement = statement.with_for_update(of=PaperVersion, read=True)
+    current = db.execute(statement).one_or_none()
+    if current != (source.block.paper_version_id, source.block.parse_job_id, source.paper.title):
+        raise ApiError(409, "summary_source_changed", "the paper changed; generate a new summary")
+
+
+def _cacheable_summary(answer: AskOut) -> bool:
+    return (
+        answer.answerable
+        and bool(answer.segments)
+        and not answer.dropped_citations
+        and all(segment.supported for segment in answer.segments)
+    )
+
+
+def _cached_summary(
+    db: Session, key: str, sources: list[Source], unavailable: list[UnavailablePaperOut]
+) -> tuple[AskOut, datetime] | None:
+    cached = db.get(PaperSummaryCache, key, populate_existing=True)
+    if cached is None:
+        return None
+    try:
+        result = model.ModelResult(
+            answer=model.RawAnswer.model_validate(cached.answer),
+            model=cached.model,
+            input_tokens=cached.input_tokens,
+            output_tokens=cached.output_tokens,
+            request_id=None,
+        )
+        out = _present(
+            result,
+            {source.number: source for source in sources},
+            unavailable,
+            retrieved=any(source.span for source in sources),
+        )
+    except (ValidationError, model.ModelFailure):
+        return None
+    return (out, cached.generated_at) if _cacheable_summary(out) else None
+
+
+def _summary_response(
+    response: Response, result: AskOut, version_id: uuid.UUID, generated_at: datetime, *, hit: bool
+) -> AskOut:
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Summary-Cache"] = "hit" if hit else "miss"
+    response.headers["X-Summary-Version"] = str(version_id)
+    response.headers["X-Summary-Generated-At"] = generated_at.isoformat()
+    return result
+
+
 @router.post("/papers/{paper_id}/summary", response_model=AskOut)
 def summarize(
     project_id: uuid.UUID,
     paper_id: uuid.UUID,
     body: SummaryRequest,
+    response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AskOut:
     project, _ = require_project(db, user, project_id, "member")
-    return run_cited_question(
-        db,
-        user,
-        project,
-        settings,
-        paper_ids=[paper_id],
-        question=SUMMARY_QUESTIONS[body.language],
-        kind="summary",
+    question = SUMMARY_QUESTIONS[body.language]
+    sources, unavailable = collect_sources(
+        db, project_id, settings, [paper_id], retrieval_query=question
     )
+    first = sources[0]
+    version_id = first.block.paper_version_id
+    key = _summary_key(project_id, sources, body, settings)
+    _check_summary_source(db, user, project_id, first)
+    if not body.refresh and (hit := _cached_summary(db, key, sources, unavailable)):
+        answer, generated_at = hit
+        return _summary_response(response, answer, version_id, generated_at, hit=True)
+
+    model.require_configured(settings)
+    _check_summary_source(db, user, project_id, first, take_lock=True)
+    token = summary_cache.reserve(db, key, version_id, settings.model_timeout_seconds)
+    try:
+        # Someone may have published between the initial miss and our lease claim.
+        _check_summary_source(db, user, project_id, first)
+        if not body.refresh and (hit := _cached_summary(db, key, sources, unavailable)):
+            answer, generated_at = hit
+            return _summary_response(response, answer, version_id, generated_at, hit=True)
+        answer, raw = _generate_cited_answer(
+            db,
+            user,
+            project,
+            settings,
+            sources=sources,
+            unavailable=unavailable,
+            question=question,
+            kind="summary",
+            retrieved=any(s.span for s in sources),
+        )
+        _check_summary_source(db, user, project_id, first, take_lock=True)
+        generated_at = (
+            summary_cache.publish(db, key, version_id, token, raw)
+            if _cacheable_summary(answer)
+            else utcnow()
+        )
+        return _summary_response(response, answer, version_id, generated_at, hit=False)
+    finally:
+        summary_cache.release(db, key, token)

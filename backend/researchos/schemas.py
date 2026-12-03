@@ -768,6 +768,7 @@ class AskOut(BaseModel):
 
 class SummaryRequest(Strict):
     language: Literal["zh", "en"] = "zh"
+    refresh: StrictBool = False
 
 
 class MotivationOut(BaseModel):

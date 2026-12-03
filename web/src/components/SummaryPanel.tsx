@@ -10,6 +10,12 @@ import type { Answer } from "@/lib/types";
 /** The note text: one line per paragraph, pages after the claim, unsupported ones flagged. */
 export function summaryToNote(answer: Answer): string {
   const lines = ["核心贡献总结（模型生成，请核对原文）"];
+  const versions = new Set(answer.segments.flatMap(
+    (segment) => segment.evidence.map((evidence) => evidence.version_id),
+  ));
+  if (versions.size) {
+    lines.push(`原文 PDF 版本 ID：${[...versions].join("、")}`);
+  }
   for (const segment of answer.segments) {
     if (!segment.supported) {
       lines.push(`【无出处】${segment.text}`);
@@ -37,20 +43,36 @@ export function SummaryPanel({
   const [language, setLanguage] = useState<"zh" | "en">("zh");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [result, setResult] = useState<{
+    answer: Answer;
+    language: "zh" | "en";
+    hit: boolean;
+    generatedAt: string | null;
+  } | null>(null);
   const [saved, setSaved] = useState(false);
+  const answer = result?.answer;
 
-  async function generate() {
+  async function generate(refresh = false) {
     setBusy(true);
     setError(null);
-    setAnswer(null);
-    setSaved(false);
+    if (!refresh) {
+      setResult(null);
+      setSaved(false);
+    }
     try {
-      setAnswer(
-        await sendJson<Answer>(`/projects/${projectId}/papers/${paperId}/summary`, "POST", {
-          language,
-        }),
+      let hit = false;
+      let generatedAt: string | null = null;
+      const generated = await sendJson<Answer>(
+        `/projects/${projectId}/papers/${paperId}/summary`,
+        "POST",
+        { language, refresh },
+        (headers) => {
+          hit = headers.get("X-Summary-Cache") === "hit";
+          generatedAt = headers.get("X-Summary-Generated-At");
+        },
       );
+      setResult({ answer: generated, language, hit, generatedAt });
+      setSaved(false);
     } catch (failure) {
       setError(failure as ApiFailure);
     } finally {
@@ -82,7 +104,7 @@ export function SummaryPanel({
     <div className="stack" data-testid="summary-panel">
       <h2>核心贡献总结</h2>
       <p className="muted small" data-testid="summary-privacy">
-        生成时，这篇文献的全部解析文本会发送给 Anthropic 的模型服务。总结由模型生成，请对照原文核对。
+        生成新总结会把所选解析文本发送给 Anthropic 的模型服务并使用模型额度。请对照原文核对。
       </p>
       <div className="row">
         <select
@@ -97,18 +119,33 @@ export function SummaryPanel({
         <button data-testid="summary-generate" disabled={busy} onClick={() => void generate()}>
           {busy ? "生成中…" : "生成核心贡献总结"}
         </button>
+        {result?.language === language && (
+          <button
+            data-testid="summary-refresh"
+            disabled={busy}
+            onClick={() => void generate(true)}
+          >
+            重新生成
+          </button>
+        )}
       </div>
       {error && (
         <div data-testid="summary-error">
           <ErrorNotice error={error} />
         </div>
       )}
-      {answer && (
+      {result && (
         <div data-testid="summary-result">
-          <AnswerView answer={answer} projectId={projectId} />
-          {answer.segments.length > 0 && canWrite && (
+          {result.generatedAt && (
+            <p className="muted small" role="status">
+              {result.hit ? "已读取缓存 · " : ""}
+              生成于 {new Date(result.generatedAt).toLocaleString()}
+            </p>
+          )}
+          <AnswerView answer={result.answer} projectId={projectId} />
+          {result.answer.segments.length > 0 && canWrite && (
             <div className="row">
-              <button data-testid="summary-save" disabled={saved} onClick={() => void save()}>
+              <button data-testid="summary-save" disabled={saved || busy} onClick={() => void save()}>
                 {saved ? "已存为笔记" : "存为笔记"}
               </button>
             </div>

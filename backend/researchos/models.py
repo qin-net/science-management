@@ -567,6 +567,35 @@ class BlockTranslation(Base):
     created_at: Mapped[datetime] = timestamp()
 
 
+class PaperSummaryCache(Base):
+    """One evidence-checked successful summary per versioned generation identity."""
+
+    __tablename__ = "paper_summary_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    paper_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paper_versions.id", ondelete="CASCADE"), index=True
+    )
+    answer: Mapped[dict] = mapped_column(JSONB)
+    model: Mapped[str] = mapped_column(Text)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    generated_at: Mapped[datetime] = timestamp()
+
+
+class PaperSummaryLease(Base):
+    """Short-lived ownership of generation; only the holder may publish a result."""
+
+    __tablename__ = "paper_summary_leases"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    paper_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paper_versions.id", ondelete="CASCADE"), index=True
+    )
+    token: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ResearchEvent(Base):
     """Append-only activity log; written in the same transaction as the change it records."""
 

@@ -54,6 +54,8 @@ const MESSAGES: Record<string, string> = {
   retrieval_not_ready: "部分论文的索引尚不可用，请稍后重试或缩小论文范围",
   retrieval_busy: "本地论文检索繁忙，请稍后重试",
   paperqa_unavailable: "论文问答组件暂不可用",
+  summary_in_progress: "已有成员正在生成这份总结，请稍后再试",
+  summary_source_changed: "文献版本或解析结果有更新，请重新生成总结",
   retrieval_unavailable: "本地论文检索暂不可用",
   no_retrievable_text: "当前范围内没有适合本次问题的原文片段，请缩小范围或选一段原文提问",
   nothing_to_plan:
@@ -116,7 +118,11 @@ async function failureFrom(response: Response): Promise<ApiFailure> {
   );
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function api<T>(
+  path: string,
+  init: RequestInit = {},
+  onHeaders?: (headers: Headers) => void,
+): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, init);
@@ -126,18 +132,28 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     throw await failureFrom(response);
   }
+  onHeaders?.(response.headers);
   if (response.status === 204) {
     return undefined as T;
   }
   return response.json();
 }
 
-export function sendJson<T>(path: string, method: string, body?: unknown): Promise<T> {
-  return api<T>(path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+export function sendJson<T>(
+  path: string,
+  method: string,
+  body?: unknown,
+  onHeaders?: (headers: Headers) => void,
+): Promise<T> {
+  return api<T>(
+    path,
+    {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    onHeaders,
+  );
 }
 
 export function uploadPdf<T>(path: string, file: File): Promise<T> {

@@ -1,6 +1,6 @@
 # 008 P0.9：单篇文献的核心贡献总结
 
-- 状态：已实现，验收证据见第 7 节（READ-11 仍为进行中：单篇、固定提示，没有缓存和多篇；真实模型只经第三方中转实测过一次，见 7.4）
+- 状态：原单篇总结验收证据见第 7 节。后续单篇缓存与刷新见[缓存契约](read-summary-contract.md)，待远端验收。多篇总结仍在后续切片中。
 - 需求映射：`READ-11`（核心贡献总结）。`READ-06`（翻译）、`READ-12`（动机分析）、`HOME-03` 的 AI 部分不在本切片
 - 依赖：[007](./007-p0-cited-qa.md)（模型网关、出处核对、额度）、[003](./003-p0-notes-annotations.md)（笔记）；决策 D-017、D-021
 
@@ -121,7 +121,7 @@
 | S2 | `test_s2_only_this_paper_is_sent_with_the_fixed_question`（问题另用关键词核对，防止常量被改后测试跟着通过） |
 | S3 | `test_s3_a_paper_without_text_is_refused_before_the_model` |
 | S4 | `test_s4_evidence_comes_from_the_database_and_bad_numbers_are_dropped` |
-| S5 | `test_s5_one_summary_row_per_call_and_no_words_anywhere` |
+| S5 | `test_s5_one_summary_row_per_call_and_no_words_in_ledger_or_logs` |
 | S6 | `test_s6_questions_and_summaries_share_one_allowance` |
 | S7 | `test_s7_the_ledger_accepts_summary_and_nothing_else` |
 | Z1、Z2 | `web/e2e/summary.spec.ts` 的第一个用例（生成、展开出处、存为笔记、刷新后仍在；笔记含页码与「【无出处】」） |

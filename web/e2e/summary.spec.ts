@@ -54,8 +54,17 @@ test("Z1 and Z2: a cited summary shows its evidence and can be saved as a note",
   const notes = page.getByTestId("note");
   await expect(notes).toHaveCount(1);
   await expect(notes.first()).toContainText("核心贡献总结（模型生成，请核对原文）");
+  await expect(notes.first()).toContainText("原文 PDF 版本 ID");
   await expect(notes.first()).toContainText("Answer with evidence.（第 1 页）");
   await expect(notes.first()).toContainText("【无出处】Answer without a source.");
+
+  await control(page, "/model?mode=down");
+  const request = page.waitForRequest((entry) => entry.url().endsWith("/summary"));
+  await page.getByTestId("summary-refresh").click();
+  expect((await request).postDataJSON()).toMatchObject({ refresh: true });
+  await expect(page.getByTestId("summary-error")).toContainText("模型服务暂时不可用");
+  await expect(result.getByTestId("ask-segment")).toHaveCount(2);
+  await expect(page.getByTestId("summary-save")).toHaveText("已存为笔记");
 
   await page.reload();
   await expect(page.getByTestId("note")).toHaveCount(1);
