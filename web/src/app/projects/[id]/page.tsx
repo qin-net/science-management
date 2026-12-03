@@ -9,6 +9,7 @@ import { AskPanel } from "@/components/AskPanel";
 import { BrainGraphPanel } from "@/components/BrainGraph";
 import { ConflictsPanel } from "@/components/ConflictsPanel";
 import { DebatePanel } from "@/components/DebatePanel";
+import { BrainStarMap } from "@/components/BrainStarMap";
 import { Decisions } from "@/components/Decisions";
 import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
 import { ExperimentMemoryPanel } from "@/components/ExperimentMemory";
@@ -525,6 +526,7 @@ export default function ProjectPage() {
             <ProjectMaterials key={project.data.id} projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"} refresh={notesRefresh} />
             <BrainGraphPanel key={`brain-graph:${project.data.id}`} projectId={project.data.id} />
+            <BrainStarMap key={`brain-star-map:${project.data.id}`} projectId={project.data.id} />
             <ProjectAnalytics key={`analytics:${project.data.id}`} projectId={project.data.id} />
             <ProjectPlanning
               key={`planning:${project.data.id}`}

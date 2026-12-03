@@ -2542,3 +2542,80 @@ export type ExperimentMemoryRemindersPage = {
   now: string;
   stale_after_days: number;
 };
+
+// BRAIN-01/03/04 graph contract, reused read-only by the BRAIN-05 star map.
+export type BrainGraphNodeType =
+  | "paper" | "method" | "experiment" | "dataset" | "note"
+  | "decision" | "meeting" | "question" | "hypothesis" | "technique";
+
+export type BrainGraphRelation =
+  | "支持" | "反驳" | "改进" | "派生" | "验证" | "复用" | "对比" | "冲突" | "依赖";
+
+export type BrainGraphProvenance = {
+  object_type: string;
+  object_id: string;
+  field: string;
+  quote: string | null;
+};
+
+export type BrainGraphNode = {
+  id: string;
+  type: BrainGraphNodeType;
+  type_label: string;
+  title: string;
+  detail: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  link: string;
+  provenance: BrainGraphProvenance[];
+};
+
+export type BrainGraphEdge = {
+  id: string;
+  source: string;
+  target: string;
+  relation: BrainGraphRelation;
+  relation_label: string;
+  provenance: BrainGraphProvenance[];
+};
+
+export type BrainGraphRow = {
+  node_id: string;
+  type: BrainGraphNodeType;
+  type_label: string;
+  title: string;
+  relation: BrainGraphRelation | null;
+  relation_label: string | null;
+  target_id: string | null;
+  target_title: string | null;
+  source: BrainGraphProvenance;
+};
+
+export type BrainGraphResponse = {
+  project_id: string;
+  generated_at: string;
+  empty: boolean;
+  nodes: BrainGraphNode[];
+  edges: BrainGraphEdge[];
+  table: BrainGraphRow[];
+  node_types: { type: BrainGraphNodeType; label: string }[];
+  relation_types: { relation: BrainGraphRelation; label: string }[];
+  counts: { nodes: number; edges: number; table_rows: number };
+  coverage: {
+    source_objects: Record<string, number>;
+    candidate_edges: number;
+    accepted_edges: number;
+    dropped_edges: number;
+    dropped_by_reason: Record<string, number>;
+    truncated: boolean;
+    node_cap: number;
+    edge_cap: number;
+    notes: string;
+  };
+  expansion: {
+    root: string;
+    depth: number;
+    visited: number;
+    truncated: boolean;
+  } | null;
+};
