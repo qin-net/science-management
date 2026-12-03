@@ -21,6 +21,7 @@ OPENALEX_SELECT = (
     "id,doi,title,publication_year,authorships,cited_by_count,primary_location,"
     "best_oa_location,locations,open_access,abstract_inverted_index"
 )
+OPENALEX_CITATION_FIELDS = "id,doi,title,publication_year"
 CROSSREF_SELECT = (
     "DOI,title,author,issued,published,container-title,abstract,is-referenced-by-count,URL"
 )
@@ -194,6 +195,26 @@ def build_lookup(settings: Settings, source: str, identifier: str) -> Request:
         params["mailto"] = settings.contact_email
     url = f"{settings.crossref_base_url}/works/{quote(identifier, safe='/')}"
     return Request(url, params, headers)
+
+
+def build_citation_lookup(settings: Settings, doi: str) -> Request:
+    return Request(
+        f"{settings.openalex_base_url}/works/doi:{quote(doi, safe='/')}",
+        {"select": f"{OPENALEX_CITATION_FIELDS},locations,referenced_works,referenced_works_count"},
+        _headers(settings, "openalex"),
+    )
+
+
+def build_citation_works(settings: Settings, filter_: str, limit: int, *, incoming: bool) -> Request:
+    params: dict[str, str | int] = {
+        "filter": filter_,
+        "select": OPENALEX_CITATION_FIELDS,
+        "per_page": limit,
+    }
+    if incoming:
+        params["select"] = f"{OPENALEX_CITATION_FIELDS},referenced_works"
+        params["sort"] = "publication_date:desc"
+    return Request(f"{settings.openalex_base_url}/works", params, _headers(settings, "openalex"))
 
 
 def fetch(request: Request, timeout: float) -> HttpResult:

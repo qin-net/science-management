@@ -9,11 +9,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from researchos import citations, events
-from researchos.api.papers import _paper_out
+from researchos.api.papers import _load_paper, _paper_out
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError
-from researchos.literature import service
+from researchos.literature import citation_network, service
 from researchos.literature.ids import arxiv_id_from_doi
 from researchos.literature.types import DEFAULT_SOURCES, SOURCES, Record
 from researchos.models import Paper, User
@@ -74,6 +74,23 @@ def search_papers(
     return service.search(
         db, settings, project_id, params, semantic=True, remote_semantic=payload.remote_semantic
     )
+
+
+@router.post("/papers/{paper_id}/citation-network")
+def load_citation_network(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    require_writable_project(db, user, project_id)
+    paper = _load_paper(db, project_id, paper_id)
+    doi = citation_network.public_doi(paper.doi, paper.arxiv_id)
+    if doi is None:
+        raise ApiError(422, "public_identifier_required", "citation lookup needs a DOI or arXiv ID")
+    settings = get_settings()
+    service.charge_user(db, user.id, ["openalex"], settings.search_user_per_minute)
+    return citation_network.load(settings, doi)
 
 
 def _record_fields(record: Record) -> dict:

@@ -3,7 +3,7 @@
 By default it replays the responses recorded on 2026-10-31 (tests/fixtures/sources). A test
 installs a handler to make one source slow, rate limited, truncated and so on. Every request is
 logged with its raw request line and the times it started and finished. A path prefix selects
-the source. The PubMed, DBLP and Semantic Scholar fixtures are synthetic.
+the source. The PubMed, DBLP, Semantic Scholar and citation network fixtures are synthetic.
 """
 
 import threading
@@ -76,7 +76,14 @@ def default_arxiv(seen: Seen) -> Reply:
 
 def default_openalex(seen: Seen) -> Reply:
     headers = {"Content-Type": "application/json", **_recorded_headers("openalex-headers.txt")}
+    if seen.path == "/openalex/works/doi:10.48550/arxiv.1706.03762":
+        return Reply(body=_fixture("openalex-citation-root.json"), headers=headers)
     if seen.path.rstrip("/") == "/openalex/works":
+        filter_ = seen.query.get("filter", [""])[0]
+        if filter_.startswith("openalex:W1002"):
+            return Reply(body=_fixture("openalex-citation-references.json"), headers=headers)
+        if filter_ == "cites:W1001":
+            return Reply(body=_fixture("openalex-citation-incoming.json"), headers=headers)
         return Reply(body=_fixture("openalex-search.json"), headers=headers)
     return _json_404("not found")
 

@@ -306,6 +306,34 @@ test("J3, J5: import adds a paper without a PDF; it opens as metadata and takes 
   await expect(page.locator("label", { hasText: "标题（来自 arXiv）" })).toBeVisible();
 });
 
+test("citation network loads on request and expands outgoing and incoming years", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await search(page);
+  const result = transformer(page);
+  await result.getByRole("button", { name: "导入" }).click();
+  await expect(result.getByTestId("in-project")).toBeVisible();
+  const originalRequests = (await control(page, "/seen?source=openalex")).count ?? 0;
+  await page.getByTestId("paper-row").getByRole("link").click();
+  const network = page.getByRole("region", { name: "引文网络" });
+  await expect(network).toBeVisible();
+  expect((await control(page, "/seen?source=openalex")).count).toBe(originalRequests);
+
+  await network.getByRole("button", { name: "查询引文网络" }).click();
+  await expect(network.getByRole("link", { name: "查看中心文献" }))
+    .toHaveAttribute("href", "https://openalex.org/W1001");
+  const references = network.getByRole("region", { name: "本文引用 →" });
+  const citations = network.getByRole("region", { name: "← 引用本文" });
+  await references.getByText("2016 年（1）", { exact: true }).click();
+  await expect(references.getByRole("link", { name: "Synthetic cited study" }))
+    .toHaveAttribute("href", "https://openalex.org/W1002");
+  await citations.getByText("2024 年（1）", { exact: true }).click();
+  await expect(citations.getByRole("link", { name: "Synthetic citing study" }))
+    .toHaveAttribute("href", "https://openalex.org/W1004");
+  await expect(references.getByText("年份未知（1）", { exact: true })).toBeVisible();
+  expect((await control(page, "/seen?source=openalex")).count).toBe(originalRequests + 3);
+});
+
 test("J3: a result that already sits in the project cannot be imported twice", async ({
   page,
 }) => {

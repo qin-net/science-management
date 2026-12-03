@@ -21,6 +21,8 @@ class Record:
     landing_url: str | None = None
     pmid: str | None = None
     pmcid: str | None = None
+    openalex_id: str | None = None
+    referenced_work_ids: list[str] | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

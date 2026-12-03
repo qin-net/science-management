@@ -408,6 +408,83 @@ def _dblp_item(info: dict) -> Record:
     )
 
 
+# --- OpenAlex citation network ---------------------------------------------------
+
+
+def _openalex_work_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"(?:https://openalex\.org/)?(W[1-9][0-9]{0,19})", value)
+    return match[1] if match else None
+
+
+def _openalex_reference_ids(item: dict, own_id: str) -> list[str] | None:
+    references = item.get("referenced_works")
+    if not isinstance(references, list):
+        return None
+    return list(dict.fromkeys(
+        work_id for value in references
+        if (work_id := _openalex_work_id(value)) and work_id != own_id
+    ))
+
+
+def _openalex_citation_record(item: dict) -> Record | None:
+    work_id = _openalex_work_id(item.get("id"))
+    if not work_id:
+        return None
+    return Record(
+        source="openalex",
+        openalex_id=work_id,
+        title=plain(item.get("title"), 2000),
+        year=_year(item.get("publication_year")),
+        doi=normalize_doi(plain(item.get("doi"), 255)),
+        landing_url=f"https://openalex.org/{work_id}",
+    )
+
+
+def parse_citation_lookup(body: bytes, doi: str) -> tuple[list[Record], int | None]:
+    item = _json(body, "OpenAlex")
+    root = _openalex_citation_record(item)
+    if root is None:
+        raise BadResponse("OpenAlex returned an invalid work identifier")
+    locations = item.get("locations")
+    aliases = {
+        normalize_doi(plain(location.get("doi"), 255))
+        for location in (locations if isinstance(locations, list) else [])
+        if isinstance(location, dict)
+    }
+    if doi != root.doi and doi not in aliases:
+        raise BadResponse("OpenAlex returned a work that does not match the requested DOI")
+    assert root.openalex_id is not None
+    root.referenced_work_ids = _openalex_reference_ids(item, root.openalex_id)
+    total = _int(item.get("referenced_works_count"))
+    if root.referenced_work_ids is not None:
+        total = max(total or 0, len(root.referenced_work_ids))
+    return [root], min(total, 2_147_483_647) if total is not None else None
+
+
+def parse_citation_works(
+    body: bytes, limit: int, *, cited_id: str | None
+) -> tuple[list[Record], int | None]:
+    response = _json(body, "OpenAlex")
+    items = response.get("results")
+    if not isinstance(items, list):
+        raise BadResponse("OpenAlex returned an invalid citation result list")
+    meta = response.get("meta")
+    count = _int(meta.get("count")) if isinstance(meta, dict) else None
+    records: dict[str, Record] = {}
+    for item in items[:limit]:
+        if not isinstance(item, dict) or not (record := _openalex_citation_record(item)):
+            continue
+        assert record.openalex_id is not None
+        if cited_id and cited_id not in (_openalex_reference_ids(item, record.openalex_id) or []):
+            continue
+        records.setdefault(record.openalex_id, record)
+    if count is not None:
+        count = min(max(count, len(records)), 2_147_483_647)
+    return list(records.values()), count
+
+
 # --- Semantic Scholar ------------------------------------------------------------
 
 

@@ -4,6 +4,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AskPanel } from "@/components/AskPanel";
+import { CitationNetworkPanel } from "@/components/CitationNetworkPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
 import { Notes } from "@/components/Notes";
 import { PaperReadingMark } from "@/components/PaperReadingMark";
@@ -513,6 +514,8 @@ function NoPdfView({
             />
           </section>
         </div>
+        {!readOnly && <CitationNetworkPanel key={paper.doi ?? paper.arxiv_id ?? paper.id}
+          base={base} hasPublicId={Boolean(paper.doi || paper.arxiv_id)} />}
         <section className="panel">
           <Notes projectId={projectId} paperId={paper.id} canWrite={!readOnly} />
         </section>
@@ -849,6 +852,10 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               disabled={readOnly}
               onSaved={paper.reload}
             />
+            {!readOnly && <CitationNetworkPanel
+              key={paper.data.doi ?? paper.data.arxiv_id ?? paperId} base={base}
+              hasPublicId={Boolean(paper.data.doi || paper.data.arxiv_id)}
+            />}
             {blocks.data?.parsed && (
               <TranslationPanel
                 base={`${base}/versions/${version.id}`}
