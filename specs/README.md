@@ -26,6 +26,7 @@
 | [009-p0-cockpit-reading-activity.md](./009-p0-cockpit-reading-activity.md) | 驾驶舱的阅读覆盖与 14 天活动 |
 | [010-p0-meetings.md](./010-p0-meetings.md) | 组会登记与倒计时 |
 | [meeting-calendar-export.md](./meeting-calendar-export.md) | HOME-10：组会日历导出（RFC 5545） |
+| [meeting-experiment-charts.md](./meeting-experiment-charts.md) | P2：组会实验性能图与 Loss 曲线（MEET-04） |
 | [011-p0-annotation-ranges.md](./011-p0-annotation-ranges.md) | 块内区间批注 |
 | [012-p0-block-translation.md](./012-p0-block-translation.md) | P0.10：按文本块的段落翻译 |
 | [013-p0-motivation-analysis.md](./013-p0-motivation-analysis.md) | P0.11：单篇文献的动机分析 |
