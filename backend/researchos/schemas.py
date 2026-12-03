@@ -969,6 +969,38 @@ class CapabilityProfile(BaseModel):
     generated_at: datetime
     dimensions: list[CapabilityDimension]
     summary: CapabilitySummary
+NextStepKind = Literal["task", "milestone", "submission", "writing", "reading"]
+NextStepPriority = Literal["high", "medium", "low"]
+
+
+class NextStepEvidence(BaseModel):
+    # The object a rule looked at: a task, its prerequisite, a milestone, a submission or a
+    # project-level aggregate. Names are displayed; status is the stored state at read time.
+    kind: Literal["task", "prerequisite", "milestone", "submission", "project"]
+    id: uuid.UUID
+    name: str
+    status: str | None = None
+
+
+class NextStep(BaseModel):
+    kind: NextStepKind
+    priority: NextStepPriority
+    # The documented rule identifiers that fired, e.g. ["task.overdue", "task.blocked"].
+    signals: list[str]
+    title: str
+    rationale: str
+    project_id: uuid.UUID
+    project_name: str
+    link: str
+    evidence: list[NextStepEvidence]
+    due_date: date | None = None
+    deadline_at: datetime | None = None
+
+
+class NextSteps(BaseModel):
+    generated_at: datetime
+    today: date
+    items: list[NextStep]
 
 
 class CitedQuestion(Strict):

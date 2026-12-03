@@ -68,6 +68,7 @@
 | [matrix-trend-timeline.md](./matrix-trend-timeline.md) | P1 文献矩阵趋势与技术演进时间线（MATRIX-03） |
 | [047-p1-experiment-design.md](./047-p1-experiment-design.md) | P1：单篇文献的实验设计分析（READ-13） |
 | [047-p1-reproducibility-guide.md](./047-p1-reproducibility-guide.md) | P1：单篇文献的复现指南、逐字引用校验与缺失信息清单（READ-17） |
+| [home-next-steps.md](./home-next-steps.md) | HOME-09：首页规则派生的下一步科研建议 |
 | [reading-speech.md](./reading-speech.md) | P1：PDF 阅读器文本块语音朗读（READ-09） |
 | [reading-mindmap.md](./reading-mindmap.md) | P1：按章节或页码生成的文献结构思维导图（READ-16） |
 | [limitations-analysis.md](./limitations-analysis.md) | P1：单篇文献的局限与潜在方向，作者陈述与 AI 推断分组（READ-15） |

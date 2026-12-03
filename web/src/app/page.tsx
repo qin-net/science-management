@@ -16,6 +16,7 @@ import {
 import { CapabilityProfile } from "@/components/CapabilityProfile";
 import { DailyReport } from "@/components/DailyReport";
 import { RadarSummary } from "@/components/RadarSummary";
+import { NextSteps } from "@/components/NextSteps";
 import { Memories } from "@/components/Memories";
 import { ErrorNotice, formatTime, Header, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
@@ -73,6 +74,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
         </>
       )}
       <DailyReport key={`daily:${workspace.id}`} workspaceId={workspace.id} />
+      <NextSteps key={workspace.id} workspaceId={workspace.id} />
       <RadarSummary key={workspace.id} workspaceId={workspace.id} />
       <Memories workspaceId={workspace.id} />
       {canWrite && (
