@@ -406,3 +406,47 @@ def _dblp_item(info: dict) -> Record:
         arxiv_id=arxiv_id_from_doi(doi),
         landing_url=landing,
     )
+
+
+# --- Semantic Scholar ------------------------------------------------------------
+
+
+def parse_semantic_scholar_search(body: bytes, limit: int) -> tuple[list[Record], int]:
+    payload = _json(body, "Semantic Scholar")
+    total, items = _int(payload.get("total")), payload.get("data")
+    if total == 0 and items is None:
+        return [], 0
+    if total is None or total > 2_147_483_647 or not isinstance(items, list):
+        raise BadResponse("Semantic Scholar returned an invalid publication list or count")
+    records = []
+    for item in items[:limit]:
+        paper_id = item.get("paperId") if isinstance(item, dict) else None
+        if isinstance(paper_id, str) and re.fullmatch(r"[a-fA-F0-9]{40}", paper_id):
+            records.append(_semantic_scholar_item(item, paper_id))
+    if (total == 0 and items) or (total > 0 and not records):
+        raise BadResponse("Semantic Scholar returned no usable publication records")
+    return records, total
+
+
+def _semantic_scholar_item(item: dict, paper_id: str) -> Record:
+    authors = item.get("authors")
+    names = [
+        name
+        for author in (authors if isinstance(authors, list) else [])
+        if isinstance(author, dict) and (name := plain(author.get("name"), 500))
+    ]
+    external_ids = item.get("externalIds")
+    identifiers = external_ids if isinstance(external_ids, dict) else {}
+    doi = normalize_doi(plain(identifiers.get("DOI"), 255))
+    arxiv = normalize_arxiv_id(plain(identifiers.get("ArXiv"), 255)) or arxiv_id_from_doi(doi)
+    return Record(
+        source="semantic_scholar",
+        title=plain(item.get("title"), 2000),
+        authors=names,
+        year=_year(item.get("year")),
+        venue=plain(item.get("venue"), 1000),
+        doi=doi,
+        arxiv_id=arxiv,
+        citations=_int(item.get("citationCount")),
+        landing_url=f"https://www.semanticscholar.org/paper/{paper_id.lower()}?utm_source=api",
+    )

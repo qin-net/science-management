@@ -9,6 +9,7 @@ import { useResource } from "@/lib/useResource";
 
 const SOURCES = {
   arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex", pubmed: "PubMed", dblp: "DBLP",
+  semantic_scholar: "Semantic Scholar",
 };
 const NAMES = Object.keys(SOURCES) as SourceName[];
 const DEFAULT_SOURCES: SourceName[] = ["arxiv", "crossref", "openalex"];
@@ -216,6 +217,10 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
         {sources.includes("pubmed") && (
           <a href="https://www.ncbi.nlm.nih.gov/About/disclaimer.html" target="_blank"
             rel="noreferrer" className="small">NCBI 使用声明</a>
+        )}
+        {sources.includes("semantic_scholar") && (
+          <a href="https://api.semanticscholar.org/license/" target="_blank"
+            rel="noreferrer" className="small">Semantic Scholar API 条款</a>
         )}
       </fieldset>
       {sources.includes("dblp") && (

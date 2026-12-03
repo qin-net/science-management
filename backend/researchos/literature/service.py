@@ -213,7 +213,7 @@ def search(
     by_key, by_title = project_index(db, project_id)
     quota = openalex_quota(db) if "openalex" in sources else None
     model_dir = settings.search_embedding_model_dir if semantic else ""
-    remote = semantic and remote_semantic
+    remote = semantic and remote_semantic and "semantic_scholar" not in sources
     if remote or model_dir:
         # The ranking step uses materialized data and does not need a database transaction.
         db.rollback()

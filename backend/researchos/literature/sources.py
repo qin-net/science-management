@@ -24,6 +24,7 @@ OPENALEX_SELECT = (
 CROSSREF_SELECT = (
     "DOI,title,author,issued,published,container-title,abstract,is-referenced-by-count,URL"
 )
+SEMANTIC_SCHOLAR_FIELDS = "paperId,title,authors,year,venue,externalIds,citationCount"
 _ARXIV_TERM_DROP = re.compile(r"[^\w.\-]", re.UNICODE)
 
 
@@ -85,6 +86,8 @@ def _headers(settings: Settings, source: str) -> dict[str, str]:
     if source == "openalex" and settings.openalex_api_key:
         # In a header, not the URL: URLs end up in logs and error messages.
         headers["Authorization"] = f"Bearer {settings.openalex_api_key}"
+    if source == "semantic_scholar" and settings.semantic_scholar_api_key:
+        headers["x-api-key"] = settings.semantic_scholar_api_key.get_secret_value()
     return headers
 
 
@@ -144,6 +147,17 @@ def build_search(
         return Request(
             f"{settings.dblp_base_url.rstrip('/')}/search/publ/api",
             {"q": query, "format": "json", "h": limit, "c": 0},
+            headers,
+        )
+    if source == "semantic_scholar":
+        params = {"query": query, "limit": limit, "fields": SEMANTIC_SCHOLAR_FIELDS}
+        if year_from is not None or year_to is not None:
+            params["year"] = (
+                str(year_from) if year_from == year_to else f"{year_from or ''}-{year_to or ''}"
+            )
+        return Request(
+            f"{settings.semantic_scholar_base_url.rstrip('/')}/graph/v1/paper/search",
+            params,
             headers,
         )
     params = {"query.bibliographic": query, "select": CROSSREF_SELECT, "rows": limit}
@@ -269,6 +283,8 @@ def parse_search(
         raise BadResponse("PubMed results require matching document summaries")
     if source == "dblp":
         return parsers.parse_dblp_search(body, limit)
+    if source == "semantic_scholar":
+        return parsers.parse_semantic_scholar_search(body, limit)
     return parsers.parse_crossref_search(body)
 
 

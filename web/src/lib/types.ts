@@ -143,7 +143,7 @@ export type ResearchEvent = {
   created_at: string;
 };
 
-export type SourceName = "arxiv" | "openalex" | "crossref" | "pubmed" | "dblp";
+export type SourceName = "arxiv" | "openalex" | "crossref" | "pubmed" | "dblp" | "semantic_scholar";
 
 export type SourceStatus =
   | "ok"

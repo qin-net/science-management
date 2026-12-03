@@ -1,7 +1,7 @@
 """One guarded call to one source: cache, cross-process pacing, cooldown, quota, retry.
 
-Pacing state lives in PostgreSQL so that several API processes share it. arXiv, Crossref, PubMed
-and DBLP are serialized with a session-level advisory lock held for the whole request. The lock is
+Pacing state lives in PostgreSQL so that several API processes share it. Sources in LOCK_KEYS
+are serialized with a session-level advisory lock held for the whole request. The lock is
 tied to the connection, so a crashed process releases it. Everything here runs on a dedicated
 autocommit connection, so no transaction is open during the network call.
 """
@@ -23,18 +23,26 @@ from researchos.literature.types import BadResponse, Record, SourceOutcome
 
 log = logging.getLogger("researchos.literature")
 
-LOCK_KEYS = {"arxiv": 740_001, "crossref": 740_002, "pubmed": 740_003, "dblp": 740_004}
+LOCK_KEYS = {
+    "arxiv": 740_001,
+    "crossref": 740_002,
+    "pubmed": 740_003,
+    "dblp": 740_004,
+    "semantic_scholar": 740_005,
+}
 NAMES = {
     "arxiv": "arXiv",
     "openalex": "OpenAlex",
     "crossref": "Crossref",
     "pubmed": "PubMed",
     "dblp": "DBLP",
+    "semantic_scholar": "Semantic Scholar",
 }
 OPENALEX_SPACING = 0.2
 DEFAULT_COOLDOWN = 60.0
 DEFAULT_CROSSREF_INTERVAL = 1.0
 DBLP_INTERVAL = 2.0
+SEMANTIC_SCHOLAR_INTERVAL = 1.0
 DEFAULT_SEARCH_COST_USD = 0.001
 RETRY_PAUSE = 0.3
 
@@ -157,6 +165,8 @@ def _interval(settings: Settings, source: str, learned: float | None) -> float:
         return http.PUBMED_SPACING
     if source == "dblp":
         return DBLP_INTERVAL
+    if source == "semantic_scholar":
+        return SEMANTIC_SCHOLAR_INTERVAL
     return OPENALEX_SPACING
 
 
@@ -331,7 +341,7 @@ def _execute(
         return SourceOutcome(source, "not_found", message=f"{name} 没有这条记录")
     if status == 400:
         _finish(conn, source, interval, extra_state)
-        reason = http.error_reason(result.body)
+        reason = None if source == "semantic_scholar" else http.error_reason(result.body)
         return SourceOutcome(
             source, "bad_request", message=f"{name} 拒绝了请求" + (f"：{reason}" if reason else "")
         )

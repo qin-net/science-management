@@ -166,6 +166,47 @@ test("DBLP can be selected in search and Radar, with incompatible year inputs ex
   await expect(radar.getByText(/DBLP · 成功/)).toBeVisible();
 });
 
+test("Semantic Scholar is opt-in for search and Radar and keeps ranking internal", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  const literature = page.getByTestId("literature-search");
+  const picker = literature.getByRole("group", { name: "检索来源" });
+  const scholar = picker.getByRole("checkbox", { name: "Semantic Scholar" });
+  await expect(scholar).not.toBeChecked();
+  for (const source of ["arXiv", "OpenAlex", "Crossref"]) {
+    await expect(picker.getByRole("checkbox", { name: source })).toBeChecked();
+    await picker.getByRole("checkbox", { name: source }).uncheck();
+  }
+  await scholar.check();
+  await expect(picker.getByRole("link", { name: "Semantic Scholar API 条款" })).toBeVisible();
+  await expect(literature.getByRole("checkbox", { name: /使用远端 BGE-M3/ })).toBeDisabled();
+  await literature.getByLabel("起始年份").fill("2018");
+  await literature.getByLabel("截止年份").fill("2020");
+  await search(page, "graph publication search");
+  await expect(status(page, "semantic_scholar")).toHaveAttribute("data-status", "ok");
+  await expect(status(page, "crossref")).toHaveCount(0);
+  const title = "Synthetic Semantic Scholar lead";
+  const link = "https://www.semanticscholar.org/paper/aabbcc00112233445566778899aabbccddeeff00?utm_source=api";
+  const lead = literature.getByTestId("search-result").filter({ hasText: title });
+  await expect(lead).toContainText("Semantic Scholar 19");
+  await expect(lead.getByRole("link", { name: "来源页面" })).toHaveAttribute("href", link);
+
+  const radar = page.getByRole("region", { name: "文献雷达" });
+  const radarPicker = radar.getByRole("group", { name: "雷达来源" });
+  const radarScholar = radarPicker.getByRole("checkbox", { name: "Semantic Scholar" });
+  await expect(radarScholar).not.toBeChecked();
+  for (const source of ["arXiv", "OpenAlex", "Crossref"]) {
+    await radarPicker.getByRole("checkbox", { name: source }).uncheck();
+  }
+  await radarScholar.check();
+  await radar.getByLabel("雷达关键词").fill("graph radar capture");
+  await radar.getByRole("button", { name: "采集检索快照" }).click();
+  await expect(radar.getByText(/Semantic Scholar · 成功/)).toBeVisible();
+  await radar.getByText("本次结果（2）", { exact: true }).click();
+  await expect(radar.getByRole("link", { name: title })).toHaveAttribute("href", link);
+  expect((await control(page, "/seen?source=semantic_scholar")).count).toBe(2);
+});
+
 test("J2: failing sources say why while the working source still shows results", async ({
   page,
 }) => {

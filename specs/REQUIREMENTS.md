@@ -28,7 +28,7 @@
 | LIT-01 | arXiv 检索 | P0 | 完成 | `specs/002` 第 7 节：F/G/H/I 后端用例、J 浏览器用例、在线契约已跑一次。限制：停用词表未逐词验证，见 7.3 |
 | LIT-02 | OpenAlex 检索 | P0 | 完成 | `specs/002` 第 7 节。带 key 路径与真实 429 形态未在线验证，见 7.3；额度见 D-009 |
 | LIT-03 | Crossref 检索与 DOI | P0 | 完成 | `specs/002` 第 7 节：检索、DOI 导入、DOI 核验。polite pool 未验证，见 7.3 |
-| LIT-04 | Semantic Scholar | P1 | 未做 |  |
+| LIT-04 | Semantic Scholar | P1 | 进行中 | 可选检索与雷达接入已实现，接口限制和验收见 [Semantic Scholar 接入规格](./semantic-scholar-source.md)。 |
 | LIT-05 | PubMed | P1 | 进行中 | 远端离线与 Chromium 已验证可选 PubMed、原页、DOI 融合、PMID 和 PMCID 保留；真实 NCBI 联机验收待补。 |
 | LIT-06 | DBLP | P1 | 进行中 | 远端离线与 Chromium 已验证检索和雷达选择、DBLP 原页及年份限制；真实 DBLP 联机验收待补。 |
 | LIT-07 | IEEE/ACM | P2 | 未做 |  |

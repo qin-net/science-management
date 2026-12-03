@@ -73,6 +73,8 @@ os.environ.update(
     CROSSREF_BASE_URL=f"{UPSTREAM.url}/crossref",
     PUBMED_BASE_URL=f"{UPSTREAM.url}/pubmed",
     DBLP_BASE_URL=f"{UPSTREAM.url}/dblp",
+    SEMANTIC_SCHOLAR_BASE_URL=f"{UPSTREAM.url}/semantic_scholar",
+    SEMANTIC_SCHOLAR_API_KEY="",
     OPENALEX_API_KEY="",
     CONTACT_EMAIL="",
     SEARCH_SOURCE_TIMEOUT_SECONDS="2",

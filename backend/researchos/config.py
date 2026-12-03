@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     crossref_base_url: str = "https://api.crossref.org"
     pubmed_base_url: str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
     dblp_base_url: str = "https://dblp.org"
+    semantic_scholar_base_url: str = "https://api.semanticscholar.org"
+    semantic_scholar_api_key: SecretStr = SecretStr("")
     search_source_timeout_seconds: float = Field(default=10.0, gt=0)
     search_max_wait_seconds: float = Field(default=8.0, ge=0)
     search_embedding_model_dir: str = ""

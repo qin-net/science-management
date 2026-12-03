@@ -21,6 +21,7 @@ const SOURCE_NAMES: Record<SourceName, string> = {
   crossref: "Crossref",
   pubmed: "PubMed",
   dblp: "DBLP",
+  semantic_scholar: "Semantic Scholar",
 };
 const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as SourceName[];
 const DEFAULT_SOURCES: SourceName[] = ["arxiv", "openalex", "crossref"];
@@ -284,6 +285,7 @@ export function LiteratureSearch({
   const [sources, setSources] = useState<SourceName[]>(DEFAULT_SOURCES);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const dblpHasYears = sources.includes("dblp") && Boolean(yearFrom || yearTo);
+  const usesSemanticScholar = sources.includes("semantic_scholar");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -304,7 +306,7 @@ export function LiteratureSearch({
   async function runSearch(words: string, from: string, to: string, useRemote = false) {
     if (!sources.length || (sources.includes("dblp") && (from || to))) return;
     const body: Record<string, unknown> = { query: words.trim(), sources };
-    if (useRemote) body.remote_semantic = true;
+    if (useRemote && !usesSemanticScholar) body.remote_semantic = true;
     for (const [field, value] of [["year_from", from], ["year_to", to]]) {
       if (value.trim()) {
         body[field] = Number(value.trim());
@@ -411,6 +413,10 @@ export function LiteratureSearch({
             <a href="https://www.ncbi.nlm.nih.gov/About/disclaimer.html" target="_blank"
               rel="noreferrer" className="small">NCBI 使用声明</a>
           )}
+          {usesSemanticScholar && (
+            <a href="https://api.semanticscholar.org/license/" target="_blank"
+              rel="noreferrer" className="small">Semantic Scholar API 条款</a>
+          )}
         </fieldset>
         {sources.includes("dblp") && (
           <p className="muted small" role="status">DBLP 不支持年份范围。检索前请清除年份或取消选择 DBLP。</p>
@@ -420,14 +426,16 @@ export function LiteratureSearch({
             <input
               type="checkbox"
               aria-describedby="remote-ranking-description"
-              checked={remoteSemantic}
-              disabled={searching}
+              checked={remoteSemantic && !usesSemanticScholar}
+              disabled={searching || usesSemanticScholar}
               onChange={(event) => setRemoteSemantic(event.target.checked)}
             />
             使用远端 BGE-M3 重排本次结果
           </label>
           <p id="remote-ranking-description" className="muted small">
-            发送本次检索词和公开文献的题名、摘要。
+            {usesSemanticScholar
+              ? "选用 Semantic Scholar 时，在本服务内完成排序。"
+              : "发送本次检索词和公开文献的题名、摘要。"}
           </p>
         </div>
       </form>
@@ -467,6 +475,7 @@ export function LiteratureSearch({
                       <option value="">不限</option>
                       <option value="openalex">OpenAlex</option>
                       <option value="crossref">Crossref</option>
+                      <option value="semantic_scholar">Semantic Scholar</option>
                     </select>
                   </label>
                   {filters.citationSource && (

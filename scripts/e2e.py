@@ -521,6 +521,8 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
         "CROSSREF_BASE_URL": f"{upstream.url}/crossref",
         "PUBMED_BASE_URL": f"{upstream.url}/pubmed",
         "DBLP_BASE_URL": f"{upstream.url}/dblp",
+        "SEMANTIC_SCHOLAR_BASE_URL": f"{upstream.url}/semantic_scholar",
+        "SEMANTIC_SCHOLAR_API_KEY": "",
         "OPENALEX_API_KEY": "",
         "SEARCH_SOURCE_TIMEOUT_SECONDS": "2",
         "SEARCH_MAX_WAIT_SECONDS": "3",
