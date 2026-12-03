@@ -1146,6 +1146,33 @@ class LimitationsOut(BaseModel):
     model_settings: str
     generated_at: datetime
     cached: bool
+
+
+class ExperimentDesignRequest(Strict):
+    language: Literal["zh", "en"] = "zh"
+
+
+class ExperimentItemOut(BaseModel):
+    text: str
+    inferred: bool
+    evidence: list[EvidenceOut]
+
+
+class ExperimentDesignOut(BaseModel):
+    version_id: uuid.UUID
+    parse_job_id: uuid.UUID | None
+    generated_at: datetime
+    baselines: list[ExperimentItemOut]
+    datasets: list[ExperimentItemOut]
+    metrics: list[ExperimentItemOut]
+    ablations: list[ExperimentItemOut]
+    conditions: list[ExperimentItemOut]
+    limitations: list[ExperimentItemOut]
+    dropped_items: int
+    dropped_quotes: int
+    dropped_citations: int
+    model: str
+
     usage: AskUsageOut
 
 

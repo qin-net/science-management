@@ -173,6 +173,13 @@ def _evidence(source: Source) -> EvidenceOut:
     )
 
 
+def evidence_slice(source: Source, start: int, end: int) -> EvidenceOut:
+    """Evidence for one exact slice of a block, such as a quote the model copied."""
+    return _evidence(
+        Source(number=source.number, block=source.block, paper=source.paper, span=(start, end))
+    )
+
+
 def evidence_for(numbers: list[int], sources: dict[int, Source]) -> tuple[list[EvidenceOut], int]:
     """The blocks behind a segment, from the database, and how many numbers were not ours."""
     evidence: list[EvidenceOut] = []
