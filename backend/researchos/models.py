@@ -253,6 +253,10 @@ class PaperBlock(Base):
     bbox: Mapped[list[float] | None] = mapped_column(JSONB(none_as_null=True))
     granularity: Mapped[str] = mapped_column(String(8))
     content_hash: Mapped[str] = mapped_column(String(71))
+    # Optional per-code-point ink geometry. Ordinary block reads do not materialize it.
+    char_boxes: Mapped[list[list[float] | None] | None] = mapped_column(
+        JSONB(none_as_null=True), deferred=True
+    )
 
 
 class Note(Base):

@@ -90,6 +90,20 @@ export type Block = {
   content_hash: string;
 };
 
+export type PdfBox = [number, number, number, number];
+
+export type GlyphGeometry = {
+  block_id: string;
+  boxes: (PdfBox | null)[];
+};
+
+export type SelectionGeometry = {
+  version_id: string;
+  parse_job_id: string | null;
+  page_no: number;
+  items: GlyphGeometry[];
+};
+
 export type BlocksPage = {
   items: Block[];
   total: number;
@@ -176,6 +190,7 @@ export type NoteAnchor = {
   range: [number, number] | null;
   /** The text of that range, cut by the server; null for a whole-block note. */
   quote: string | null;
+  range_bbox: PdfBox | null;
 };
 
 export type Note = {

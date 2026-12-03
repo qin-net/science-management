@@ -7,6 +7,7 @@ import { AskPanel } from "@/components/AskPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
 import { Notes } from "@/components/Notes";
 import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
+import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
 import { MotivationPanel } from "@/components/MotivationPanel";
 import { SummaryPanel } from "@/components/SummaryPanel";
@@ -30,6 +31,7 @@ import type {
   NotesPage,
   Paper,
   Project,
+  SelectionGeometry,
   Translation,
   TranslationsResult,
   Version,
@@ -538,18 +540,13 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
   const [outline, setOutline] = useState<ReaderOutline | null>(null);
   const [selected, setSelected] = useState<Block | null>(null);
   const [range, setRange] = useState<BlockSelection | null>(null);
+  const [geometry, setGeometry] = useState<SelectionGeometry | null>(null);
   const [actionError, setActionError] = useState<ApiFailure | null>(null);
   const [notesRefresh, setNotesRefresh] = useState(0);
   const versions = useResource(
     () => api<Version[]>(`${base}/versions`),
     `${base}:${paper.data?.current_version?.id ?? "none"}`,
   );
-  // The same notes the panel below shows: one read, so the marks and the list never disagree.
-  const notes = useResource(
-    () => api<NotesPage>(`/projects/${projectId}/notes?paper_id=${paperId}&limit=200`),
-    `${projectId}:${paperId}:${notesRefresh}`,
-  );
-
   const role = workspaces.data?.find((item) => item.id === project.data?.workspace_id)?.role;
   const readOnly = !role || role === "viewer" || project.data?.status !== "active";
   // The current version carries live job state; an older pick is only a read-only view.
@@ -561,6 +558,32 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
   const job = paper.data?.parse_job ?? null;
   const pdfUrl = version ? `/api/v1${base}/versions/${version.id}/file` : "";
   const parseKey = `${version?.id}:${version?.current_parse_job_id}`;
+  const notes = useResource(
+    () => api<NotesPage>(`/projects/${projectId}/notes?paper_id=${paperId}&limit=200`),
+    `${projectId}:${paperId}:${parseKey}:${notesRefresh}`,
+  );
+  const geometryUrl = !readOnly && version?.current_parse_job_id
+    ? `${base}/versions/${version.id}/selection-geometry?page=${page}` : null;
+  useEffect(() => {
+    if (!geometryUrl) return;
+    let current = true;
+    api<SelectionGeometry>(geometryUrl).then(
+      (data) => { if (current) setGeometry(data); },
+      () => { if (current) setGeometry(null); },
+    );
+    return () => { current = false; };
+  }, [geometryUrl, parseKey]);
+
+  const pageGeometry = geometryUrl && geometry && geometry.version_id === version?.id
+    && geometry.parse_job_id === version.current_parse_job_id && geometry.page_no === page
+    ? geometry.items : [];
+  const annotationBoxes = (notes.data?.items ?? []).flatMap(({ id, anchor }) =>
+    anchor?.version_id === version?.id && anchor?.page_no === page && anchor?.range_bbox
+      ? [{ id, box: anchor.range_bbox }] : [],
+  );
+  const rangeLine = range && pageGeometry.find((line) => line.block_id === range.block.id);
+  const pendingRange = range && rangeLine
+    ? rangeBounds(rangeLine.boxes, range.start, range.end) : null;
   const blocks = useResource(
     () =>
       version
@@ -588,27 +611,34 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
     setPage(block.page_no);
   }
 
-  // The note carries what it needs to light up the block: the server already matched it to a
-  // block of the version's current parse, so no second lookup is made here.
+  function selectPdfRange(blockId: string, start: number, end: number) {
+    const block = blocks.data?.items.find((item) => item.id === blockId && item.page_no === page);
+    if (!block) return;
+    window.getSelection()?.removeAllRanges();
+    setSelected(block);
+    setRange({ block, start, end });
+  }
+
   function jumpTo(note: Note, versions: Version[] | null) {
     const anchor = note.anchor;
-    if (!anchor || anchor.status !== "located" || !anchor.block_id || !anchor.bbox) {
-      return;
-    }
-    const target = versions?.find((item) => item.id === anchor.version_id);
-    if (target && target.id !== version?.id) {
+    if (!anchor) return;
+    if (anchor.version_id !== version?.id) {
+      const target = versions?.find((item) => item.id === anchor.version_id);
+      if (!target) return;
       switchVersion(target);
     }
-    pick({
+    setRange(null);
+    setPage(anchor.page_no);
+    setSelected(anchor.status === "located" && anchor.block_id ? {
       id: anchor.block_id,
       seq: 0,
       page_no: anchor.page_no,
       kind: "text_line",
       text: anchor.text,
-      bbox: anchor.bbox,
+      bbox: anchor.range_bbox ?? anchor.bbox,
       granularity: anchor.granularity,
       content_hash: "",
-    });
+    } : null);
   }
 
   function switchVersion(next: Version) {
@@ -713,7 +743,18 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
               onOutline={setOutline}
               page={page}
               highlight={selected}
-              onPageChange={setPage}
+              annotationBoxes={annotationBoxes}
+              pendingRange={pendingRange}
+              geometry={blocks.data?.parsed ? pageGeometry : []}
+              onSelectRange={selectPdfRange}
+              onSelectionStart={() => {
+                setRange(null);
+                setSelected(null);
+              }}
+              onPageChange={(next) => {
+                setRange(null);
+                setPage(next);
+              }}
             />
           </main>
           <aside className="reader-pane right">
@@ -834,7 +875,10 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
                     }
                   : null
               }
-              onAnnotated={() => setRange(null)}
+              onAnnotated={() => {
+                if (range) setSelected(null);
+                setRange(null);
+              }}
               onNotesChanged={() => setNotesRefresh((count) => count + 1)}
               currentVersionNo={version.version_no}
               onJump={(note) => jumpTo(note, versions.data)}
@@ -849,6 +893,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
                 if (linkedVersionId || focusId) window.history.replaceState(null, "", window.location.pathname);
                 setChosenVersion(null);
                 setSelected(null);
+                setRange(null);
                 setPage(1);
                 await paper.reload();
               }}

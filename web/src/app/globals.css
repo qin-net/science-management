@@ -332,6 +332,22 @@ button.danger {
   pointer-events: none;
 }
 
+.pdf-highlight-annotation {
+  background: rgba(255, 190, 40, 0.38);
+  outline: none;
+}
+
+.pdf-highlight-preview {
+  background: rgba(34, 211, 238, 0.32);
+  outline: 1px solid var(--cyan);
+}
+
+.pdf-selection {
+  position: absolute;
+  inset: 0;
+  cursor: text;
+}
+
 .block-page-label {
   position: sticky;
   top: -12px;

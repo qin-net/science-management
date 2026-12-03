@@ -1,10 +1,11 @@
 """Notes and block-anchored annotations (specs/003-p0-notes-annotations.md)."""
 
 import uuid
+from collections import defaultdict
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select, tuple_
+from sqlalchemy.orm import Session, undefer
 
 from researchos import events
 from researchos.db import get_db
@@ -25,6 +26,37 @@ def _kind(note: Note) -> str:
 def _event_payload(note: Note) -> dict:
     # No body and no quoted text: the activity log is read by people who may not need either.
     return {"kind": _kind(note), "paper_id": str(note.paper_id) if note.paper_id else None}
+
+
+def _match_block(matches: list[PaperBlock], snapshot: dict) -> PaperBlock | None:
+    if not snapshot.get("range"):
+        return min(matches, key=lambda block: block.seq, default=None)
+    previous_box = snapshot.get("bbox")
+    if len(matches) == 1 and not previous_box:
+        return matches[0]
+    same_position = [block for block in matches if previous_box and block.bbox == previous_box]
+    return same_position[0] if len(same_position) == 1 else None
+
+
+def _range_box(block: PaperBlock, span: list[int] | None) -> list[float] | None:
+    if span is None or block.char_boxes is None or len(block.char_boxes) != len(block.text):
+        return None
+    start, end = span
+    if not 0 <= start < end <= len(block.text):
+        return None
+    boxes = block.char_boxes[start:end]
+    chars = block.text[start:end]
+    if any(box is None and not char.isspace() for char, box in zip(chars, boxes, strict=True)):
+        return None
+    ink = [box for box in boxes if box is not None]
+    if not ink:
+        return None
+    return [
+        min(box[0] for box in ink),
+        min(box[1] for box in ink),
+        max(box[2] for box in ink),
+        max(box[3] for box in ink),
+    ]
 
 
 def _render(
@@ -48,23 +80,20 @@ def _render(
     if version_ids:
         found_versions = db.scalars(select(PaperVersion).where(PaperVersion.id.in_(version_ids)))
         versions = {v.id: v for v in found_versions}
-    # Smallest seq wins when several blocks on a page share a hash.
-    job_ids: set[uuid.UUID] = set()
-    hashes: set[str] = set()
+    locations: set[tuple[uuid.UUID, int, str]] = set()
     for n in notes:
         job_id = versions[n.version_id].current_parse_job_id if n.version_id else None
         if n.anchor and job_id:
-            job_ids.add(job_id)
-            hashes.add(n.anchor["content_hash"])
-    found: dict[tuple[uuid.UUID, int, str], PaperBlock] = {}
-    if job_ids:
-        rows = db.scalars(
-            select(PaperBlock)
-            .where(PaperBlock.parse_job_id.in_(job_ids), PaperBlock.content_hash.in_(hashes))
-            .order_by(PaperBlock.seq.desc())
-        )
-        for block in rows:  # descending, so the last write per key is the smallest seq
-            found[(block.parse_job_id, block.page_no, block.content_hash)] = block
+            locations.add((job_id, n.anchor["page_no"], n.anchor["content_hash"]))
+    found: dict[tuple[uuid.UUID, int, str], list[PaperBlock]] = defaultdict(list)
+    if locations:
+        location = tuple_(PaperBlock.parse_job_id, PaperBlock.page_no, PaperBlock.content_hash)
+        blocks_query = select(PaperBlock).where(location.in_(locations))
+        if any(note.anchor and note.anchor.get("range") for note in notes):
+            blocks_query = blocks_query.options(undefer(PaperBlock.char_boxes))
+        rows = db.scalars(blocks_query)
+        for block in rows:
+            found[(block.parse_job_id, block.page_no, block.content_hash)].append(block)
 
     writable = project.status == "active" and ROLE_RANK[role] >= ROLE_RANK["member"]
     manager = ROLE_RANK[role] >= ROLE_RANK["admin"]
@@ -82,7 +111,7 @@ def _render(
                     note.anchor["page_no"],
                     note.anchor["content_hash"],
                 )
-                located = found.get(key)
+                located = _match_block(found.get(key, []), note.anchor)
                 status = "located" if located else "stale"
             anchor = NoteAnchorOut(
                 version_id=version.id,
@@ -96,6 +125,7 @@ def _render(
                 # Older anchors (specs/003) carry neither, and keep meaning "the whole block".
                 range=note.anchor.get("range"),
                 quote=note.anchor.get("quote"),
+                range_bbox=_range_box(located, note.anchor.get("range")) if located else None,
             )
         mine = note.author_id == user.id
         out.append(

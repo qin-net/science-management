@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { ReaderOutline } from "@/components/PdfOutline";
-import type { Block } from "@/lib/types";
+import { PdfHighlight, PdfSelection } from "@/components/PdfSelection";
+import type { Block, GlyphGeometry, PdfBox } from "@/lib/types";
 
 type PdfDocument = import("pdfjs-dist").PDFDocumentProxy;
 type LoadingTask = import("pdfjs-dist").PDFDocumentLoadingTask;
@@ -29,12 +30,22 @@ export function PdfView({
   url,
   page,
   highlight,
+  annotationBoxes,
+  pendingRange,
+  geometry,
+  onSelectRange,
+  onSelectionStart,
   onPageChange,
   onOutline,
 }: {
   url: string;
   page: number;
   highlight: Block | null;
+  annotationBoxes: { id: string; box: PdfBox }[];
+  pendingRange: PdfBox | null;
+  geometry: GlyphGeometry[];
+  onSelectRange: (blockId: string, start: number, end: number) => void;
+  onSelectionStart: () => void;
   onPageChange: (page: number) => void;
   onOutline: (outline: ReaderOutline | null) => void;
 }) {
@@ -144,17 +155,23 @@ export function PdfView({
         data-rendered-page={renderedPage ?? undefined}
       >
         <canvas ref={canvasRef} />
-        {box && renderedPage === page && (
-          <div
-            className="pdf-highlight"
-            data-testid="pdf-highlight"
-            style={{
-              left: `${box[0] * 100}%`,
-              top: `${box[1] * 100}%`,
-              width: `${(box[2] - box[0]) * 100}%`,
-              height: `${(box[3] - box[1]) * 100}%`,
-            }}
-          />
+        {renderedPage === page && (
+          <>
+            {annotationBoxes.map(({ id, box }) => (
+              <PdfHighlight key={id} box={box} kind="annotation" />
+            ))}
+            {pendingRange ? <PdfHighlight box={pendingRange} kind="preview" /> : box && (
+              <PdfHighlight box={box} />
+            )}
+            {geometry.length > 0 && (
+              <PdfSelection
+                key={page}
+                lines={geometry}
+                onStart={onSelectionStart}
+                onSelect={onSelectRange}
+              />
+            )}
+          </>
         )}
       </div>
     </>

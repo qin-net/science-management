@@ -91,6 +91,18 @@ def validate_result(result: ParseResult) -> None:
     for block in result.blocks:
         if not 1 <= block.page_no <= result.page_count:
             raise ParseError("parser_bad_output", f"block on invalid page {block.page_no}")
+        if block.char_boxes is not None and (
+            block.bbox is None
+            or len(block.char_boxes) != len(block.text)
+            or any(
+                box is not None
+                and (len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1))
+                for box in block.char_boxes
+            )
+        ):
+            raise ParseError(
+                "parser_bad_output", f"invalid character boxes on page {block.page_no}"
+            )
         if block.bbox is None:
             if block.granularity != "page":
                 raise ParseError("parser_bad_output", "block without bbox must be page-level")
@@ -459,6 +471,7 @@ class Worker:
                         "kind": block.kind,
                         "text": text,
                         "bbox": block.bbox,
+                        "char_boxes": block.char_boxes if len(text) == len(block.text) else None,
                         "granularity": block.granularity,
                         "content_hash": f"sha256:{digest}",
                     }

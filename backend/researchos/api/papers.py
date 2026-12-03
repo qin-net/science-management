@@ -42,6 +42,8 @@ from researchos.schemas import (
     PaperOut,
     PaperPatch,
     PapersPage,
+    SelectionGeometry,
+    SelectionGeometryItem,
     VersionOut,
 )
 from researchos.security import current_user, require_project, require_writable_project
@@ -666,6 +668,40 @@ def get_blocks(
         limit=limit,
         parsed=True,
     )
+
+
+@router.get(
+    "/papers/{paper_id}/versions/{version_id}/selection-geometry",
+    response_model=SelectionGeometry,
+)
+def selection_geometry(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    page: int = Query(ge=1),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> SelectionGeometry:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    job_id = version.current_parse_job_id
+    items = []
+    if job_id is not None:
+        rows = db.execute(
+            select(PaperBlock.id, PaperBlock.char_boxes)
+            .where(
+                PaperBlock.parse_job_id == job_id,
+                PaperBlock.page_no == page,
+                PaperBlock.char_boxes.is_not(None),
+            )
+            .order_by(PaperBlock.seq)
+        )
+        items = [
+            SelectionGeometryItem(block_id=block_id, boxes=boxes)
+            for block_id, boxes in rows
+            if boxes is not None
+        ]
+    return SelectionGeometry(version_id=version.id, parse_job_id=job_id, page_no=page, items=items)
 
 
 @router.post(

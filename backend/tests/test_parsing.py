@@ -21,6 +21,7 @@ from tests.pdf_samples import (
     single_page_pdf,
     text_pdf,
     transformed_pdf,
+    unicode_annotation_pdf,
 )
 
 # Glyph boxes hug the ink, but anti-aliasing and side bearings move the edge by a pixel or so.
@@ -46,6 +47,16 @@ def test_c2_bbox_matches_rendered_ink(tmp_path, rotate, crop):
     assert [line.text for line in lines] == ["Marker text"]
     assert lines[0].granularity == "block"
     assert lines[0].bbox == pytest.approx(ink_box(data), abs=INK_TOLERANCE)
+    ink = lines[0].char_boxes
+    assert ink is not None and len(ink) == len(lines[0].text)
+    assert ink[6] is None  # space between Marker and text
+    first, last = ink[0], ink[-1]
+    assert first and last
+    coordinate = 1 if rotate in (90, 270) else 0
+    if rotate in (180, 270):
+        assert last[coordinate + 2] < first[coordinate]
+    else:
+        assert first[coordinate + 2] < last[coordinate]
 
 
 def test_c2_text_outside_the_crop_box_is_not_given_a_location(tmp_path):
@@ -55,6 +66,16 @@ def test_c2_text_outside_the_crop_box_is_not_given_a_location(tmp_path):
     lines = [b for b in parse(str(path)).blocks if b.text == "Marker text"]
     assert len(lines) == 1
     assert lines[0].bbox is None and lines[0].granularity == "page"
+    assert lines[0].char_boxes is None
+
+
+def test_r1_unicode_character_boxes_follow_code_point_offsets(tmp_path):
+    path = tmp_path / "glyphs.pdf"
+    path.write_bytes(unicode_annotation_pdf())
+    block = next(item for item in parse(str(path)).blocks if len(item.text) == 4)
+    assert block.char_boxes is not None and len(block.char_boxes) == 4
+    assert all(box is not None for box in block.char_boxes)
+    assert ord(block.text[1]) > 0xFFFF
 
 
 @pytest.mark.parametrize(

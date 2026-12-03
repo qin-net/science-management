@@ -41,6 +41,8 @@ function Anchor({
         {where}
         {older ? "（来自旧版本）" : ""}
         {anchor.range ? " · 部分文字" : ""}
+        {anchor.range && anchor.status === "located" && !anchor.range_bbox &&
+          (anchor.bbox ? " · 仅定位到整块" : " · 仅定位到本页")}
       </span>
       {anchor.status === "located" && onJump ? (
         <button className="note-quote jump" data-testid="note-jump" onClick={() => onJump(note)}>
@@ -58,6 +60,9 @@ function Anchor({
         <span className="small" data-testid="note-stale">
           原文位置已变化，上面是记录时的引用，无法定位到当前解析结果。
         </span>
+      )}
+      {anchor.status !== "located" && onJump && (
+        <button className="note-quote jump" onClick={() => onJump(note)}>查看记录页</button>
       )}
       {anchor.status === "unparsed" && (
         <span className="small" data-testid="note-unparsed">

@@ -148,6 +148,8 @@ test("N3: a viewer sees the marked text and the note, with no way to add one", a
   await viewer.goto(paperUrl);
   await expect(notes(viewer).getByTestId("note-jump")).toHaveText("Marker");
   await expect(blockWith(viewer, "Marker text 1").getByTestId("block-mark")).toHaveText("Marker");
+  await expect(viewer.getByTestId("pdf-annotation-highlight")).toBeVisible();
+  await expect(viewer.getByTestId("pdf-selection")).toHaveCount(0);
   await selectWords(viewer, "Marker text 1", "text");
   await expect(notes(viewer).getByTestId("annotate-selection")).toHaveCount(0);
   await expect(notes(viewer).getByTestId("annotate-selected")).toHaveCount(0);
@@ -198,4 +200,54 @@ test("Unicode range quotes and highlights the original text after reload", async
   await expect(notes(page).getByTestId("note-jump")).toHaveText(word);
   await page.reload();
   await expect(blockWith(page, source).getByTestId("block-mark")).toHaveText(word);
+});
+
+test("R2: dragging on the actual canvas saves and restores the exact glyph range", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await uploadAndOpen(page, "multipage.pdf");
+  const block = blockWith(page, "Marker text 1");
+  await expect(block).toBeVisible();
+  const id = await block.getAttribute("data-block-id");
+  const [projectId, paperId] = page.url().split("/projects/")[1].split("/").filter((v) => v !== "papers");
+  const base = `/api/v1/projects/${projectId}/papers/${paperId}`;
+  const paper = await (await page.request.get(base)).json();
+  const version = paper.current_version.id;
+  const geometry = await (await page.request.get(`${base}/versions/${version}/selection-geometry?page=1`)).json();
+  const glyph = geometry.items.find((item: { block_id: string }) => item.block_id === id).boxes;
+  const layer = page.getByTestId("pdf-selection");
+  await expect(layer).toBeVisible();
+  const frame = await layer.boundingBox();
+  expect(frame).not.toBeNull();
+  const point = (box: number[]) => ({
+    x: frame!.x + ((box[0] + box[2]) / 2) * frame!.width,
+    y: frame!.y + ((box[1] + box[3]) / 2) * frame!.height,
+  });
+  const first = point(glyph[7]);
+  const last = point(glyph[10]);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(last.x, last.y, { steps: 6 });
+  await expect(page.getByTestId("pdf-preview-highlight")).toBeVisible();
+  await page.mouse.up();
+  await notes(page).getByTestId("annotate-selection").click();
+  await expect(notes(page).getByTestId("note-jump")).toHaveText("text");
+  await expect(page.getByTestId("pdf-annotation-highlight")).toBeVisible();
+  const before = await page.getByTestId("pdf-annotation-highlight").boundingBox();
+  expect(before!.width).toBeLessThan(point(glyph[10]).x - point(glyph[0]).x);
+  expect(before!.x).toBeCloseTo(frame!.x + glyph[7][0] * frame!.width, 0);
+
+  await page.reload();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toBeVisible();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toHaveCount(0);
+  await notes(page).getByTestId("note-jump").click();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toBeVisible();
+
+  await page.getByLabel("上传新版本").setInputFiles(fixture("crop-rotate-90.pdf"));
+  await expect(page.getByRole("button", { name: /v2.*当前/ })).toBeDisabled();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toHaveCount(0);
+  await notes(page).getByTestId("note-jump").click();
+  await expect(page.getByRole("button", { name: "v1", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toBeVisible();
 });

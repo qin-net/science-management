@@ -195,6 +195,18 @@ class BlocksPage(BaseModel):
     parsed: bool
 
 
+class SelectionGeometryItem(BaseModel):
+    block_id: uuid.UUID
+    boxes: list[list[float] | None]
+
+
+class SelectionGeometry(BaseModel):
+    version_id: uuid.UUID
+    parse_job_id: uuid.UUID | None
+    page_no: int
+    items: list[SelectionGeometryItem]
+
+
 class EventOut(Out):
     id: uuid.UUID
     event_type: str
@@ -272,6 +284,7 @@ class NoteAnchorOut(BaseModel):
     granularity: str
     range: list[int] | None = None
     quote: str | None = None
+    range_bbox: list[float] | None = None
 
 
 class NoteOut(BaseModel):
