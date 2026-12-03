@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     LargeBinary,
@@ -356,6 +357,7 @@ class Task(Base):
             "start_date IS NULL OR due_date IS NULL OR start_date <= due_date",
             name="ck_task_date_order",
         ),
+        UniqueConstraint("project_id", "id", name="uq_tasks_project_id_id"),
         Index("ix_tasks_project_status", "project_id", "status"),
         Index("ix_tasks_project_assignee", "project_id", "assignee_id"),
     )
@@ -380,6 +382,26 @@ class Task(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = timestamp()
     updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class TaskDependency(Base):
+    __tablename__ = "task_dependencies"
+    __table_args__ = (
+        CheckConstraint("task_id <> prerequisite_id", name="ck_task_dependency_not_self"),
+        ForeignKeyConstraint(
+            ["project_id", "task_id"], ["tasks.project_id", "tasks.id"],
+            name="fk_task_dependency_task", ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["project_id", "prerequisite_id"], ["tasks.project_id", "tasks.id"],
+            name="fk_task_dependency_prerequisite", ondelete="CASCADE",
+        ),
+        Index("ix_task_dependencies_prerequisite", "project_id", "prerequisite_id"),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    prerequisite_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
 
 
 class Meeting(Base):

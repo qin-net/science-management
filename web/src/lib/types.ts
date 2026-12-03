@@ -214,6 +214,8 @@ export type NotesPage = { items: Note[]; total: number; offset: number; limit: n
 export type TaskStatus = "todo" | "doing" | "blocked" | "done" | "cancelled";
 export type TaskPriority = "low" | "normal" | "high";
 
+export type TaskReference = { id: string; title: string; status: TaskStatus };
+
 export type Task = {
   id: string;
   title: string;
@@ -236,6 +238,7 @@ export type Task = {
   version: number;
   editable: boolean;
   deletable: boolean;
+  dependencies: TaskReference[];
   created_at: string;
   updated_at: string;
 };
@@ -268,6 +271,7 @@ export type OverviewTask = {
   overdue: boolean;
   project_id: string;
   project_name: string;
+  dependencies: TaskReference[];
 };
 
 export type OverviewEvent = {
@@ -374,7 +378,7 @@ export type TaskDraft = {
   rationale: string;
   supported: boolean;
   evidence: Evidence[];
-  after_tasks: { id: string; title: string; status: TaskStatus }[];
+  after_tasks: TaskReference[];
   after_drafts: number[];
 };
 

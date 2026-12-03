@@ -76,13 +76,14 @@ test("E1: a draft shows its basis, is edited, accepted and lands on the board", 
   await expect(first.getByLabel("标题", { exact: true })).toHaveValue("Draft with a source");
   await expect(first.getByLabel("优先级")).toHaveValue("high");
   await expect(first.getByTestId("draft-rationale")).toContainText("Needed for the goal.");
-  await expect(first.getByTestId("draft-after-tasks")).toContainText("Existing task（待办）");
+  await expect(first.getByTestId("task-prerequisite-selection")).toContainText("Existing task（待办）");
   await first.locator("summary").click();
   await expect(first.getByTestId("ask-evidence-text")).toContainText("Marker text");
   await expect(first.getByLabel("关联文献")).not.toHaveValue("");
   const second = cards.nth(1);
   await expect(second.getByTestId("draft-unsupported")).toBeVisible();
   await expect(second.getByTestId("draft-after-drafts")).toContainText("草案 1");
+  await expect(second.getByTestId("draft-accept")).toBeDisabled();
   await expect(column(page, "todo").getByTestId("task")).toHaveCount(1);
 
   await first.getByLabel("标题", { exact: true }).fill("Edited draft title");
@@ -92,24 +93,41 @@ test("E1: a draft shows its basis, is edited, accepted and lands on the board", 
   await expect(accepted).toHaveCount(1);
   await expect(accepted.getByTestId("task-origin")).toHaveText("AI 草案");
   await expect(accepted.getByTestId("task-paper")).toBeVisible();
-  const existing = column(page, "todo").getByTestId("task").filter({ hasText: "Existing task" });
+  const existing = column(page, "todo").getByTestId("task").filter({
+    has: page.getByTestId("task-title").filter({ hasText: /^Existing task$/ }),
+  });
   await expect(existing.getByTestId("task-origin")).toHaveCount(0);
+  await expect(accepted.getByTestId("task-dependencies")).toContainText("Existing task");
+  await expect(second.getByTestId("draft-after-drafts")).toContainText("已接受");
+  await second.getByTestId("draft-accept").click();
+  await expect(drafts(page).getByTestId("draft-accepted")).toHaveCount(2);
 
   await page.reload();
-  await expect(column(page, "todo").getByTestId("task")).toHaveCount(2);
-  await expect(board(page).getByTestId("task-origin")).toHaveCount(1);
+  await expect(column(page, "todo").getByTestId("task")).toHaveCount(3);
+  await expect(board(page).getByTestId("task-origin")).toHaveCount(2);
+  const dependent = column(page, "todo").getByTestId("task").filter({
+    has: page.getByTestId("task-title").filter({ hasText: /^Draft without a source$/ }),
+  });
+  await expect(dependent.getByTestId("task-dependencies")).toContainText("Edited draft title");
 });
 
-test("E2: an ignored draft goes away and the board does not change", async ({ page }) => {
+test("E2: ignoring a prerequisite leaves an explicit decision for its dependent draft", async ({ page }) => {
   await control(page, "/model?mode=drafts");
   await plannedProject(page);
   await generate(page, false);
   const cards = drafts(page).getByTestId("draft");
   await expect(cards).toHaveCount(2);
-  await cards.nth(1).getByTestId("draft-ignore").click();
+  await cards.nth(0).getByTestId("draft-ignore").click();
   await expect(cards).toHaveCount(1);
-  await expect(drafts(page)).not.toContainText("Draft without a source");
   await expect(column(page, "todo").getByTestId("task")).toHaveCount(1);
+  const remaining = cards.first();
+  await expect(remaining.getByLabel("标题", { exact: true })).toHaveValue("Draft without a source");
+  await expect(remaining.getByTestId("draft-after-drafts")).toContainText("已忽略");
+  await expect(remaining.getByTestId("draft-accept")).toBeDisabled();
+  await remaining.getByRole("button", { name: "移除前置草案 1" }).click();
+  await remaining.getByTestId("draft-accept").click();
+  await expect(column(page, "todo").getByTestId("task")).toHaveCount(2);
+  await expect(board(page).getByTestId("task-dependencies")).toHaveCount(0);
 });
 
 test("E3: a failing model shows an error and no drafts", async ({ page }) => {

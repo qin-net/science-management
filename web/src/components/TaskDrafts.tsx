@@ -4,12 +4,17 @@ import { type FormEvent, useState } from "react";
 
 import { EvidenceList } from "@/components/AskPanel";
 import { type Choices, EMPTY, FieldInputs, type Fields } from "@/components/Tasks";
-import { STATUS_LABELS } from "@/lib/taskLabels";
 import { ErrorNotice } from "@/components/ui";
 import { ApiFailure, sendJson } from "@/lib/api";
-import type { TaskDraft, TaskDrafts as Drafts } from "@/lib/types";
+import type { Task, TaskDraft, TaskDrafts as Drafts } from "@/lib/types";
 
-type Row = { draft: TaskDraft; fields: Fields; state: "open" | "accepted" | "ignored" };
+type Row = {
+  draft: TaskDraft;
+  fields: Fields;
+  state: "open" | "accepted" | "ignored";
+  prerequisiteDrafts: number[];
+  taskId?: string;
+};
 
 function fieldsOf(draft: TaskDraft): Fields {
   return {
@@ -18,11 +23,13 @@ function fieldsOf(draft: TaskDraft): Fields {
     description: draft.description,
     priority: draft.priority,
     paper_id: draft.evidence[0]?.paper_id ?? "",
+    dependencies: draft.after_tasks,
   };
 }
 
 function DraftCard({
   row,
+  rows,
   index,
   projectId,
   choices,
@@ -30,6 +37,7 @@ function DraftCard({
   onAccepted,
 }: {
   row: Row;
+  rows: Row[];
   index: number;
   projectId: string;
   choices: Choices;
@@ -38,23 +46,32 @@ function DraftCard({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
-  const { draft, fields } = row;
+  const { draft, fields, prerequisiteDrafts } = row;
+  const unresolved = prerequisiteDrafts.some((previous) => !rows[previous]?.taskId);
 
   async function accept(event: FormEvent) {
     event.preventDefault();
+    if (unresolved || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await sendJson(`/projects/${projectId}/tasks`, "POST", {
+      const dependencyIds = new Set(fields.dependencies.map((task) => task.id));
+      for (const previous of prerequisiteDrafts) {
+        const taskId = rows[previous]?.taskId;
+        if (taskId) dependencyIds.add(taskId);
+      }
+      const created = await sendJson<Task>(`/projects/${projectId}/tasks`, "POST", {
         title: fields.title,
         description: fields.description,
         priority: fields.priority,
         assignee_id: fields.assignee_id || null,
+        start_date: fields.start_date || null,
         due_date: fields.due_date || null,
         paper_id: fields.paper_id || null,
         origin: "ai_draft",
+        dependency_ids: [...dependencyIds],
       });
-      onChange({ ...row, state: "accepted" });
+      onChange({ ...row, state: "accepted", taskId: created.id });
       await onAccepted();
     } catch (failure) {
       setError(failure as ApiFailure);
@@ -86,19 +103,28 @@ function DraftCard({
         <p className="note-body small" data-testid="draft-rationale">
           理由：{draft.rationale}
         </p>
-        {draft.after_tasks.length > 0 && (
-          <span className="small" data-testid="draft-after-tasks">
-            先完成：
-            {draft.after_tasks
-              .map((task) => `${task.title}（${STATUS_LABELS[task.status]}）`)
-              .join("、")}
-          </span>
+        {prerequisiteDrafts.length > 0 && (
+          <ul className="list" data-testid="draft-after-drafts" aria-label="前置草案">
+            {prerequisiteDrafts.map((previous) => (
+              <li key={previous} className="row-between small">
+                <span>
+                  草案 {previous + 1} · {rows[previous]?.fields.title} ·
+                  {rows[previous]?.state === "accepted" ? "已接受"
+                    : rows[previous]?.state === "ignored" ? "已忽略" : "待接受"}
+                </span>
+                <button type="button" disabled={busy}
+                  aria-label={`移除前置草案 ${previous + 1}`}
+                  onClick={() => onChange({
+                    ...row,
+                    prerequisiteDrafts: prerequisiteDrafts.filter((index) => index !== previous),
+                  })}>
+                  移除
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
-        {draft.after_drafts.length > 0 && (
-          <span className="small" data-testid="draft-after-drafts">
-            排在草案 {draft.after_drafts.map((n) => n + 1).join("、")} 之后
-          </span>
-        )}
+        {unresolved && <p className="muted small">请先接受前置草案，或移除对应关系。</p>}
         {draft.supported ? (
           <details>
             <summary className="small">文献出处（{draft.evidence.length}）</summary>
@@ -113,7 +139,7 @@ function DraftCard({
           <button
             className="primary"
             data-testid="draft-accept"
-            disabled={busy || fields.title.trim() === ""}
+            disabled={busy || unresolved || fields.title.trim() === ""}
           >
             接受
           </button>
@@ -160,7 +186,12 @@ export function TaskDrafts({
         paper_ids: papers,
       });
       setResult(data);
-      setRows(data.drafts.map((draft) => ({ draft, fields: fieldsOf(draft), state: "open" })));
+      setRows(data.drafts.map((draft) => ({
+        draft,
+        fields: fieldsOf(draft),
+        state: "open",
+        prerequisiteDrafts: draft.after_drafts,
+      })));
     } catch (failure) {
       setError(failure as ApiFailure);
     } finally {
@@ -234,11 +265,13 @@ export function TaskDrafts({
               <DraftCard
                 key={index}
                 row={row}
+                rows={rows}
                 index={index}
                 projectId={projectId}
                 choices={choices}
                 onChange={(next) =>
-                  setRows((current) => current.map((item, at) => (at === index ? next : item)))
+                  setRows((current) => current.map((item, at) =>
+                    at === index && item.draft === row.draft ? next : item))
                 }
                 onAccepted={onAccepted}
               />

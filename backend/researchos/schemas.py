@@ -341,6 +341,12 @@ def _reason(value: str | None) -> str | None:
     return _plain_text(value, limit=500, field="the reason") or None
 
 
+class TaskRefOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    status: str
+
+
 class TaskCreate(Strict):
     title: str
     description: str = ""
@@ -352,6 +358,7 @@ class TaskCreate(Strict):
     due_date: date | None = None
     paper_id: uuid.UUID | None = None
     origin: Literal["user", "ai_draft"] = "user"
+    dependency_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
 
     _title_ok = field_validator("title")(lambda cls, v: _title(v))
     _description_ok = field_validator("description")(
@@ -371,6 +378,7 @@ class TaskPatch(Strict):
     start_date: date | None = None
     due_date: date | None = None
     paper_id: uuid.UUID | None = None
+    dependency_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
 
     @field_validator("title")
     @classmethod
@@ -386,9 +394,9 @@ class TaskPatch(Strict):
             raise ValueError("the description cannot be cleared; send an empty string")
         return _plain_text(v, limit=5000, field="the description")
 
-    @field_validator("status", "priority")
+    @field_validator("status", "priority", "dependency_ids")
     @classmethod
-    def _not_null(cls, v: str | None) -> str | None:
+    def _not_null(cls, v):
         if v is None:
             raise ValueError("this field cannot be cleared")
         return v
@@ -418,6 +426,7 @@ class TaskOut(BaseModel):
     version: int
     editable: bool
     deletable: bool
+    dependencies: list[TaskRefOut]
     created_at: datetime
     updated_at: datetime
 
@@ -537,6 +546,7 @@ class OverviewTask(BaseModel):
     overdue: bool
     project_id: uuid.UUID
     project_name: str
+    dependencies: list[TaskRefOut]
 
 
 class OverviewMyTasks(BaseModel):
@@ -675,12 +685,6 @@ class TaskDraftRequest(Strict):
     paper_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
 
 
-class DraftTaskRefOut(BaseModel):
-    id: uuid.UUID
-    title: str
-    status: str
-
-
 class TaskDraftOut(BaseModel):
     title: str
     description: str
@@ -688,7 +692,7 @@ class TaskDraftOut(BaseModel):
     rationale: str
     supported: bool
     evidence: list[EvidenceOut]
-    after_tasks: list[DraftTaskRefOut]
+    after_tasks: list[TaskRefOut]
     after_drafts: list[int]
 
 

@@ -1,6 +1,7 @@
 import Link from "next/link";
 
-import { STATUS_LABELS } from "@/lib/taskLabels";
+import { WaitingFor } from "@/components/TaskDependencies";
+import { PRIORITY_LABELS, STATUS_LABELS } from "@/lib/taskLabels";
 import { formatTime } from "@/components/ui";
 import { EVENT_LABELS } from "@/lib/events";
 import type {
@@ -135,9 +136,10 @@ export function MyTasks({ data }: { data: OverviewData }) {
                 )}
               </div>
               <span className="muted small">
-                {task.project_name} · {STATUS_LABELS[task.status]}
+                {task.project_name} · {STATUS_LABELS[task.status]} · {PRIORITY_LABELS[task.priority]}优先级
                 {task.due_date ? ` · 期限 ${task.due_date}` : " · 无期限"}
               </span>
+              <WaitingFor dependencies={task.dependencies ?? []} />
             </li>
           ))}
         </ul>

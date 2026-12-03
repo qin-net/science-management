@@ -79,6 +79,34 @@ test("M1: a new task lands in the to-do column, survives a reload, and the count
   await expect(column(page, "todo").getByTestId("task-count")).toHaveText("2");
 });
 
+test("D4: selecting and completing a prerequisite updates the board and home", async ({ page }) => {
+  await signUp(page);
+  const url = await createProject(page);
+  await addTask(page, "Verify baseline");
+
+  const editor = form(page);
+  await editor.getByLabel("标题", { exact: true }).fill("Compare runs");
+  await editor.locator('select[name="assignee"]').selectOption({ label: "E2E User" });
+  await editor.getByRole("button", { name: "添加前置任务", exact: true }).click();
+  await editor.getByLabel("搜索前置任务").fill("baseline");
+  await editor.getByRole("button", { name: "添加前置任务 Verify baseline" }).click();
+  await editor.getByRole("button", { name: "新建任务" }).click();
+  const taskCard = (title: string) => page.getByTestId("task").filter({
+    has: page.getByTestId("task-title").filter({ hasText: new RegExp(`^${title}$`) }),
+  });
+  await expect(taskCard("Compare runs").getByTestId("task-waiting")).toHaveText("等待 Verify baseline");
+
+  await page.goto("/");
+  await expect(page.getByTestId("my-tasks").getByTestId("task-waiting")).toContainText("Verify baseline");
+  await page.goto(url);
+  await taskCard("Verify baseline").getByTestId("task-status").selectOption("done");
+  await expect(taskCard("Compare runs").getByTestId("task-waiting")).toHaveCount(0);
+  await expect(taskCard("Compare runs").getByTestId("task-dependencies")).toContainText("完成");
+  await page.goto("/");
+  await expect(page.getByTestId("my-tasks").getByTestId("my-task-title")).toHaveText("Compare runs");
+  await expect(page.getByTestId("my-tasks").getByTestId("task-waiting")).toHaveCount(0);
+});
+
 test("M2: blocking asks for a reason, and done moves the card and stays after a reload", async ({
   page,
 }) => {

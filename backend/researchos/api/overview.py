@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, nulls_last, select
 from sqlalchemy.orm import Session
 
+from researchos import task_dependencies
 from researchos.api.tasks import overdue_condition, today_utc
 from researchos.db import get_db
 from researchos.models import (
@@ -157,7 +158,8 @@ def overview(
         # date already puts the overdue ones first, and undated tasks last.
         .order_by(nulls_last(Task.due_date.asc()), Task.created_at.desc(), Task.id)
         .limit(LIST_LIMIT)
-    )
+    ).all()
+    dependencies = task_dependencies.references(db, my_rows)
     my_items = [
         OverviewTask(
             id=t.id,
@@ -168,6 +170,7 @@ def overview(
             overdue=t.due_date is not None and t.due_date < today,
             project_id=t.project_id,
             project_name=names[t.project_id],
+            dependencies=dependencies.get(t.id, []),
         )
         for t in my_rows
     ]

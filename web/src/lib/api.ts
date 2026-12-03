@@ -59,6 +59,7 @@ const MESSAGES: Record<string, string> = {
   nothing_to_plan:
     "项目还没有目标、背景、任务或文献，模型无从提出任务，请先补充项目信息或选几篇文献",
   blocked_reason_required: "受阻的任务必须写明原因",
+  task_dependency_cycle: "这组前置任务会形成环路，请移除其中一项",
   blocked_reason_not_allowed: "只有受阻的任务才有受阻原因",
   invalid_date_range: "开始日期不能晚于期限",
   job_active: "有解析任务正在进行，请先取消",
