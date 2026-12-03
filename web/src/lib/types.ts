@@ -3024,3 +3024,91 @@ export type CollabSnapshotPage = {
   items: CollabSnapshot[];
   latest_version: number;
 };
+
+// Imported presentations and simulated audience questions (MEET-11).
+
+export type PresentationEvidence = {
+  kind: "paper_block" | "note";
+  source_id: string;
+  title: string;
+  quote: string;
+  page_no: number | null;
+};
+
+export type ImportedSlide = {
+  slide_number: number;
+  title: string;
+  body: string;
+  notes: string;
+};
+
+export type ImportedPresentation = {
+  id: string;
+  meeting_id: string;
+  filename: string;
+  format: "pptx" | "pdf" | "text";
+  size_bytes: number;
+  sha256: string;
+  slide_count: number;
+  created_by: string;
+  created_at: string;
+  question_count: number;
+};
+
+export type ImportedQuestion = {
+  id: string;
+  slide_number: number;
+  question: string;
+  rationale: string;
+  quote: string;
+  evidence: PresentationEvidence[];
+  dropped_citations: number;
+  ai_generated: boolean;
+  ai_label: string;
+  model: string;
+  created_at: string;
+};
+
+export type ImportedPresentationDetail = {
+  presentation: ImportedPresentation;
+  slides: ImportedSlide[];
+  questions: ImportedQuestion[];
+};
+
+export type ImportedQuestionList = {
+  presentation_id: string;
+  questions: ImportedQuestion[];
+  dropped_citations: number;
+  ai_generated: boolean;
+  ai_label: string;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};
+
+export type ImportedAnswerCitation = {
+  slide_number: number;
+  quote: string;
+  evidence: PresentationEvidence[];
+};
+
+export type ImportedTurn = {
+  id: string;
+  role: "user" | "assistant";
+  body: string;
+  citations: ImportedAnswerCitation[];
+  dropped_citations: number;
+  ai_generated: boolean;
+  ai_label: string | null;
+  model: string | null;
+  created_at: string;
+};
+
+export type ImportedAskOut = {
+  turns: ImportedTurn[];
+  answerable: boolean;
+  dropped_citations: number;
+  ai_generated: boolean;
+  ai_label: string;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};

@@ -2517,3 +2517,120 @@ class ManuscriptCollabSnapshot(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
     content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
+class ImportedPresentation(Base):
+    """One presentation imported for a meeting (specs/meeting-ppt-import.md, MEET-11).
+
+    Only extracted text is stored; the uploaded file itself is not kept, so macros, images and
+    embedded objects never leave the request.
+    """
+
+    __tablename__ = "imported_presentations"
+    __table_args__ = (
+        CheckConstraint("format in ('pptx','pdf','text')", name="ck_imported_presentation_format"),
+        CheckConstraint("size_bytes between 1 and 8388608", name="ck_imported_presentation_size"),
+        CheckConstraint("slide_count between 1 and 60", name="ck_imported_presentation_slides"),
+        Index("ix_imported_presentations_meeting", "meeting_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255))
+    format: Mapped[str] = mapped_column(String(8))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    slide_count: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class ImportedSlide(Base):
+    __tablename__ = "imported_slides"
+    __table_args__ = (
+        UniqueConstraint("presentation_id", "slide_number", name="uq_imported_slide_number"),
+        CheckConstraint("slide_number between 1 and 60", name="ck_imported_slide_number"),
+        CheckConstraint("char_length(title) <= 300", name="ck_imported_slide_title"),
+        CheckConstraint("char_length(body) <= 8000", name="ck_imported_slide_body"),
+        CheckConstraint("char_length(notes) <= 4000", name="ck_imported_slide_notes"),
+        Index("ix_imported_slides_presentation", "presentation_id", "slide_number"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    presentation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("imported_presentations.id", ondelete="CASCADE"), index=True
+    )
+    slide_number: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = timestamp()
+
+
+class ImportedSlideQuestion(Base):
+    """A generated audience question, grounded in one slide quote and optional project evidence."""
+
+    __tablename__ = "imported_slide_questions"
+    __table_args__ = (
+        CheckConstraint("slide_number between 1 and 60", name="ck_imported_question_slide"),
+        CheckConstraint(
+            "char_length(question) between 1 and 500", name="ck_imported_question_text"
+        ),
+        CheckConstraint("char_length(rationale) <= 2000", name="ck_imported_question_rationale"),
+        CheckConstraint("char_length(quote) between 1 and 500", name="ck_imported_question_quote"),
+        CheckConstraint("dropped_citations >= 0", name="ck_imported_question_dropped"),
+        Index(
+            "ix_imported_questions_presentation",
+            "presentation_id",
+            "slide_number",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    presentation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("imported_presentations.id", ondelete="CASCADE"), index=True
+    )
+    slide_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("imported_slides.id", ondelete="CASCADE"), index=True
+    )
+    slide_number: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(Text)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    quote: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class ImportedQuestionTurn(Base):
+    """A follow-up conversation under one generated question. Both roles are append-only."""
+
+    __tablename__ = "imported_question_turns"
+    __table_args__ = (
+        CheckConstraint("role in ('user','assistant')", name="ck_imported_turn_role"),
+        CheckConstraint("char_length(body) between 1 and 8000", name="ck_imported_turn_body"),
+        CheckConstraint("dropped_citations >= 0", name="ck_imported_turn_dropped"),
+        Index("ix_imported_turns_question", "question_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    presentation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("imported_presentations.id", ondelete="CASCADE"), index=True
+    )
+    question_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("imported_slide_questions.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(10))
+    body: Mapped[str] = mapped_column(Text)
+    citations: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str | None] = mapped_column(String(64))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()

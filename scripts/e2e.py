@@ -555,6 +555,50 @@ def lab_code_reply(body: dict) -> ModelReply:
         "caveats": ["仅根据当前版本可见内容。"],
     }
     return message_reply(text=json.dumps(payload))
+def meeting_ppt_reply(body: dict) -> ModelReply:
+    """Quote the slide text the server actually sent, plus one quote it must drop."""
+    content = body["messages"][0]["content"]
+    root = ET.fromstring(f"<root>{content}</root>")
+    slides = list(root.iter("slide"))
+    if root.find(".//follow_up_question") is not None:
+        quote = ""
+        for slide in slides:
+            text = slide.findtext("body") or ""
+            quote = next((line.strip() for line in text.splitlines() if line.strip()), "")
+            if quote:
+                break
+        payload = {
+            "answerable": True,
+            "answer": "这是 AI 模拟追问的回答，依据来自已导入的第 1 页。",
+            "citations": [
+                {"slide_number": 1, "quote": quote, "evidence_numbers": []}
+            ],
+        }
+        return message_reply(text=json.dumps(payload))
+    questions = []
+    for slide in slides:
+        number = int(slide.get("number", "1"))
+        text = slide.findtext("body") or ""
+        quote = next((line.strip() for line in text.splitlines() if line.strip()), "")
+        questions.append(
+            {
+                "slide_number": number,
+                "question": f"第 {number} 页的结论有什么依据？",
+                "rationale": "听众希望核对这一页的结论。",
+                "quote": quote,
+                "evidence_numbers": [],
+            }
+        )
+    questions.append(
+        {
+            "slide_number": 1,
+            "question": "这句引用不在幻灯片里",
+            "rationale": "服务端应丢弃这条问题。",
+            "quote": "This sentence is not in the presentation.",
+            "evidence_numbers": [],
+        }
+    )
+    return message_reply(text=json.dumps({"questions": questions}))
 
 
 def apply_model_mode(model: FakeModel, mode: str) -> None:
@@ -858,6 +902,8 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
 
     elif mode == "formula_explain":
         model.responder = formula_explain_reply
+    elif mode == "meeting_ppt":
+        model.responder = meeting_ppt_reply
     elif mode == "lab":
         model.responder = lab_reply
     elif mode == "conflicts":

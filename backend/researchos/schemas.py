@@ -3770,3 +3770,111 @@ class CollabSnapshotOut(BaseModel):
 class CollabSnapshotPage(BaseModel):
     items: list[CollabSnapshotOut]
     latest_version: int
+
+
+# --- Imported presentations and simulated questions (specs/meeting-ppt-import.md) -------------
+
+
+AI_SIMULATION_LABEL = "AI 模拟提问"
+
+
+class PresentationEvidenceOut(BaseModel):
+    kind: Literal["paper_block", "note"]
+    source_id: uuid.UUID
+    title: str
+    quote: str
+    page_no: int | None = None
+
+
+class ImportedSlideOut(BaseModel):
+    slide_number: int
+    title: str
+    body: str
+    notes: str
+
+
+class ImportedPresentationOut(BaseModel):
+    id: uuid.UUID
+    meeting_id: uuid.UUID
+    filename: str
+    format: Literal["pptx", "pdf", "text"]
+    size_bytes: int
+    sha256: str
+    slide_count: int
+    created_by: uuid.UUID
+    created_at: datetime
+    question_count: int = 0
+
+
+class ImportedQuestionOut(BaseModel):
+    id: uuid.UUID
+    slide_number: int
+    question: str
+    rationale: str
+    quote: str
+    evidence: list[PresentationEvidenceOut]
+    dropped_citations: int
+    ai_generated: bool = True
+    ai_label: str = AI_SIMULATION_LABEL
+    model: str
+    created_at: datetime
+
+
+class ImportedPresentationDetail(BaseModel):
+    presentation: ImportedPresentationOut
+    slides: list[ImportedSlideOut]
+    questions: list[ImportedQuestionOut]
+
+
+class ImportedUsageOut(BaseModel):
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+class ImportedQuestionList(BaseModel):
+    presentation_id: uuid.UUID
+    questions: list[ImportedQuestionOut]
+    dropped_citations: int
+    ai_generated: bool = True
+    ai_label: str = AI_SIMULATION_LABEL
+    model: str
+    usage: ImportedUsageOut
+
+
+class ImportedAnswerCitation(BaseModel):
+    slide_number: int
+    quote: str
+    evidence: list[PresentationEvidenceOut]
+
+
+class ImportedTurnOut(BaseModel):
+    id: uuid.UUID
+    role: Literal["user", "assistant"]
+    body: str
+    citations: list[ImportedAnswerCitation]
+    dropped_citations: int
+    ai_generated: bool
+    ai_label: str | None = None
+    model: str | None = None
+    created_at: datetime
+
+
+class ImportedAskRequest(Strict):
+    question: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("question")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("write a follow-up question")
+        return value
+
+
+class ImportedAskOut(BaseModel):
+    turns: list[ImportedTurnOut]
+    answerable: bool
+    dropped_citations: int
+    ai_generated: bool = True
+    ai_label: str = AI_SIMULATION_LABEL
+    model: str
+    usage: ImportedUsageOut

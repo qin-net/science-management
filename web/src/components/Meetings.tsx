@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 
 import { MeetingRecordingPanel } from "@/components/MeetingRecordingPanel";
+import { MeetingPptImport } from "@/components/MeetingPptImport";
 import { ErrorNotice, formatTime, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 import { meetingZoneLabel, toMeetingLocalInput } from "@/lib/meetingTime";
@@ -345,6 +346,7 @@ export function Meetings({ projectId, canWrite }: { projectId: string; canWrite:
   const finished = items.filter((meeting) => meeting.past || meeting.cancelled_at).sort((a, b) => starts(b) - starts(a));
 
   return (
+    <>
     <section className="panel" id="project-meetings" data-testid="meetings-panel">
       <div className="row-between">
         <h2>组会</h2>
@@ -387,5 +389,7 @@ export function Meetings({ projectId, canWrite }: { projectId: string; canWrite:
         </ul>
       )}
     </section>
+    <MeetingPptImport projectId={projectId} canWrite={canWrite} meetings={items} />
+    </>
   );
 }

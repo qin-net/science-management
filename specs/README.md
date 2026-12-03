@@ -29,6 +29,7 @@
 | [meeting-recording.md](./meeting-recording.md) | P2/P3：同意后录音、发言人区分、实时纪要/重点标记与虚拟导师追问（MEET-07/08/09/12） |
 | [meeting-calendar-export.md](./meeting-calendar-export.md) | HOME-10：组会日历导出（RFC 5545） |
 | [meeting-experiment-charts.md](./meeting-experiment-charts.md) | P2：组会实验性能图与 Loss 曲线（MEET-04） |
+| [meeting-ppt-import.md](./meeting-ppt-import.md) | P2：PPTX/文稿导入、逐页模拟提问与证据引用（MEET-11） |
 | [011-p0-annotation-ranges.md](./011-p0-annotation-ranges.md) | 块内区间批注 |
 | [012-p0-block-translation.md](./012-p0-block-translation.md) | P0.10：按文本块的段落翻译 |
 | [013-p0-motivation-analysis.md](./013-p0-motivation-analysis.md) | P0.11：单篇文献的动机分析 |
