@@ -855,6 +855,7 @@ def write_fixtures() -> None:
         "figures.pdf": pdf_samples.figure_pdf(),
         "experiment.pdf": pdf_samples.experiment_design_pdf(),
         "formula.pdf": pdf_samples.formula_pdf(),
+        "references.pdf": pdf_samples.references_pdf(),
         "outline.pdf": pdf_samples.outline_pdf(),
         "rotate-0.pdf": pdf_samples.transformed_pdf(),
         "rotate-90.pdf": pdf_samples.transformed_pdf(rotate=90),
@@ -992,6 +993,8 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
         "COOKIE_SECURE": "false",
         "PARSER_DEFAULT": "pdfium",
         "DOCLING_PYTHON": "",
+        # The browser run never contacts a real GROBID; READ-05 uses parsed blocks here.
+        "GROBID_BASE_URL": "",
         "PARSE_RETRY_BASE_SECONDS": "0",
         "API_ORIGIN": f"http://127.0.0.1:{API_PORT}",
         # Search talks to a local stand-in for the three sources; nothing leaves the machine.

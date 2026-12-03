@@ -14,6 +14,7 @@ import { PaperStructurePanel } from "@/components/PaperStructurePanel";
 import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
 import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
+import { ReferencePanel } from "@/components/ReferencePanel";
 import { MotivationPanel } from "@/components/MotivationPanel";
 import { ExperimentDesignPanel } from "@/components/ExperimentDesignPanel";
 import { FormulaPanel } from "@/components/FormulaPanel";
@@ -1084,6 +1085,23 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               versionId={version.id}
               canAsk={role === "member" || role === "admin" || role === "owner"}
               parsed={blocks.data ? Boolean(blocks.data.parsed) : null}
+            />
+            <ReferencePanel
+              projectId={projectId}
+              paperId={paperId}
+              versionId={version.id}
+              onLocate={(evidence) => {
+                if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                  return false;
+                }
+                const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                if (!target) {
+                  return false;
+                }
+                setRange(null);
+                pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                return true;
+              }}
             />
             <Notes
               refresh={notesRefresh}

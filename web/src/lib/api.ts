@@ -91,6 +91,8 @@ const MESSAGES: Record<string, string> = {
   version_not_parsed: "这个 PDF 版本尚未解析，无法生成复现指南，请等待解析完成",
   version_changed: "这个 PDF 版本已重新解析，请重新生成分析",
   invalid_selection: "所选文本不属于这个 PDF 版本的当前解析结果，请刷新后重试",
+  references_not_parsed: "这个 PDF 版本尚未解析，暂时无法识别参考文献与引文，请等待解析完成",
+  document_too_large: "这个 PDF 版本的解析文本过大，无法在限定范围内识别参考文献与引文",
   retrieval_unavailable: "本地论文检索暂不可用",
   no_retrievable_text: "当前范围内没有适合本次问题的原文片段，请缩小范围或选一段原文提问",
   survey_evidence_invalid: "模型返回的综述里有无法核对的原文证据，已拒绝这份结果，请重试",

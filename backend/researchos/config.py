@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     parse_retry_base_seconds: float = Field(default=5.0, ge=0)
     docling_python: str = ""
 
+    # Optional GROBID (READ-05). Empty disables it; the deterministic parser is always available.
+    grobid_base_url: str = ""
+    grobid_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+
     worker_poll_seconds: float = Field(default=1.0, gt=0)
     worker_lease_seconds: int = Field(default=60, ge=5)
     worker_stale_seconds: int = Field(default=30, ge=5)

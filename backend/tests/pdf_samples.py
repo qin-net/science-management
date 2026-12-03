@@ -68,6 +68,32 @@ def pdf_with_late_fact(fact: str = FACT) -> bytes:
     return bytes(pdf.output())
 
 
+def references_pdf() -> bytes:
+    """A readable text layer with body citation markers and a numeric reference list."""
+    pdf = FPDF(unit="pt")
+    pdf.set_font("helvetica", size=11)
+    pdf.add_page()
+    body = [
+        "Prior work [1] improves accuracy.",
+        "Replication [2-3] remains limited.",
+        "Smith (2020) reports gains.",
+        "An unknown source [9] is cited.",
+    ]
+    for index, line in enumerate(body):
+        pdf.text(40, 80 + index * 22, line)
+    pdf.add_page()
+    references = [
+        "References",
+        "[1] Smith, J. Scaling laws. Tests Journal, 2020.",
+        "[2] Doe, A. Data pipelines. Tests Conference, 2019.",
+        "[3] Roe, B. Evaluation. Tests Press, 2021.",
+        "[4] Poe, C. Unused appendix. Tests Press, 2018.",
+    ]
+    for index, line in enumerate(references):
+        pdf.text(40, 80 + index * 22, line)
+    return bytes(pdf.output())
+
+
 def experiment_design_pdf() -> bytes:
     """One line per experimental-design category, plus an unrelated page two."""
     lines = [

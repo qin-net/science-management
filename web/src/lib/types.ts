@@ -779,6 +779,75 @@ export type Motivation = {
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
 
+export type ReferenceEntry = {
+  index: number;
+  number: number | null;
+  label: string | null;
+  authors: string[];
+  title: string | null;
+  venue: string | null;
+  year: number | null;
+  doi: string | null;
+  doi_status: "missing" | "unverified" | "invalid_format";
+  raw_text: string;
+  missing_fields: string[];
+  cited: boolean;
+  page_no: number | null;
+  evidence: Evidence[];
+};
+
+export type CitationOccurrence = {
+  raw_marker: string;
+  style: "numeric" | "author_year";
+  page_no: number;
+  author_surname: string | null;
+  year: number | null;
+  matched: boolean;
+  confidence: "high" | "medium" | "low" | null;
+  ambiguous: boolean;
+  reference_indices: number[];
+  reference_labels: string[];
+  unresolved_numbers: number[];
+  evidence: Evidence[];
+};
+
+export type UnmatchedMarker = {
+  raw_marker: string;
+  style: "numeric" | "author_year";
+  reason: "no_matching_reference" | "partial_numbers" | "ambiguous";
+  page_no: number;
+  unresolved_numbers: number[];
+  evidence: Evidence[];
+};
+
+export type ReferenceAnalysis = {
+  paper_id: string;
+  version_id: string;
+  version_no: number;
+  parse_job_id: string;
+  generated_at: string;
+  mode: "parsed_blocks" | "grobid";
+  grobid: {
+    configured: boolean;
+    status: "used" | "not_configured" | "failed" | "empty";
+    detail: string | null;
+  };
+  references: ReferenceEntry[];
+  citations: CitationOccurrence[];
+  unmatched_markers: UnmatchedMarker[];
+  uncited_references: number[];
+  counts: {
+    references: number;
+    citations: number;
+    matched_citations: number;
+    unmatched_citations: number;
+    uncited_references: number;
+  };
+  truncated: boolean;
+  empty_reason: "no_references" | "no_text" | null;
+  warnings: string[];
+};
+
 export type LimitationItem = {
   text: string;
   quote: string | null;
