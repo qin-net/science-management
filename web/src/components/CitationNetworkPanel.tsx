@@ -147,7 +147,7 @@ export function CitationNetworkPanel({ base, hasPublicId }: {
           {years.length > 0 && (
             <label>
               发表年份
-              <select value={year} onChange={(event) => setYear(event.target.value)}>
+              <select aria-label="发表年份" value={year} onChange={(event) => setYear(event.target.value)}>
                 <option value="all">全部年份</option>
                 {years.map((item) => (
                   <option key={item ?? "unknown"} value={item?.toString() ?? "unknown"}>

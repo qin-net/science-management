@@ -60,7 +60,7 @@ async function viewerOf(browser: Browser, owner: Page, projectUrl: string) {
 test("HOME-10: a New York series keeps its local time across DST in a Shanghai browser", async ({ page }) => {
   await signUp(page);
   const project = await createProject(page, "Recurring meetings");
-  await form(page).getByLabel("组会时区").fill("America/New_York");
+  await form(page).getByLabel("组会时区", { exact: true }).fill("America/New_York");
   await form(page).getByLabel("重复频率").selectOption("1");
   await form(page).getByLabel("周期结束日期").fill("2030-03-17");
   await form(page).getByLabel("时长（分钟）").fill("45");

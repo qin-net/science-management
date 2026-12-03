@@ -86,18 +86,19 @@ def _render(
         MeetingOut(
             id=m.id,
             title=m.title,
-            starts_at=m.starts_at,
+            # Instants leave the API in UTC; display zones belong to the browser.
+            starts_at=m.starts_at.astimezone(UTC),
             location=m.location,
             timezone=m.timezone,
             repeat_weeks=m.repeat_weeks,
             repeat_until=m.repeat_until,
             duration_minutes=m.duration_minutes,
-            cancelled_at=m.cancelled_at,
+            cancelled_at=m.cancelled_at.astimezone(UTC) if m.cancelled_at else None,
             occurrences=[
                 MeetingOccurrenceOut(
-                    id=item.id, original_starts_at=item.original_starts_at,
-                    starts_at=item.starts_at,
-                    ends_at=item.starts_at + timedelta(minutes=m.duration_minutes)
+                    id=item.id, original_starts_at=item.original_starts_at.astimezone(UTC),
+                    starts_at=item.starts_at.astimezone(UTC),
+                    ends_at=(item.starts_at + timedelta(minutes=m.duration_minutes)).astimezone(UTC)
                     if m.duration_minutes is not None else None,
                 ) for item in upcoming.get(m.id, [])
             ],
@@ -107,8 +108,8 @@ def _render(
             version=m.version,
             editable=writable,
             deletable=writable and (m.created_by == user.id or manager),
-            created_at=m.created_at,
-            updated_at=m.updated_at,
+            created_at=m.created_at.astimezone(UTC),
+            updated_at=m.updated_at.astimezone(UTC),
         )
         for m in meetings
     ]

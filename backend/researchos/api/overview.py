@@ -344,7 +344,7 @@ def _next_meeting(
     return OverviewMeeting(
         id=meeting.id,
         title=meeting.title,
-        starts_at=starts_at,
+        starts_at=starts_at.astimezone(UTC),
         location=meeting.location,
         project_id=meeting.project_id,
         project_name=names[meeting.project_id],
