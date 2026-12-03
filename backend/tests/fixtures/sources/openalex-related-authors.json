@@ -1,0 +1,60 @@
+{
+  "meta": {"count": 25},
+  "results": [
+    {
+      "id": "https://openalex.org/W2001",
+      "doi": "https://doi.org/10.1234/example.same-author",
+      "title": "Same author study",
+      "publication_year": 2020,
+      "cited_by_count": 50,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A1001", "display_name": "Jane Doe"}},
+        {"author": {"id": "https://openalex.org/A9001", "display_name": "Other Person"}}
+      ],
+      "primary_topic": {"id": "https://openalex.org/T10001", "display_name": "Deep learning"},
+      "primary_location": {"source": {"display_name": "Journal of Tests"}}
+    },
+    {
+      "id": "https://openalex.org/W2002",
+      "doi": null,
+      "title": "Coauthored survey",
+      "publication_year": null,
+      "cited_by_count": 10,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A1002", "display_name": "John Roe"}}
+      ],
+      "primary_topic": null,
+      "primary_location": null
+    },
+    {
+      "id": "https://openalex.org/W1001",
+      "doi": "https://doi.org/10.1038/nature14539",
+      "title": "Synthetic root study",
+      "publication_year": 2017,
+      "cited_by_count": 100,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A1001", "display_name": "Jane Doe"}}
+      ]
+    },
+    {
+      "id": "https://openalex.org/W2004",
+      "doi": "https://doi.org/10.1234/example.namesake",
+      "title": "Same name but a different author",
+      "publication_year": 2019,
+      "cited_by_count": 400,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A9999", "display_name": "Jane Doe"}}
+      ]
+    },
+    {
+      "id": "https://openalex.org/W2001",
+      "doi": "https://doi.org/10.1234/example.same-author",
+      "title": "Same author study",
+      "publication_year": 2020,
+      "cited_by_count": 50,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A1001", "display_name": "Jane Doe"}}
+      ]
+    }
+  ]
+}

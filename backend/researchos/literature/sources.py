@@ -22,6 +22,12 @@ OPENALEX_SELECT = (
     "best_oa_location,locations,open_access,abstract_inverted_index"
 )
 OPENALEX_CITATION_FIELDS = "id,doi,title,publication_year"
+OPENALEX_RELATED_FIELDS = (
+    "id,doi,title,publication_year,authorships,cited_by_count,primary_location,primary_topic"
+)
+OPENALEX_RELATED_ROOT_FIELDS = (
+    f"{OPENALEX_RELATED_FIELDS},locations,referenced_works,referenced_works_count"
+)
 CROSSREF_SELECT = (
     "DOI,title,author,issued,published,container-title,abstract,is-referenced-by-count,URL"
 )
@@ -215,6 +221,33 @@ def build_citation_works(settings: Settings, filter_: str, limit: int, *, incomi
         params["select"] = f"{OPENALEX_CITATION_FIELDS},referenced_works"
         params["sort"] = "publication_date:desc"
     return Request(f"{settings.openalex_base_url}/works", params, _headers(settings, "openalex"))
+
+
+def build_related_lookup(
+    settings: Settings, *, doi: str | None = None, openalex_id: str | None = None
+) -> Request:
+    """One public identifier, never a title: DOI lookups keep the same shape as the citation
+    network; OpenAlex IDs are already validated `W…` values from the paper metadata."""
+    assert (doi is None) != (openalex_id is None)
+    path = f"/works/{openalex_id}" if openalex_id else f"/works/doi:{quote(doi or '', safe='/')}"
+    return Request(
+        f"{settings.openalex_base_url}{path}",
+        {"select": OPENALEX_RELATED_ROOT_FIELDS},
+        _headers(settings, "openalex"),
+    )
+
+
+def build_related_works(settings: Settings, filter_: str, limit: int) -> Request:
+    return Request(
+        f"{settings.openalex_base_url}/works",
+        {
+            "filter": filter_,
+            "select": OPENALEX_RELATED_FIELDS,
+            "per_page": limit,
+            "sort": "cited_by_count:desc",
+        },
+        _headers(settings, "openalex"),
+    )
 
 
 def fetch(request: Request, timeout: float) -> HttpResult:

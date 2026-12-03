@@ -23,6 +23,13 @@ class Record:
     pmcid: str | None = None
     openalex_id: str | None = None
     referenced_work_ids: list[str] | None = None
+    # OpenAlex author IDs in authorship order, parallel to `authors` when both come from one
+    # response. They keep same-name distinct authors apart for related-research lookups.
+    author_ids: list[str] = field(default_factory=list)
+    # Display names aligned with `author_ids` (empty string when OpenAlex gave no name).
+    author_id_names: list[str] = field(default_factory=list)
+    primary_topic_id: str | None = None
+    primary_topic_name: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

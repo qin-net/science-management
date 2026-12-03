@@ -368,6 +368,63 @@ test("citation network shares years between the interactive graph and accessible
   expect((await control(page, "/seen?source=openalex")).count).toBe(originalRequests + 3);
 });
 
+test("related research groups same-author, same-topic and key papers with reasons", async ({
+  page,
+}) => {
+  await signUp(page);
+  await createProject(page);
+  await search(page);
+  const result = transformer(page);
+  await result.getByRole("button", { name: "导入" }).click();
+  await expect(result.getByTestId("in-project")).toBeVisible();
+  await page.getByTestId("paper-row").getByRole("link").click();
+
+  const panel = page.getByTestId("related-research");
+  await expect(panel).toBeVisible();
+  const before = (await control(page, "/seen?source=openalex")).count ?? 0;
+  expect((await control(page, "/seen?source=openalex")).count).toBe(before);
+  await expect(panel.getByTestId("related-research-hint")).toBeVisible();
+
+  // The arXiv record has no DOI. Give it the DOI the fixture's OpenAlex root answers for,
+  // then the explicit action must be the first thing that reaches OpenAlex.
+  await page.getByLabel("DOI", { exact: true }).fill("10.1038/nature14539");
+  await page.getByRole("button", { name: "保存信息" }).click();
+  await expect(page.getByLabel("DOI", { exact: true })).toHaveValue("10.1038/nature14539");
+  await expect((await control(page, "/seen?source=openalex")).count).toBe(before);
+
+  await panel.getByRole("button", { name: "查找相关研究" }).click();
+  const authors = panel.getByTestId("related-bucket-same_author");
+  const topic = panel.getByTestId("related-bucket-same_topic");
+  const key = panel.getByTestId("related-bucket-key_reference");
+  await expect(authors).toContainText("Same author study");
+  await expect(authors).toContainText("Coauthored survey");
+  await expect(authors).not.toContainText("Same name but a different author");
+  await expect(authors).toContainText("OpenAlex 25 条");
+  await expect(authors).toContainText("本次查看窗口最多 10 条");
+  await expect(topic).toContainText("Top topic paper");
+  await expect(key).toContainText("Key reference B");
+
+  const sameAuthor = authors
+    .getByTestId("related-item")
+    .filter({ hasText: "Same author study" });
+  await expect(sameAuthor.getByTestId("related-item-link"))
+    .toHaveAttribute("href", "https://doi.org/10.1234/example.same-author");
+  await expect(sameAuthor.getByTestId("related-reasons")).toContainText("同一作者（Jane Doe）");
+  await expect(sameAuthor.getByTestId("related-reasons")).toContainText("被引 50 次");
+
+  // W2003 is both a topic match and a key reference: one merged item, both reasons.
+  const merged = topic
+    .getByTestId("related-item")
+    .filter({ hasText: "Top topic paper" });
+  await expect(merged).toHaveAttribute("data-buckets", "same_topic,key_reference");
+  await expect(merged.getByTestId("related-reasons")).toContainText("同主题：Deep learning");
+  await expect(merged.getByTestId("related-reasons")).toContainText("关键参考文献");
+  await expect(key.getByTestId("related-item-link").first())
+    .toHaveAttribute("href", "https://doi.org/10.1234/example.ref-b");
+
+  expect((await control(page, "/seen?source=openalex")).count).toBe(before + 4);
+});
+
 test("J3: a result that already sits in the project cannot be imported twice", async ({
   page,
 }) => {

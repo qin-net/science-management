@@ -31,7 +31,7 @@ const MESSAGES: Record<string, string> = {
   duplicate_doi: "项目里已有相同 DOI 的文献",
   invalid_doi: "DOI 格式不正确，应形如 10.1234/abc",
   invalid_arxiv_id: "arXiv ID 格式不正确，应形如 1706.03762",
-  public_identifier_required: "查询引文需要 DOI 或 arXiv ID",
+  public_identifier_required: "查询引用或相关研究需要公开 DOI、arXiv ID 或 OpenAlex ID",
   duplicate_arxiv_id: "项目里已有相同 arXiv ID 的文献",
   duplicate_paper: "这篇文献已在项目中",
   search_rate_limited: "搜索太频繁，请稍后再试",

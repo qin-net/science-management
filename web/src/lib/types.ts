@@ -64,7 +64,11 @@ export type Paper = {
   arxiv_id: string | null;
   abstract: string | null;
   venue: string | null;
-  source_links: { open_access_url?: string; landing_url?: string } | null;
+  source_links: {
+    open_access_url?: string;
+    landing_url?: string;
+    openalex_id?: string;
+  } | null;
   metadata_provenance: Record<string, string>;
   current_version: Version | null;
   parse_job: Job | null;

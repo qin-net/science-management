@@ -485,6 +485,107 @@ def parse_citation_works(
     return list(records.values()), count
 
 
+# --- OpenAlex related research ---------------------------------------------------
+
+
+_OPENALEX_AUTHOR_ID = re.compile(r"(?:https://openalex\.org/)?(A[1-9][0-9]{0,19})")
+_OPENALEX_TOPIC_ID = re.compile(r"(?:https://openalex\.org/)?(T[1-9][0-9]{0,19})")
+
+
+def _openalex_entity_id(value: object, pattern: re.Pattern) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = pattern.fullmatch(value)
+    return match[1] if match else None
+
+
+def _openalex_related_record(item: dict) -> Record | None:
+    work_id = _openalex_work_id(item.get("id"))
+    if not work_id:
+        return None
+    authors: list[str] = []
+    author_ids: list[str] = []
+    author_id_names: list[str] = []
+    for authorship in item.get("authorships") or []:
+        if not isinstance(authorship, dict):
+            continue
+        author = authorship.get("author")
+        if not isinstance(author, dict):
+            continue
+        name = plain(author.get("display_name") or authorship.get("raw_author_name"), 500)
+        if name:
+            authors.append(name)
+        if author_id := _openalex_entity_id(author.get("id"), _OPENALEX_AUTHOR_ID):
+            author_ids.append(author_id)
+            author_id_names.append(name or "")
+    primary = item.get("primary_location")
+    primary = primary if isinstance(primary, dict) else {}
+    origin = primary.get("source")
+    venue = plain(origin.get("display_name") if isinstance(origin, dict) else None, 1000)
+    topic = item.get("primary_topic")
+    topic = topic if isinstance(topic, dict) else {}
+    return Record(
+        source="openalex",
+        openalex_id=work_id,
+        title=plain(item.get("title"), 2000),
+        authors=authors,
+        author_ids=author_ids,
+        author_id_names=author_id_names,
+        year=_year(item.get("publication_year")),
+        venue=venue,
+        doi=normalize_doi(plain(item.get("doi"), 255)),
+        citations=_int(item.get("cited_by_count")),
+        primary_topic_id=_openalex_entity_id(topic.get("id"), _OPENALEX_TOPIC_ID),
+        primary_topic_name=plain(topic.get("display_name"), 1000),
+        landing_url=f"https://openalex.org/{work_id}",
+    )
+
+
+def parse_related_root(
+    body: bytes, *, doi: str | None = None, openalex_id: str | None = None
+) -> tuple[list[Record], int | None]:
+    item = _json(body, "OpenAlex")
+    root = _openalex_related_record(item)
+    if root is None:
+        raise BadResponse("OpenAlex returned an invalid work identifier")
+    if openalex_id is not None:
+        if root.openalex_id != openalex_id:
+            raise BadResponse("OpenAlex returned a work that does not match the requested ID")
+    else:
+        locations = item.get("locations")
+        aliases = {
+            normalize_doi(plain(location.get("doi"), 255))
+            for location in (locations if isinstance(locations, list) else [])
+            if isinstance(location, dict)
+        }
+        if doi != root.doi and doi not in aliases:
+            raise BadResponse("OpenAlex returned a work that does not match the requested DOI")
+    assert root.openalex_id is not None
+    root.referenced_work_ids = _openalex_reference_ids(item, root.openalex_id)
+    total = _int(item.get("referenced_works_count"))
+    if root.referenced_work_ids is not None:
+        total = max(total or 0, len(root.referenced_work_ids))
+    return [root], min(total, 2_147_483_647) if total is not None else None
+
+
+def parse_related_works(body: bytes, limit: int) -> tuple[list[Record], int | None]:
+    response = _json(body, "OpenAlex")
+    items = response.get("results")
+    if not isinstance(items, list):
+        raise BadResponse("OpenAlex returned an invalid related result list")
+    meta = response.get("meta")
+    count = _int(meta.get("count")) if isinstance(meta, dict) else None
+    records: dict[str, Record] = {}
+    for item in items[:limit]:
+        if not isinstance(item, dict) or not (record := _openalex_related_record(item)):
+            continue
+        assert record.openalex_id is not None
+        records.setdefault(record.openalex_id, record)
+    if count is not None:
+        count = min(max(count, len(records)), 2_147_483_647)
+    return list(records.values()), count
+
+
 # --- Semantic Scholar ------------------------------------------------------------
 
 

@@ -78,12 +78,20 @@ def default_openalex(seen: Seen) -> Reply:
     headers = {"Content-Type": "application/json", **_recorded_headers("openalex-headers.txt")}
     if seen.path == "/openalex/works/doi:10.48550/arxiv.1706.03762":
         return Reply(body=_fixture("openalex-citation-root.json"), headers=headers)
+    if seen.path == "/openalex/works/doi:10.1038/nature14539":
+        return Reply(body=_fixture("openalex-related-root.json"), headers=headers)
     if seen.path.rstrip("/") == "/openalex/works":
         filter_ = seen.query.get("filter", [""])[0]
         if filter_.startswith("openalex:W1002"):
             return Reply(body=_fixture("openalex-citation-references.json"), headers=headers)
         if filter_ == "cites:W1001":
             return Reply(body=_fixture("openalex-citation-incoming.json"), headers=headers)
+        if filter_.startswith("authorships.author.id:"):
+            return Reply(body=_fixture("openalex-related-authors.json"), headers=headers)
+        if filter_ == "primary_topic.id:T10001":
+            return Reply(body=_fixture("openalex-related-topic.json"), headers=headers)
+        if filter_.startswith("openalex:W3001"):
+            return Reply(body=_fixture("openalex-related-references.json"), headers=headers)
         return Reply(body=_fixture("openalex-search.json"), headers=headers)
     return _json_404("not found")
 

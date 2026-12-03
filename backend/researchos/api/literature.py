@@ -13,12 +13,12 @@ from researchos.api.papers import _load_paper, _paper_out
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError
-from researchos.literature import citation_network, service
+from researchos.literature import citation_network, related_research, service
 from researchos.literature.ids import arxiv_id_from_doi
 from researchos.literature.types import DEFAULT_SOURCES, SOURCES, Record
 from researchos.models import Paper, User
 from researchos.schemas import ImportIn, PaperOut, PublicSearchIn, SearchIn
-from researchos.security import current_user, require_writable_project
+from researchos.security import current_user, require_project, require_writable_project
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["literature"])
 
@@ -91,6 +91,29 @@ def load_citation_network(
     settings = get_settings()
     service.charge_user(db, user.id, ["openalex"], settings.search_user_per_minute)
     return citation_network.load(settings, doi)
+
+
+@router.get("/papers/{paper_id}/related-research")
+def load_related_research(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    # Read-only recommendations are available to viewers, unlike the member-only citation
+    # network (POST). Outsiders and other projects still get the same 404 as other papers.
+    require_project(db, user, project_id, "viewer")
+    paper = _load_paper(db, project_id, paper_id)
+    identifier = related_research.public_identifier(paper.doi, paper.source_links)
+    if identifier is None:
+        raise ApiError(
+            422,
+            "public_identifier_required",
+            "related research needs a DOI or OpenAlex ID",
+        )
+    settings = get_settings()
+    service.charge_user(db, user.id, ["openalex"], settings.search_user_per_minute)
+    return related_research.load(settings, *identifier)
 
 
 def _record_fields(record: Record) -> dict:

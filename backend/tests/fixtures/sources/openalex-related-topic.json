@@ -1,0 +1,39 @@
+{
+  "meta": {"count": 3},
+  "results": [
+    {
+      "id": "https://openalex.org/W2003",
+      "doi": "https://doi.org/10.1234/example.topic",
+      "title": "Top topic paper",
+      "publication_year": 2021,
+      "cited_by_count": 500,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A9003", "display_name": "Topic Author"}}
+      ],
+      "primary_topic": {"id": "https://openalex.org/T10001", "display_name": "Deep learning"},
+      "primary_location": {"source": {"display_name": "Top Venue"}}
+    },
+    {
+      "id": "https://openalex.org/W2001",
+      "doi": "https://doi.org/10.1234/example.same-author",
+      "title": "Same author study",
+      "publication_year": 2020,
+      "cited_by_count": 50,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A1001", "display_name": "Jane Doe"}}
+      ],
+      "primary_topic": {"id": "https://openalex.org/T10001", "display_name": "Deep learning"},
+      "primary_location": {"source": {"display_name": "Journal of Tests"}}
+    },
+    {
+      "id": "https://openalex.org/W1001",
+      "doi": "https://doi.org/10.1038/nature14539",
+      "title": "Synthetic root study",
+      "publication_year": 2017,
+      "cited_by_count": 100,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A1001", "display_name": "Jane Doe"}}
+      ]
+    }
+  ]
+}

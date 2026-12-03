@@ -13,6 +13,7 @@ import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
 import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
 import { MotivationPanel } from "@/components/MotivationPanel";
+import { RelatedResearchPanel } from "@/components/RelatedResearchPanel";
 import { SpeechControls } from "@/components/SpeechControls";
 import { SummaryPanel } from "@/components/SummaryPanel";
 import { type TranslationLanguage, TranslationPanel } from "@/components/TranslationPanel";
@@ -45,6 +46,17 @@ import { type Resource, useResource } from "@/lib/useResource";
 import { useSpeech } from "@/lib/useSpeech";
 
 const BLOCK_PAGE_SIZE = 2000;
+const OPENALEX_WORK_URL = /^https?:\/\/openalex\.org\/(W[1-9][0-9]*)\/?$/;
+
+/** The related-research endpoint needs a public DOI or OpenAlex ID in the paper metadata. */
+function hasPublicRelatedId(paper: Paper): boolean {
+  const links = paper.source_links;
+  return Boolean(
+    paper.doi
+    || links?.openalex_id
+    || OPENALEX_WORK_URL.test(links?.landing_url ?? ""),
+  );
+}
 
 async function loadAllBlocks(base: string): Promise<BlocksPage> {
   const first = await api<BlocksPage>(`${base}/blocks?limit=${BLOCK_PAGE_SIZE}`);
@@ -504,6 +516,7 @@ function NoPdfView({
   projectId,
   projectName,
   readOnly,
+  showRelated,
   onChanged,
 }: {
   paper: Paper;
@@ -511,6 +524,7 @@ function NoPdfView({
   projectId: string;
   projectName: string;
   readOnly: boolean;
+  showRelated: boolean;
   onChanged: () => Promise<void>;
 }) {
   const links = [
@@ -568,6 +582,9 @@ function NoPdfView({
         </div>
         {!readOnly && <CitationNetworkPanel key={paper.doi ?? paper.arxiv_id ?? paper.id}
           base={base} hasPublicId={Boolean(paper.doi || paper.arxiv_id)} />}
+        {showRelated && <RelatedResearchPanel
+          key={`related-${paper.doi ?? paper.source_links?.openalex_id ?? paper.id}`}
+          base={base} hasPublicId={hasPublicRelatedId(paper)} />}
         <section className="panel">
           <Notes projectId={projectId} paperId={paper.id} canWrite={!readOnly} />
         </section>
@@ -776,6 +793,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
         projectId={projectId}
         projectName={project.data?.name ?? "返回项目"}
         readOnly={readOnly}
+        showRelated={Boolean(role)}
         onChanged={async () => {
           setChosenVersion(null);
           await paper.reload();
@@ -919,6 +937,14 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               key={paper.data.doi ?? paper.data.arxiv_id ?? paperId} base={base}
               hasPublicId={Boolean(paper.data.doi || paper.data.arxiv_id)}
             />}
+            {Boolean(role) && (
+              <RelatedResearchPanel
+                key={`related-${paper.data.doi ?? paper.data.source_links?.openalex_id
+                  ?? paper.data.id}`}
+                base={base}
+                hasPublicId={hasPublicRelatedId(paper.data)}
+              />
+            )}
             {blocks.data?.parsed && (
               <TranslationPanel
                 base={`${base}/versions/${version.id}`}

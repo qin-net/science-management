@@ -1,0 +1,42 @@
+{
+  "id": "https://openalex.org/W1001",
+  "doi": "https://doi.org/10.1038/nature14539",
+  "title": "Synthetic root study",
+  "publication_year": 2017,
+  "cited_by_count": 100,
+  "authorships": [
+    {
+      "author": {
+        "id": "https://openalex.org/A1001",
+        "display_name": "Jane Doe"
+      }
+    },
+    {
+      "author": {
+        "id": "https://openalex.org/A1002",
+        "display_name": "John Roe"
+      }
+    }
+  ],
+  "primary_topic": {
+    "id": "https://openalex.org/T10001",
+    "display_name": "Deep learning"
+  },
+  "primary_location": {
+    "source": {"display_name": "Journal of Synthetic Studies"},
+    "landing_page_url": "https://doi.org/10.1038/nature14539"
+  },
+  "locations": [
+    {"doi": "https://doi.org/10.1038/nature14539"},
+    {"doi": "https://doi.org/10.48550/arXiv.1706.03762"}
+  ],
+  "referenced_works_count": 4,
+  "referenced_works": [
+    "https://openalex.org/W3001",
+    "https://openalex.org/W3002",
+    "W3003",
+    "https://openalex.org/W2003",
+    "https://openalex.org/W1001",
+    "https://provider.invalid/W9999"
+  ]
+}

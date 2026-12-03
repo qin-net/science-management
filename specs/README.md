@@ -15,6 +15,7 @@
 | [dblp-source.md](./dblp-source.md) | P1：按需选择 DBLP 来源 |
 | [semantic-scholar-source.md](./semantic-scholar-source.md) | P1：按需选择 Semantic Scholar 来源 |
 | [citation-network.md](./citation-network.md) | P1：项目文献引文网络 |
+| [related-research.md](./related-research.md) | P1：同作者、同主题与关键论文推荐 |
 | [003-p0-notes-annotations.md](./003-p0-notes-annotations.md) | P0.4（第一部分）：笔记与带来源的批注 |
 | [004-p0-tasks.md](./004-p0-tasks.md) | P0.5（第一部分）：项目任务与看板 |
 | [005-p0-cockpit.md](./005-p0-cockpit.md) | P0.6：最小驾驶舱（工作区总览） |

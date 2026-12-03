@@ -1,0 +1,50 @@
+{
+  "meta": {"count": 4},
+  "results": [
+    {
+      "id": "https://openalex.org/W3002",
+      "doi": "https://doi.org/10.1234/example.ref-b",
+      "title": "Key reference B",
+      "publication_year": 2015,
+      "cited_by_count": 900,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A9002", "display_name": "Reference Author B"}}
+      ],
+      "primary_location": {"source": {"display_name": "Venue B"}}
+    },
+    {
+      "id": "https://openalex.org/W2003",
+      "doi": "https://doi.org/10.1234/example.topic",
+      "title": "Top topic paper",
+      "publication_year": 2021,
+      "cited_by_count": 500,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A9003", "display_name": "Topic Author"}}
+      ],
+      "primary_topic": {"id": "https://openalex.org/T10001", "display_name": "Deep learning"},
+      "primary_location": {"source": {"display_name": "Top Venue"}}
+    },
+    {
+      "id": "https://openalex.org/W3001",
+      "doi": "https://doi.org/10.1234/example.ref-a",
+      "title": "Key reference A",
+      "publication_year": 2014,
+      "cited_by_count": 300,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A9001", "display_name": "Reference Author A"}}
+      ],
+      "primary_location": null
+    },
+    {
+      "id": "https://openalex.org/W3003",
+      "doi": null,
+      "title": "Key reference C",
+      "publication_year": null,
+      "cited_by_count": 20,
+      "authorships": [
+        {"author": {"id": "https://openalex.org/A9003", "display_name": "Reference Author C"}}
+      ],
+      "primary_location": null
+    }
+  ]
+}
