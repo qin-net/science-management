@@ -11,6 +11,7 @@ Set E2E_VERSITYGW to a VersityGW executable to run against an isolated private S
 
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -317,6 +318,30 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         model.default = message_reply(
             text=json.dumps({"author_statements": [], "interpretations": []})
         )
+    elif mode == "daily_report":
+        def daily_reply(body: dict) -> ModelReply:
+            # Cite the first real event the server sent, plus one invented event, so the browser
+            # can prove that only the real source survives.
+            content = body["messages"][0]["content"]
+            ids = re.findall(r'<event id="([^"]+)"', content)
+            payload = {
+                "summary": "今天推进了项目工作。",
+                "sections": [
+                    {
+                        "heading": "进展",
+                        "items": [
+                            {"text": "完成了一项真实活动。", "source_ids": ids[:1]},
+                            {
+                                "text": "引用不存在的事件。",
+                                "source_ids": ["00000000-0000-0000-0000-000000000000"],
+                            },
+                        ],
+                    }
+                ],
+            }
+            return message_reply(text=json.dumps(payload))
+
+        model.responder = daily_reply
     else:
         raise ValueError(f"unknown model mode {mode}")
 
