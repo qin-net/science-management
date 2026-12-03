@@ -7,6 +7,7 @@ import { type ChangeEvent, type FormEvent, useState } from "react";
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
 import { BrainGraphPanel } from "@/components/BrainGraph";
+import { ConflictsPanel } from "@/components/ConflictsPanel";
 import { Decisions } from "@/components/Decisions";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
@@ -625,6 +626,11 @@ export default function ProjectPage() {
               canWrite={canWrite && project.data.status === "active"}
             />
             <LiteratureComparison key={`comparison:${project.data.id}`} projectId={project.data.id} />
+            <ConflictsPanel
+              key={`conflicts:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
           </>
         )}
       </main>

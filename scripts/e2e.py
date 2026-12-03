@@ -349,6 +349,48 @@ def lab_reply(body: dict) -> ModelReply:
     return message_reply(text=json.dumps(payload))
 
 
+def conflict_candidates_reply(body: dict) -> ModelReply:
+    """Quote the first real block of two different papers, plus one invented quote."""
+    content = body["messages"][0]["content"]
+    root = ET.fromstring(f"<root>{content}</root>")
+    papers = [
+        paper
+        for paper in root.iter("paper")
+        if paper.get("id") and any((block.text or "").strip() for block in paper.iter("block"))
+    ]
+    if len(papers) < 2:
+        return message_reply(text=json.dumps({"candidates": []}))
+    first, second = papers[0], papers[1]
+
+    def first_block(paper):
+        return next(block for block in paper.iter("block") if (block.text or "").strip())
+
+    left, right = first_block(first), first_block(second)
+    return message_reply(
+        text=json.dumps(
+            {
+                "candidates": [
+                    {
+                        "topic": "相同任务上的相反结论",
+                        "claim_a": {"paper_id": first.get("id"), "quote": left.text or ""},
+                        "claim_b": {"paper_id": second.get("id"), "quote": right.text or ""},
+                        "why_uncertain": "两篇论文的数据划分和评测条件可能不同，需要人工核对。",
+                    },
+                    {
+                        "topic": "伪造引文",
+                        "claim_a": {
+                            "paper_id": first.get("id"),
+                            "quote": "This quote is not in any paper.",
+                        },
+                        "claim_b": {"paper_id": second.get("id"), "quote": right.text or ""},
+                        "why_uncertain": "模型编造了引文，应被服务端丢弃。",
+                    },
+                ]
+            }
+        )
+    )
+
+
 def apply_model_mode(model: FakeModel, mode: str) -> None:
     """Make the fake language model behave a certain way for the browser tests."""
     if mode == "ok":
@@ -602,6 +644,8 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         model.responder = formula_reply
     elif mode == "lab":
         model.responder = lab_reply
+    elif mode == "conflicts":
+        model.responder = conflict_candidates_reply
     elif mode == "motivation_empty":
         model.default = message_reply(
             text=json.dumps({"author_statements": [], "interpretations": []})
