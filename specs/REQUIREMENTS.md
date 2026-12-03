@@ -110,8 +110,8 @@
 | WRITE-10 | 实验数据一致性 | P2 | 进行中 | BRAIN-13 首切片已核对稿件中的已登记指标、样本量与图表引用（specs/brain-conflict-checks.md）；排序关系、全表一致性与人工确认待补，远端验收待补 |
 | WRITE-11 | 图表/格式规范检查 | P1 | 进行中 | specs/manuscript-format-check.md：确定性规则、只读项目级接口和写作面板；远端 pytest/Chromium 验收待执行 |
 | WRITE-12 | 模拟审稿委员会 | P2 | 进行中 | specs/047 已实现五角色结构化评审、锚点校验与确定性聚合、前端评审面板和 pytest/Playwright 用例；远端验收待补 |
-| WRITE-13 | 论文质量报告与修改建议 | P2 | 进行中 | specs/write-quality-report.md：按结构/逻辑/创新/一致性/表达分组，严重程度桶、覆盖清单、稳定问题 ID、修改建议、客户端 localStorage 复查状态（明确不落库）、AI 模拟标注与版本绑定。本地静态检查通过，远端验收待补。 |
-| WRITE-14 | 投稿与审稿回复 | P2 | 未做 |  |
+| WRITE-13 | 论文质量报告与修改建议 | P2 | 未做 |  |
+| WRITE-14 | 投稿与审稿回复 | P2 | 进行中 | specs/write-submission.md：人工维护投稿目标与要求，检查绑定稿件版本并以确定性规则判定满足/缺失/无法检查；审稿意见逐字映射到段落与证据，模型建议逐字复核并标注“AI 建议”，Markdown 回复信只组装已处理/已驳回意见；本地静态检查通过，远端 pytest/Playwright 验收待补。 |
 | WRITE-15 | DOCX/PDF/TEX 导出 | P1 | 进行中 | 远端 API 和 Chromium 实际下载、读回保存版本对应的 DOCX 与 TEX。缺少编译器时 PDF 明确报告不可用；真实 PDF 编译仍需隔离 XeLaTeX 环境。 |
 | WRITE-16 | 论文发表与成果登记 | P2 | 进行中 | specs/project-outcomes.md：项目级成果、允许/拒绝的状态流转、不可改写历史、最终稿版本校验、DOI/链接校验与默认关闭的 DOI 核验连接器、项目页面板；本地静态检查通过，远端 pytest/Chromium 验收待补 |
 

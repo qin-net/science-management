@@ -2634,3 +2634,151 @@ class ImportedQuestionTurn(Base):
     model: Mapped[str | None] = mapped_column(String(64))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
+
+
+SUBMISSION_TARGET_STATUSES = ("preparing", "submitted", "closed")
+SUBMISSION_ATTEMPT_STATUSES = ("prepared", "submitted", "withdrawn")
+REVIEW_COMMENT_SEVERITIES = ("minor", "major", "critical")
+REVIEW_COMMENT_STATUSES = ("open", "addressed", "rejected")
+REVIEW_MAPPING_ORIGINS = ("manual", "ai")
+
+
+class ManuscriptSubmissionTarget(Base):
+    """A manually maintained venue target for one manuscript (specs/write-submission, WRITE-14)."""
+
+    __tablename__ = "manuscript_submission_targets"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(venue) between 1 and 200", name="ck_submission_target_venue_length"
+        ),
+        CheckConstraint(
+            "char_length(timezone) between 1 and 128", name="ck_submission_target_timezone"
+        ),
+        CheckConstraint(
+            "status in ('preparing','submitted','closed')", name="ck_submission_target_status"
+        ),
+        CheckConstraint("version >= 1", name="ck_submission_target_version"),
+        CheckConstraint(
+            "jsonb_typeof(requirements) = 'array'", name="ck_submission_target_requirements"
+        ),
+        CheckConstraint(
+            "jsonb_array_length(requirements) <= 100",
+            name="ck_submission_target_requirements_limit",
+        ),
+        Index(
+            "ix_submission_targets_manuscript",
+            "project_id",
+            "manuscript_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    manuscript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscripts.id", ondelete="CASCADE"), index=True
+    )
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id"))
+    venue: Mapped[str] = mapped_column(Text)
+    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    timezone: Mapped[str] = mapped_column(String(128))
+    # Human-entered checklist, bounded in the API and again by a JSONB array CHECK.
+    requirements: Mapped[list] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(String(16), default="preparing")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class SubmissionAttempt(Base):
+    """A frozen checklist result for one manuscript version (specs/write-submission, WRITE-14)."""
+
+    __tablename__ = "submission_attempts"
+    __table_args__ = (
+        CheckConstraint("manuscript_version_no >= 1", name="ck_submission_attempt_version"),
+        CheckConstraint(
+            "status in ('prepared','submitted','withdrawn')", name="ck_submission_attempt_status"
+        ),
+        CheckConstraint(
+            "jsonb_typeof(requirements_snapshot) = 'array'",
+            name="ck_submission_attempt_snapshot",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(checklist) = 'array'", name="ck_submission_attempt_checklist"
+        ),
+        CheckConstraint(
+            "satisfied >= 0 and missing >= 0 and not_checkable >= 0",
+            name="ck_submission_attempt_counts",
+        ),
+        Index(
+            "ix_submission_attempts_target", "target_id", "created_at", "id"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscript_submission_targets.id", ondelete="CASCADE"), index=True
+    )
+    manuscript_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("manuscripts.id"))
+    manuscript_version_no: Mapped[int] = mapped_column(Integer)
+    requirements_snapshot: Mapped[list] = mapped_column(JSONB)
+    checklist: Mapped[list] = mapped_column(JSONB)
+    satisfied: Mapped[int] = mapped_column(Integer, default=0)
+    missing: Mapped[int] = mapped_column(Integer, default=0)
+    not_checkable: Mapped[int] = mapped_column(Integer, default=0)
+    ready: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16), default="prepared")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ReviewComment(Base):
+    """A verbatim reviewer comment and its optional manuscript/experiment evidence mapping."""
+
+    __tablename__ = "review_comments"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(body) between 1 and 4000", name="ck_review_comment_body_length"
+        ),
+        CheckConstraint(
+            "severity in ('minor','major','critical')", name="ck_review_comment_severity"
+        ),
+        CheckConstraint(
+            "status in ('open','addressed','rejected')", name="ck_review_comment_status"
+        ),
+        CheckConstraint(
+            "(status = 'rejected') = (reject_reason IS NOT NULL AND "
+            "char_length(reject_reason) between 1 and 500)",
+            name="ck_review_comment_reject_reason",
+        ),
+        CheckConstraint(
+            "status <> 'addressed' OR mapping IS NOT NULL",
+            name="ck_review_comment_addressed_mapping",
+        ),
+        CheckConstraint(
+            "mapping_origin in ('manual','ai')", name="ck_review_comment_mapping_origin"
+        ),
+        CheckConstraint("version >= 1", name="ck_review_comment_version"),
+        Index("ix_review_comments_target", "target_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscript_submission_targets.id", ondelete="CASCADE"), index=True
+    )
+    body: Mapped[str] = mapped_column(Text)
+    severity: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(10), default="open")
+    reject_reason: Mapped[str | None] = mapped_column(Text)
+    mapping: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    mapping_origin: Mapped[str] = mapped_column(String(8), default="manual")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)

@@ -3878,3 +3878,384 @@ class ImportedAskOut(BaseModel):
     ai_label: str = AI_SIMULATION_LABEL
     model: str
     usage: ImportedUsageOut
+
+
+# --- Submission targets, attempts and reviewer responses (WRITE-14) ------------------------
+
+SubmissionTargetStatus = Literal["preparing", "submitted", "closed"]
+SubmissionRequirementKind = Literal[
+    "word_limit",
+    "page_limit",
+    "required_section",
+    "min_references",
+    "min_figures",
+    "anonymization",
+]
+SubmissionAttemptStatus = Literal["prepared", "submitted", "withdrawn"]
+ReviewSeverity = Literal["minor", "major", "critical"]
+ReviewStatus = Literal["open", "addressed", "rejected"]
+EvidenceKind = Literal["manuscript", "experiment"]
+MappingField = Literal["outline", "draft"]
+MappingOrigin = Literal["manual", "ai"]
+
+REQUIREMENT_CONFIG = {
+    "word_limit": {"limit"},
+    "page_limit": {"limit"},
+    "required_section": {"heading"},
+    "min_references": {"minimum"},
+    "min_figures": {"minimum"},
+    "anonymization": {"terms"},
+}
+
+
+class SubmissionRequirement(Strict):
+    key: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    kind: SubmissionRequirementKind
+    label: str
+    limit: StrictInt | None = Field(default=None, ge=1, le=1_000_000)
+    heading: str | None = None
+    minimum: StrictInt | None = Field(default=None, ge=0, le=10_000)
+    terms: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("label")
+    @classmethod
+    def _label_ok(cls, value: str) -> str:
+        return _submission_text(value, limit=120, field="the requirement label")
+
+    @field_validator("heading")
+    @classmethod
+    def _heading_ok(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _submission_text(value, limit=200, field="the required section")
+
+    @field_validator("terms")
+    @classmethod
+    def _terms_ok(cls, value: list[str]) -> list[str]:
+        cleaned = []
+        seen = set()
+        for term in value:
+            text = _submission_text(term, limit=120, field="an anonymization term")
+            folded = text.casefold()
+            if folded in seen:
+                raise ValueError("anonymization terms must be unique")
+            seen.add(folded)
+            cleaned.append(text)
+        return cleaned
+
+    @model_validator(mode="after")
+    def _kind_config(self):
+        allowed = REQUIREMENT_CONFIG[self.kind]
+        supplied = {
+            name
+            for name in ("limit", "heading", "minimum", "terms")
+            if getattr(self, name) not in (None, [])
+        }
+        if supplied != allowed:
+            raise ValueError(f"{self.kind} requires exactly {sorted(allowed)}")
+        if self.kind == "anonymization" and not self.terms:
+            raise ValueError("anonymization needs at least one term")
+        return self
+
+
+def _unique_requirement_keys(
+    requirements: list[SubmissionRequirement],
+) -> list[SubmissionRequirement]:
+    keys = [item.key for item in requirements]
+    if len(keys) != len(set(keys)):
+        raise ValueError("requirement keys must be unique")
+    return requirements
+
+
+class SubmissionTargetCreate(Strict):
+    venue: str
+    deadline_at: datetime
+    timezone: str = Field(min_length=1, max_length=128)
+    requirements: list[SubmissionRequirement] = Field(default_factory=list, max_length=100)
+    status: SubmissionTargetStatus = "preparing"
+    task_id: uuid.UUID | None = None
+
+    @field_validator("venue")
+    @classmethod
+    def _venue_ok(cls, value: str) -> str:
+        return _submission_text(value, limit=200, field="the venue")
+
+    @field_validator("deadline_at")
+    @classmethod
+    def _deadline_ok(cls, value: datetime) -> datetime:
+        return _aware(value)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone_ok(cls, value: str) -> str:
+        return _submission_zone(value)
+
+    @field_validator("requirements")
+    @classmethod
+    def _requirements_ok(
+        cls, value: list[SubmissionRequirement]
+    ) -> list[SubmissionRequirement]:
+        return _unique_requirement_keys(value)
+
+
+class SubmissionTargetPatch(Strict):
+    expected_version: StrictInt = Field(ge=1)
+    venue: str | None = None
+    deadline_at: datetime | None = None
+    timezone: str | None = None
+    requirements: list[SubmissionRequirement] | None = Field(default=None, max_length=100)
+    status: SubmissionTargetStatus | None = None
+    task_id: uuid.UUID | None = None
+
+    @field_validator("venue")
+    @classmethod
+    def _venue_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the venue cannot be cleared")
+        return _submission_text(value, limit=200, field="the venue")
+
+    @field_validator("deadline_at")
+    @classmethod
+    def _deadline_ok(cls, value: datetime | None) -> datetime:
+        if value is None:
+            raise ValueError("the deadline cannot be cleared")
+        return _aware(value)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the timezone cannot be cleared")
+        return _submission_zone(value)
+
+    @field_validator("requirements")
+    @classmethod
+    def _requirements_ok(
+        cls, value: list[SubmissionRequirement] | None
+    ) -> list[SubmissionRequirement]:
+        if value is None:
+            raise ValueError("the requirements cannot be cleared")
+        return _unique_requirement_keys(value)
+
+    @field_validator("status")
+    @classmethod
+    def _status_ok(cls, value: SubmissionTargetStatus | None) -> SubmissionTargetStatus:
+        if value is None:
+            raise ValueError("the status cannot be cleared")
+        return value
+
+
+class SubmissionTargetOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    manuscript_id: uuid.UUID
+    venue: str
+    deadline_at: datetime
+    timezone: str
+    requirements: list[dict]
+    status: SubmissionTargetStatus
+    task_id: uuid.UUID | None
+    task_title: str | None
+    task_status: str | None
+    attempt_count: int
+    version: int
+    editable: bool
+    deletable: bool
+    created_by: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class SubmissionTargetsPage(BaseModel):
+    items: list[SubmissionTargetOut]
+    total: int
+
+
+class SubmissionAttemptCreate(Strict):
+    manuscript_version_no: StrictInt = Field(ge=1, le=2_147_483_647)
+
+
+class SubmissionChecklistItemOut(BaseModel):
+    key: str
+    kind: SubmissionRequirementKind
+    label: str
+    status: Literal["satisfied", "missing", "not_checkable"]
+    observed: int | str | None
+    expected: int | str | None
+    note: str | None
+
+
+class SubmissionAttemptOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    target_id: uuid.UUID
+    manuscript_id: uuid.UUID
+    manuscript_version_no: int
+    requirements_snapshot: list[dict]
+    checklist: list[SubmissionChecklistItemOut]
+    satisfied: int
+    missing: int
+    not_checkable: int
+    ready: bool
+    status: SubmissionAttemptStatus
+    created_by: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class SubmissionAttemptsPage(BaseModel):
+    items: list[SubmissionAttemptOut]
+    total: int
+
+
+class SubmissionAttemptPatch(Strict):
+    status: Literal["submitted", "withdrawn"]
+
+
+class SubmissionMappingInput(Strict):
+    evidence_kind: EvidenceKind = "manuscript"
+    version_no: StrictInt | None = Field(default=None, ge=1, le=2_147_483_647)
+    field: MappingField | None = None
+    quote: str
+    section: str = Field(default="", max_length=200)
+    experiment_run_id: uuid.UUID | None = None
+
+    @field_validator("quote")
+    @classmethod
+    def _quote_ok(cls, value: str) -> str:
+        value = value.strip()
+        if not 1 <= len(value) <= 2000:
+            raise ValueError("the quote must be 1 to 2000 characters")
+        if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in value):
+            raise ValueError("the quote contains control characters")
+        return value
+
+    @field_validator("section")
+    @classmethod
+    def _section_ok(cls, value: str) -> str:
+        return _plain_text(value, limit=200, field="the section")
+
+    @model_validator(mode="after")
+    def _evidence_shape(self):
+        if self.evidence_kind == "manuscript":
+            if self.version_no is None or self.field is None:
+                raise ValueError("manuscript evidence needs version_no and field")
+            if self.experiment_run_id is not None:
+                raise ValueError("manuscript evidence cannot name an experiment run")
+        else:
+            if self.experiment_run_id is None:
+                raise ValueError("experiment evidence needs experiment_run_id")
+            if self.version_no is not None or self.field is not None:
+                raise ValueError("experiment evidence cannot name a manuscript field")
+        return self
+
+
+class SubmissionMappingOut(BaseModel):
+    evidence_kind: EvidenceKind
+    version_no: int | None
+    field: MappingField | None
+    start: int | None
+    end: int | None
+    start_paragraph: int | None
+    end_paragraph: int | None
+    quote: str
+    section: str
+    experiment_run_id: uuid.UUID | None
+    experiment_title: str | None
+    stale: bool
+
+
+class ReviewCommentCreate(Strict):
+    body: str
+    severity: ReviewSeverity
+    mapping: SubmissionMappingInput | None = None
+
+    @field_validator("body")
+    @classmethod
+    def _body_ok(cls, value: str) -> str:
+        value = value.strip()
+        if not 1 <= len(value) <= 4000:
+            raise ValueError("the comment must be 1 to 4000 characters")
+        if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in value):
+            raise ValueError("the comment contains control characters")
+        return value
+
+
+class ReviewCommentPatch(Strict):
+    expected_version: StrictInt = Field(ge=1)
+    status: ReviewStatus | None = None
+    reject_reason: str | None = None
+
+    @field_validator("status")
+    @classmethod
+    def _status_ok(cls, value: ReviewStatus | None) -> ReviewStatus:
+        if value is None:
+            raise ValueError("the status cannot be cleared")
+        return value
+    mapping: SubmissionMappingInput | None = None
+    clear_mapping: bool = False
+    mapping_origin: MappingOrigin = "manual"
+
+    @field_validator("reject_reason")
+    @classmethod
+    def _reason_ok(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _submission_text(value, limit=500, field="the rejection reason")
+
+
+class ReviewCommentOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    target_id: uuid.UUID
+    body: str
+    severity: ReviewSeverity
+    status: ReviewStatus
+    reject_reason: str | None
+    mapping: SubmissionMappingOut | None
+    mapping_origin: MappingOrigin
+    version: int
+    editable: bool
+    deletable: bool
+    created_by: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReviewCommentsPage(BaseModel):
+    items: list[ReviewCommentOut]
+    total: int
+
+
+class CommentSuggestionRequest(Strict):
+    version_no: StrictInt = Field(ge=1, le=2_147_483_647)
+
+
+class MappingSuggestionOut(BaseModel):
+    label: Literal["AI 建议"] = "AI 建议"
+    version_no: int
+    suggestions: list[SubmissionMappingOut]
+    dropped: int
+    model: str
+    usage: AskUsageOut
+
+
+class ResponseLetterItemOut(BaseModel):
+    comment_id: uuid.UUID
+    severity: ReviewSeverity
+    comment: str
+    status: ReviewStatus
+    mapping: SubmissionMappingOut | None
+    diff_reference: str
+    reject_reason: str | None
+
+
+class ResponseLetterOut(BaseModel):
+    target_id: uuid.UUID
+    venue: str
+    generated_at: datetime
+    addressed: int
+    rejected: int
+    pending: int
+    items: list[ResponseLetterItemOut]
+    markdown: str

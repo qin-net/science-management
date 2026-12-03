@@ -3112,3 +3112,161 @@ export type ImportedAskOut = {
   model: string;
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
+
+// --- Submission targets, checks and reviewer responses (WRITE-14) --------------------------
+
+export type SubmissionRequirementKind =
+  | "word_limit"
+  | "page_limit"
+  | "required_section"
+  | "min_references"
+  | "min_figures"
+  | "anonymization";
+
+export type SubmissionRequirement = {
+  key: string;
+  kind: SubmissionRequirementKind;
+  label: string;
+  limit?: number;
+  heading?: string;
+  minimum?: number;
+  terms?: string[];
+};
+
+export type SubmissionTargetStatus = "preparing" | "submitted" | "closed";
+
+export type SubmissionTarget = {
+  id: string;
+  project_id: string;
+  manuscript_id: string;
+  venue: string;
+  deadline_at: string;
+  timezone: string;
+  requirements: SubmissionRequirement[];
+  status: SubmissionTargetStatus;
+  task_id: string | null;
+  task_title: string | null;
+  task_status: string | null;
+  attempt_count: number;
+  version: number;
+  editable: boolean;
+  deletable: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SubmissionTargetsPage = { items: SubmissionTarget[]; total: number };
+
+export type SubmissionCheckStatus = "satisfied" | "missing" | "not_checkable";
+
+export type SubmissionCheckItem = {
+  key: string;
+  kind: SubmissionRequirementKind;
+  label: string;
+  status: SubmissionCheckStatus;
+  observed: number | string | null;
+  expected: number | string | null;
+  note: string | null;
+};
+
+export type SubmissionAttemptStatus = "prepared" | "submitted" | "withdrawn";
+
+export type SubmissionAttempt = {
+  id: string;
+  project_id: string;
+  target_id: string;
+  manuscript_id: string;
+  manuscript_version_no: number;
+  requirements_snapshot: SubmissionRequirement[];
+  checklist: SubmissionCheckItem[];
+  satisfied: number;
+  missing: number;
+  not_checkable: number;
+  ready: boolean;
+  status: SubmissionAttemptStatus;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SubmissionAttemptsPage = { items: SubmissionAttempt[]; total: number };
+
+export type SubmissionEvidenceKind = "manuscript" | "experiment";
+
+export type SubmissionMappingInput = {
+  evidence_kind: SubmissionEvidenceKind;
+  version_no?: number | null;
+  field?: "outline" | "draft" | null;
+  quote: string;
+  section?: string;
+  experiment_run_id?: string | null;
+};
+
+export type SubmissionMapping = {
+  evidence_kind: SubmissionEvidenceKind;
+  version_no: number | null;
+  field: "outline" | "draft" | null;
+  start: number | null;
+  end: number | null;
+  start_paragraph: number | null;
+  end_paragraph: number | null;
+  quote: string;
+  section: string;
+  experiment_run_id: string | null;
+  experiment_title: string | null;
+  stale: boolean;
+};
+
+export type ReviewCommentSeverity = "minor" | "major" | "critical";
+export type ReviewCommentStatus = "open" | "addressed" | "rejected";
+
+export type ReviewComment = {
+  id: string;
+  project_id: string;
+  target_id: string;
+  body: string;
+  severity: ReviewCommentSeverity;
+  status: ReviewCommentStatus;
+  reject_reason: string | null;
+  mapping: SubmissionMapping | null;
+  mapping_origin: "manual" | "ai";
+  version: number;
+  editable: boolean;
+  deletable: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ReviewCommentsPage = { items: ReviewComment[]; total: number };
+
+export type MappingSuggestion = {
+  label: "AI 建议";
+  version_no: number;
+  suggestions: SubmissionMapping[];
+  dropped: number;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null } | null;
+};
+
+export type ResponseLetterItem = {
+  comment_id: string;
+  severity: ReviewCommentSeverity;
+  comment: string;
+  status: ReviewCommentStatus;
+  mapping: SubmissionMapping | null;
+  diff_reference: string;
+  reject_reason: string | null;
+};
+
+export type ResponseLetter = {
+  target_id: string;
+  venue: string;
+  generated_at: string;
+  addressed: number;
+  rejected: number;
+  pending: number;
+  items: ResponseLetterItem[];
+  markdown: string;
+};

@@ -85,6 +85,7 @@ from researchos.api import (
     weekly_reports,
     workspaces,
     write_collab,
+    write_submission,
 )
 from researchos.config import get_settings
 from researchos.errors import install_error_handlers
@@ -212,6 +213,7 @@ def create_app() -> FastAPI:
         shared_literature,
         lab_notebook,
         write_collab,
+        write_submission,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
         if module is lab_notebook:

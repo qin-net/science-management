@@ -221,6 +221,14 @@ const MESSAGES: Record<string, string> = {
   parser_bad_output: "解析器产出的数据不合法",
   worker_lost: "Worker 在解析中途停止",
   worker_error: "Worker 内部错误",
+  submission_comment_limit: "一套投稿目标最多登记 200 条审稿意见，请先整理已有意见",
+  submission_attempt_limit: "这套投稿目标已保存 100 次投稿检查，请先归档旧记录",
+  submission_evidence_mismatch: "引文必须与所选稿件版本或实验记录逐字一致",
+  submission_evidence_ambiguous: "这段引文在稿件中出现多次，请多选几句以便唯一定位",
+  submission_mapping_required: "标记为已处理之前，请先保存意见到修改段落的映射",
+  submission_reject_reason_required: "驳回审稿意见时请填写原因",
+  submission_reject_reason_not_allowed: "只有被驳回的意见才能填写原因",
+  submission_status_transition: "只有待提交的检查可以标记为已提交或撤回",
 };
 
 export function describeCode(code: string | null, fallback?: string | null): string {

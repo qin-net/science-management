@@ -51,6 +51,7 @@
 | [writing-polish.md](./writing-polish.md) | P1：稿件选区的学术润色与中英翻译（WRITE-07） |
 | [writing-richtext.md](./writing-richtext.md) | WRITE-01：结构化富文本块（标题/段落/表格/图片/公式/引用/证据）与版本化保存 |
 | [write-collab-comments.md](./write-collab-comments.md) | P2：版本级稿件批注与 Yjs/Tiptap 文档房间、轮询回退和快照（WRITE-02） |
+| [write-submission.md](./write-submission.md) | P2：投稿目标、确定性投稿检查、审稿意见映射与回复信（WRITE-14） |
 | [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报 |
 | [026-p1-meeting-pptx.md](./026-p1-meeting-pptx.md) | P1.5：离线组会 PPTX |
 | [meeting-intelligence.md](./meeting-intelligence.md) | P2/P3：组会记录提议抽取与回答 rubric 诊断（MEET-10、MEET-13） |

@@ -6,6 +6,7 @@ import { ManuscriptLatex } from "@/components/ManuscriptLatex";
 import { ManuscriptRichDoc } from "@/components/ManuscriptRichDoc";
 import { MockReview } from "@/components/MockReview";
 import { QualityReport } from "@/components/QualityReport";
+import { SubmissionWorkflow } from "@/components/SubmissionWorkflow";
 import { WriteCollab } from "@/components/WriteCollab";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
@@ -587,6 +588,14 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
             if (offset) setOffset(0); else await items.reload();
             await onSaved?.();
           }}
+        />
+        <SubmissionWorkflow
+          key={`submission:${latest.manuscript_id}`}
+          projectId={projectId}
+          manuscriptId={latest.manuscript_id}
+          latestVersion={latest.version_no}
+          versions={[...new Set([latest.version_no, ...items.data.versions.map((item) => item.version_no)])]}
+          canWrite={canWrite}
         />
       </>}
       <ManuscriptLatex projectId={projectId} questionId={questionId}
