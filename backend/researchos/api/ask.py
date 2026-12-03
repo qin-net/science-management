@@ -5,7 +5,7 @@ import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
@@ -608,7 +608,7 @@ def _summary_response(
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Summary-Cache"] = "hit" if hit else "miss"
     response.headers["X-Summary-Version"] = str(version_id)
-    response.headers["X-Summary-Generated-At"] = generated_at.isoformat()
+    response.headers["X-Summary-Generated-At"] = generated_at.astimezone(UTC).isoformat()
     return result
 
 
