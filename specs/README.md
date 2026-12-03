@@ -36,6 +36,7 @@
 | [019-p1-agent-foundation.md](./019-p1-agent-foundation.md) | P1.1：Agent 运行、证据和产物底座 |
 | [020-p1-literature-analysis.md](./020-p1-literature-analysis.md) | P1.2 首版：可推进、可恢复的项目内文献分析 |
 | [021-p1-literature-matrix.md](./021-p1-literature-matrix.md) | P1.3 第一切片：固定维度文献对照矩阵 |
+| [matrix-custom-dimensions.md](./matrix-custom-dimensions.md) | P1.3 续：项目自定义矩阵维度（MATRIX-02） |
 | [022-p1-research-questions.md](./022-p1-research-questions.md) | P1.3：研究问题与可证伪假设 |
 | [023-p1-research-plans.md](./023-p1-research-plans.md) | P1.3：版本化研究方案 |
 | [024-p1-writing-workspace.md](./024-p1-writing-workspace.md) | P1.4：可追溯写作工作区（人工切片） |

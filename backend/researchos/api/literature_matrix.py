@@ -1,7 +1,7 @@
 """Project-scoped, manually maintained literature comparison cells."""
 
 import uuid
-from typing import Literal, cast
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -9,9 +9,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from researchos.agent_records import EvidenceStatus
+from researchos.api.matrix_dimensions import DimensionOut, list_for_project, render_dimension
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
-from researchos.models import LiteratureMatrixCell, Paper, PaperBlock, PaperVersion, User
+from researchos.models import (
+    LiteratureMatrixCell,
+    MatrixDimension,
+    Paper,
+    PaperBlock,
+    PaperVersion,
+    User,
+)
 from researchos.security import current_user, require_project, require_writable_project
 
 router = APIRouter(prefix="/projects/{project_id}/literature-matrix", tags=["literature matrix"])
@@ -44,7 +52,8 @@ class CellSource(BaseModel):
 
 
 class CellOut(BaseModel):
-    dimension: Dimension
+    # Fixed dimensions keep their key; custom cells use 'custom:<dimension_id>'.
+    dimension: str
     text: str
     version: int
     source: CellSource | None
@@ -61,6 +70,7 @@ class MatrixRow(BaseModel):
 class MatrixPage(BaseModel):
     rows: list[MatrixRow]
     has_more: bool
+    dimensions: list[DimensionOut]
 
 
 def _output(
@@ -89,7 +99,7 @@ def _output(
             state = "current"
         source = CellSource(**raw, status=state)
     return CellOut(
-        dimension=cast(Dimension, cell.dimension),
+        dimension=cell.dimension,
         text=cell.text,
         version=cell.version,
         source=source,
@@ -156,26 +166,31 @@ def get_matrix(
             for ident, title, version, pages, parse in selected
         ],
         has_more=len(rows) > limit,
+        dimensions=[
+            render_dimension(item) for item in list_for_project(db, project_id)
+        ],
     )
 
 
-@router.put("/{paper_id}/{dimension}", response_model=CellOut)
-def put_cell(
-    project_id: uuid.UUID,
-    paper_id: uuid.UUID,
-    dimension: Dimension,
-    payload: CellInput,
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-) -> CellOut:
-    require_writable_project(db, user, project_id)
+def _lock_paper(db: Session, project_id: uuid.UUID, paper_id: uuid.UUID) -> Paper:
     # Serialize first writes as well as updates; paper replacement/deletion takes the same lock.
     paper = db.scalar(
         select(Paper).where(Paper.id == paper_id, Paper.project_id == project_id).with_for_update()
     )
     if paper is None:
         raise not_found("paper")
-    item = db.get(LiteratureMatrixCell, (paper_id, dimension))
+    return paper
+
+
+def _save_cell(
+    db: Session,
+    project_id: uuid.UUID,
+    paper: Paper,
+    dimension: str,
+    dimension_id: uuid.UUID | None,
+    payload: CellInput,
+) -> CellOut:
+    item = db.get(LiteratureMatrixCell, (paper.id, dimension))
     version = item.version if item else 0
     if payload.expected_version != version:
         raise ApiError(409, "version_conflict", "matrix cell changed; refresh before saving")
@@ -208,9 +223,51 @@ def put_cell(
         }
         known[block.id] = (block.paper_version_id, block.parse_job_id, block.content_hash)
     if item is None:
-        item = LiteratureMatrixCell(paper_id=paper_id, dimension=dimension)
+        item = LiteratureMatrixCell(
+            paper_id=paper.id, dimension=dimension, dimension_id=dimension_id
+        )
         db.add(item)
     item.text, item.version, item.source = payload.text, version + 1, snapshot
     response = _output(item, paper.current_version_id, parse, known)
     db.commit()
     return response
+
+
+@router.put("/{paper_id}/{dimension}", response_model=CellOut)
+def put_cell(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    dimension: Dimension,
+    payload: CellInput,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> CellOut:
+    require_writable_project(db, user, project_id)
+    paper = _lock_paper(db, project_id, paper_id)
+    return _save_cell(db, project_id, paper, dimension, None, payload)
+
+
+@router.put("/{paper_id}/custom/{dimension_id}", response_model=CellOut)
+def put_custom_cell(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    dimension_id: uuid.UUID,
+    payload: CellInput,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> CellOut:
+    require_writable_project(db, user, project_id)
+    dimension = db.scalar(
+        select(MatrixDimension)
+        .where(
+            MatrixDimension.id == dimension_id,
+            MatrixDimension.project_id == project_id,
+        )
+        .with_for_update()
+    )
+    if dimension is None:
+        raise not_found("matrix dimension")
+    paper = _lock_paper(db, project_id, paper_id)
+    return _save_cell(
+        db, project_id, paper, f"custom:{dimension.id}", dimension.id, payload
+    )

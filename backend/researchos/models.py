@@ -872,20 +872,53 @@ class AnalysisCheckpoint(Base):
     reason: Mapped[str | None] = mapped_column(String(64))
 
 
+class MatrixDimension(Base):
+    """A project-defined comparison column rendered after the five fixed dimensions."""
+
+    __tablename__ = "matrix_dimensions"
+    __table_args__ = (
+        UniqueConstraint("project_id", "normalized_name", name="uq_matrix_dimensions_project_name"),
+        CheckConstraint(
+            "char_length(name) between 1 and 40", name="ck_matrix_dimension_name_length"
+        ),
+        CheckConstraint("position >= 0", name="ck_matrix_dimension_position"),
+        CheckConstraint("version >= 1", name="ck_matrix_dimension_version"),
+        Index("ix_matrix_dimensions_project_position", "project_id", "position"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    name: Mapped[str] = mapped_column(String(40))
+    # lower() can expand some Unicode characters, so the key column is wider than the name.
+    normalized_name: Mapped[str] = mapped_column(String(120))
+    position: Mapped[int] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
 class LiteratureMatrixCell(Base):
     __tablename__ = "literature_matrix_cells"
     __table_args__ = (
         CheckConstraint(
-            "dimension in ('question','method','dataset','innovation','limitations')",
+            "(dimension_id IS NULL AND "
+            "dimension in ('question','method','dataset','innovation','limitations')) OR "
+            "(dimension_id IS NOT NULL AND dimension LIKE 'custom:%')",
             name="ck_matrix_cell_dimension",
         ),
         CheckConstraint("version >= 1", name="ck_matrix_cell_version"),
+        Index("ix_literature_matrix_cells_dimension_id", "dimension_id"),
     )
 
     paper_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True
     )
-    dimension: Mapped[str] = mapped_column(String(16), primary_key=True)
+    dimension: Mapped[str] = mapped_column(String(48), primary_key=True)
+    dimension_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("matrix_dimensions.id", ondelete="CASCADE")
+    )
     text: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer)
     source: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
