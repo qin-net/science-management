@@ -1234,6 +1234,102 @@ class CapabilityProfile(BaseModel):
     generated_at: datetime
     dimensions: list[CapabilityDimension]
     summary: CapabilitySummary
+
+
+DnaDimensionKey = Literal[
+    "reading", "experiment", "code", "writing", "expression", "management", "method"
+]
+
+
+class DnaWindow(BaseModel):
+    """The documented data window a DNA dimension was computed over."""
+
+    since: datetime | None
+    until: datetime
+    basis: Literal["current_pdfs", "current_manuscripts", "last_90_days"]
+
+
+class DnaEvidence(BaseModel):
+    """One contributing signal. IDs are bounded; `truncated` says more were counted."""
+
+    key: str
+    label: str
+    count: int
+    ids: list[uuid.UUID]
+    truncated: bool
+
+
+class DnaDimension(BaseModel):
+    """An explanatory activity indicator, never an ability judgment or ranking."""
+
+    key: DnaDimensionKey
+    label: str
+    scope: Literal["user", "workspace"]
+    definition: str
+    formula: str
+    cap: int
+    target: int
+    raw: int
+    value: int | None
+    status: Literal["measured", "no_data"]
+    data_coverage: bool
+    empty_reason: str | None
+    window: DnaWindow
+    evidence: list[DnaEvidence]
+
+
+class DnaSummary(BaseModel):
+    total: int
+    measured: int
+    no_data: int
+    headline: str
+    rule: str
+
+
+class DnaSelfAssessmentPolicy(BaseModel):
+    """Response-only self-assessment contract; nothing is stored."""
+
+    persisted: bool
+    range_min: int
+    range_max: int
+    note: str
+
+
+class DnaSelfAssessmentEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    key: DnaDimensionKey
+    score: int = Field(ge=0, le=5, strict=True)
+    note: str = Field(default="", max_length=500)
+
+
+class DnaSelfAssessmentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assessments: list[DnaSelfAssessmentEntry] = Field(default_factory=list, max_length=7)
+
+    @model_validator(mode="after")
+    def unique_keys(self) -> "DnaSelfAssessmentInput":
+        keys = [item.key for item in self.assessments]
+        if len(set(keys)) != len(keys):
+            raise ValueError("each DNA dimension may be self-assessed at most once")
+        return self
+
+
+class DnaSelfAssessmentResult(DnaSelfAssessmentPolicy):
+    assessments: list[DnaSelfAssessmentEntry]
+
+
+class ResearchDna(BaseModel):
+    generated_at: datetime
+    scope: Literal["workspace", "project"]
+    project_id: uuid.UUID | None
+    dimensions: list[DnaDimension]
+    summary: DnaSummary
+    self_assessment: DnaSelfAssessmentPolicy
+    disclaimer: str
+
+
 NextStepKind = Literal["task", "milestone", "submission", "writing", "reading"]
 NextStepPriority = Literal["high", "medium", "low"]
 

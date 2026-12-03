@@ -84,6 +84,7 @@
 | [limitations-analysis.md](./limitations-analysis.md) | P1：单篇文献的局限与潜在方向，作者陈述与 AI 推断分组（READ-15） |
 | [submission-deadline.md](./submission-deadline.md) | P1 投稿目标与首页下一次投稿倒计时（HOME-11） |
 | [research-capability-profile.md](./research-capability-profile.md) | P3 首页科研能力画像：可解释维度、样本口径与数据不足状态（HOME-12） |
+| [research-dna.md](./research-dna.md) | P3 Research DNA：七个解释性维度、固定公式与上限、证据回查与仅响应自评（EXTRA-04） |
 | [daily-report.md](./daily-report.md) | P1 AI 科研日报：按事件生成并校验来源（HOME-02） |
 | [brain-project-memory-decisions.md](./brain-project-memory-decisions.md) | P1 项目记忆与决策记忆、长期复查提醒（BRAIN-07、BRAIN-10） |
 | [task-dependencies-contract.md](task-dependencies-contract.md) | P1 任务依赖图与里程碑版本实施契约（PROJ-04） |

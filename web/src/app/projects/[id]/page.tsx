@@ -23,6 +23,7 @@ import { ProjectAnalytics } from "@/components/ProjectAnalytics";
 import { ProjectMaterials } from "@/components/ProjectMaterials";
 import { ProjectPlanning } from "@/components/ProjectPlanning";
 import { RadarPanel } from "@/components/RadarPanel";
+import { ResearchDna } from "@/components/ResearchDna";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
 import { Submissions } from "@/components/Submissions";
 import { SurveyPanel } from "@/components/SurveyPanel";
@@ -512,6 +513,7 @@ export default function ProjectPage() {
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />
+            <ResearchDna key={`dna:${project.data.id}`} projectId={project.data.id} />
             <div className="grid-2">
               <div className="stack">
                 <Papers

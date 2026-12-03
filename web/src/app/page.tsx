@@ -14,6 +14,7 @@ import {
   Totals,
 } from "@/components/Overview";
 import { CapabilityProfile } from "@/components/CapabilityProfile";
+import { ResearchDna } from "@/components/ResearchDna";
 import { DailyReport } from "@/components/DailyReport";
 import { ExperimentProgress } from "@/components/ExperimentProgress";
 import { RadarSummary } from "@/components/RadarSummary";
@@ -72,6 +73,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
           <WorkspaceReminders key={workspace.id} workspaceId={workspace.id} />
           <Activity data={overview.data} />
           <CapabilityProfile workspaceId={workspace.id} />
+          <ResearchDna key={`dna:${workspace.id}`} workspaceId={workspace.id} />
           <RecentEvents data={overview.data} />
           <Basis today={overview.data.today} taskProgressAt={overview.data.task_progress_at} />
         </>

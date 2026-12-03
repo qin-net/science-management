@@ -625,6 +625,77 @@ export type CapabilityProfile = {
   };
 };
 
+export type DnaDimensionKey =
+  | "reading"
+  | "experiment"
+  | "code"
+  | "writing"
+  | "expression"
+  | "management"
+  | "method";
+
+export type DnaEvidence = {
+  key: string;
+  label: string;
+  count: number;
+  ids: string[];
+  truncated: boolean;
+};
+
+export type DnaDimension = {
+  key: DnaDimensionKey;
+  label: string;
+  scope: "user" | "workspace";
+  definition: string;
+  formula: string;
+  cap: number;
+  target: number;
+  raw: number;
+  value: number | null;
+  status: "measured" | "no_data";
+  data_coverage: boolean;
+  empty_reason: string | null;
+  window: {
+    since: string | null;
+    until: string;
+    basis: "current_pdfs" | "current_manuscripts" | "last_90_days";
+  };
+  evidence: DnaEvidence[];
+};
+
+export type DnaSelfAssessmentPolicy = {
+  persisted: boolean;
+  range_min: number;
+  range_max: number;
+  note: string;
+};
+
+export type ResearchDna = {
+  generated_at: string;
+  scope: "workspace" | "project";
+  project_id: string | null;
+  dimensions: DnaDimension[];
+  summary: {
+    total: number;
+    measured: number;
+    no_data: number;
+    headline: string;
+    rule: string;
+  };
+  self_assessment: DnaSelfAssessmentPolicy;
+  disclaimer: string;
+};
+
+export type DnaSelfAssessmentEntry = {
+  key: DnaDimensionKey;
+  score: number;
+  note: string;
+};
+
+export type DnaSelfAssessmentResult = DnaSelfAssessmentPolicy & {
+  assessments: DnaSelfAssessmentEntry[];
+};
+
 export type Evidence = {
   block_id: string;
   paper_id: string;

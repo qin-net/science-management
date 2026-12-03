@@ -191,7 +191,7 @@
 | EXTRA-01 | Research Copilot 全局助手 | P1 | 未做 |  |
 | EXTRA-02 | Research Time Machine | P2 | 进行中 | 只读事件回看与已记录版本快照（specs/research-time-machine）；远端验收待补 |
 | EXTRA-03 | Research Radar | P1 | 进行中 | 文献来源手动快照和可保存追踪范围已验收；自动订阅及代码、数据集、会议源未做（specs/028、030） |
-| EXTRA-04 | Research DNA | P3 | 未做 |  |
+| EXTRA-04 | Research DNA | P3 | 进行中 | 工作区/项目只读 DNA 按真实记录计算阅读、实验、代码、写作、表达、管理、方法七个解释性维度，逐项返回定义、固定公式、上限、有界证据 ID 与数据覆盖；自评 0–5 仅响应回显、不写库且不并入指标（specs/research-dna）。本地静态检查通过，远端验收待补。 |
 | EXTRA-05 | Idea Galaxy | P3 | 未做 |  |
 | EXTRA-06 | Paper-to-Code | P3 | 未做 |  |
 | EXTRA-07 | Research Debate | P3 | 未做 |  |
