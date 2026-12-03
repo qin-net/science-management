@@ -450,8 +450,7 @@ class MilestoneVersion(Base):
 
 
 class Meeting(Base):
-    """A scheduled group meeting (specs/010). `starts_at` is an absolute instant; how it is shown
-    is the browser's business."""
+    """A standalone meeting or the anchor and rule of a recurring series."""
 
     __tablename__ = "meetings"
     __table_args__ = (
@@ -460,6 +459,13 @@ class Meeting(Base):
             "location IS NULL OR char_length(location) between 1 and 200",
             name="ck_meeting_location_length",
         ),
+        CheckConstraint(
+            "(repeat_weeks IS NULL AND repeat_until IS NULL) OR "
+            "(repeat_weeks IS NOT NULL AND repeat_weeks IN (1, 2) AND "
+            "repeat_until IS NOT NULL AND timezone IS NOT NULL)",
+            name="ck_meeting_recurrence",
+        ),
+        CheckConstraint("duration_minutes BETWEEN 1 AND 1440", name="ck_meeting_duration"),
         Index("ix_meetings_project_start", "project_id", "starts_at"),
     )
 
@@ -469,10 +475,38 @@ class Meeting(Base):
     title: Mapped[str] = mapped_column(Text)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     location: Mapped[str | None] = mapped_column(Text)
+    timezone: Mapped[str | None] = mapped_column(String(128))
+    repeat_weeks: Mapped[int | None] = mapped_column(Integer)
+    repeat_until: Mapped[date | None] = mapped_column(Date)
+    duration_minutes: Mapped[int | None] = mapped_column(Integer)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = timestamp()
     updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class MeetingOccurrence(Base):
+    __tablename__ = "meeting_occurrences"
+    __table_args__ = (
+        CheckConstraint("state IN ('scheduled', 'cancelled', 'replaced')", name="ck_occurrence_state"),
+        Index(
+            "ix_meeting_occurrences_active_start", "meeting_id", "starts_at",
+            unique=True, postgresql_where=text("state = 'scheduled'"),
+        ),
+        Index(
+            "ix_meeting_occurrences_original", "meeting_id", "original_starts_at",
+            unique=True, postgresql_where=text("state != 'replaced'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE"), index=True
+    )
+    original_starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String(10))
 
 
 class GlossaryTerm(Base):

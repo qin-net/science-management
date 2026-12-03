@@ -11,10 +11,10 @@ from sqlalchemy.orm import Session, aliased
 from researchos import reading, task_dependencies, writing_progress
 from researchos.api.tasks import overdue_condition
 from researchos.db import get_db
+from researchos.meeting_occurrences import next_workspace_meeting
 from researchos.models import (
     OPEN_TASK_STATUSES,
     TASK_STATUSES,
-    Meeting,
     Milestone,
     MilestoneVersion,
     Note,
@@ -335,30 +335,20 @@ def _activity(db: Session, workspace_id: uuid.UUID, today: date) -> list[Overvie
 def _next_meeting(
     db: Session, workspace_id: uuid.UUID, active: set[uuid.UUID], names: dict[uuid.UUID, str]
 ) -> OverviewMeeting | None:
-    """The earliest meeting that has not started, in an active project. One query reads the clock
-    and the row together, so `seconds_until` cannot be negative."""
-    if not active:
-        return None
-    now = func.now()
-    row = db.execute(
-        select(Meeting, func.floor(func.extract("epoch", Meeting.starts_at - now)))
-        .where(
-            Meeting.workspace_id == workspace_id,
-            Meeting.project_id.in_(active),
-            Meeting.starts_at >= now,
-        )
-        .order_by(Meeting.starts_at, Meeting.created_at, Meeting.id)
-        .limit(1)
-    ).first()
+    """Select and count down to the earliest effective start using the same clock reading."""
+    now = datetime.now(UTC)
+    row = next_workspace_meeting(db, workspace_id, active, now)
     if row is None:
         return None
-    meeting, seconds = row
+    meeting, starts_at, occurrence_id = row
     return OverviewMeeting(
         id=meeting.id,
         title=meeting.title,
-        starts_at=meeting.starts_at,
+        starts_at=starts_at,
         location=meeting.location,
         project_id=meeting.project_id,
         project_name=names[meeting.project_id],
-        seconds_until=max(0, int(seconds)),
+        seconds_until=max(0, int((starts_at - now).total_seconds())),
+        timezone=meeting.timezone,
+        occurrence_id=occurrence_id,
     )

@@ -57,6 +57,43 @@ async function viewerOf(browser: Browser, owner: Page, projectUrl: string) {
   return { context, page };
 }
 
+test("HOME-10: a New York series keeps its local time across DST in a Shanghai browser", async ({ page }) => {
+  await signUp(page);
+  const project = await createProject(page, "Recurring meetings");
+  await form(page).getByLabel("组会时区").fill("America/New_York");
+  await form(page).getByLabel("重复频率").selectOption("1");
+  await form(page).getByLabel("周期结束日期").fill("2030-03-17");
+  await form(page).getByLabel("时长（分钟）").fill("45");
+  await addMeeting(page, "Weekly pilot", "2030-03-03T09:30");
+  const series = page.getByTestId("meeting").filter({ hasText: "Weekly pilot" });
+  await expect(series.getByTestId("meeting-time")).toContainText("2030/3/3 22:30");
+  await series.getByText("未来场次", { exact: true }).click();
+  const occurrences = series.getByTestId("meeting-occurrence");
+  await expect(occurrences).toHaveCount(3);
+  await expect(occurrences.nth(0)).toContainText("2030-03-03 09:30 GMT-5");
+  await expect(occurrences.nth(1)).toContainText("2030-03-10 09:30 GMT-4");
+
+  page.once("dialog", (dialog) => void dialog.accept());
+  await occurrences.nth(0).getByRole("button", { name: "取消这一场" }).click();
+  await expect(occurrences).toHaveCount(2);
+  await occurrences.nth(0).getByRole("button", { name: "改期这一场" }).click();
+  await occurrences.nth(0).getByLabel("这一场的新时间").fill("2030-03-10T16:00");
+  await occurrences.nth(0).getByRole("button", { name: "保存改期" }).click();
+  await expect(occurrences.nth(0)).toContainText("原定 2030-03-10 09:30");
+  await page.goto("/");
+  const card = page.getByTestId("next-meeting");
+  await expect(card.getByTestId("next-meeting-title")).toHaveText("Weekly pilot");
+  await expect(card.getByTestId("next-meeting-detail")).toContainText("2030/3/11 04:00");
+  await expect(card.getByTestId("next-meeting-zone")).toContainText("2030-03-10 16:00 GMT-4");
+
+  await page.goto(project);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await series.getByRole("button", { name: "取消系列" }).click();
+  await expect(series).toContainText("已取消");
+  await page.goto("/");
+  await expect(card.getByTestId("next-meeting-empty")).toBeVisible();
+});
+
 test("V1: a meeting is added, shown in local time, and still there after a reload", async ({ page }) => {
   await signUp(page);
   await createProject(page, "Lab");

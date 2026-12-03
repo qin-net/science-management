@@ -4,6 +4,7 @@ import { WaitingFor } from "@/components/TaskDependencies";
 import { PRIORITY_LABELS, STATUS_LABELS } from "@/lib/taskLabels";
 import { formatTime } from "@/components/ui";
 import { EVENT_LABELS } from "@/lib/events";
+import { meetingZoneLabel } from "@/lib/meetingTime";
 import type {
   Overview as OverviewData,
   OverviewProject,
@@ -230,6 +231,9 @@ export function NextMeeting({ data }: { data: OverviewData }) {
             {meeting.project_name} · {formatTime(meeting.starts_at)}
             {meeting.location ? ` · ${meeting.location}` : ""}
           </span>
+          {meeting.timezone && <span className="muted small" data-testid="next-meeting-zone">
+            {meetingZoneLabel(meeting.starts_at, meeting.timezone)}
+          </span>}
         </div>
       )}
     </section>

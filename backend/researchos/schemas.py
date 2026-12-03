@@ -492,20 +492,52 @@ def _aware(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-class MeetingCreate(Strict):
+class MeetingScheduleFields(Strict):
+    starts_at: datetime | None = None
+    starts_local: datetime | None = None
+    timezone: str | None = Field(None, min_length=1, max_length=128)
+    repeat_weeks: StrictInt | None = None
+    repeat_until: date | None = None
+    duration_minutes: int | None = Field(None, strict=True, ge=1, le=1440)
+
+    @field_validator("starts_at")
+    @classmethod
+    def _time_ok(cls, value: datetime | None) -> datetime:
+        if value is None:
+            raise ValueError("the time cannot be cleared")
+        return _aware(value)
+
+    @field_validator("starts_local")
+    @classmethod
+    def _local_ok(cls, value: datetime | None) -> datetime:
+        if value is None or value.tzinfo is not None or not 2000 <= value.year <= 2100:
+            raise ValueError("use a local date and time between 2000 and 2100 without an offset")
+        return value
+
+    @model_validator(mode="after")
+    def _one_time(self):
+        if self.starts_at is not None and self.starts_local is not None:
+            raise ValueError("provide either starts_at or starts_local")
+        return self
+
+
+class MeetingCreate(MeetingScheduleFields):
     title: str
-    starts_at: datetime
     location: str | None = None
 
     _title_ok = field_validator("title")(lambda cls, v: _title(v))
-    _time_ok = field_validator("starts_at")(lambda cls, v: _aware(v))
     _place_ok = field_validator("location")(lambda cls, v: _place(v))
 
+    @model_validator(mode="after")
+    def _start_required(self):
+        if self.starts_at is None and self.starts_local is None:
+            raise ValueError("the meeting needs a start time")
+        return self
 
-class MeetingPatch(Strict):
+
+class MeetingPatch(MeetingScheduleFields):
     expected_version: int = Field(ge=1)
     title: str | None = None
-    starts_at: datetime | None = None
     location: str | None = None
 
     @field_validator("title")
@@ -515,14 +547,34 @@ class MeetingPatch(Strict):
             raise ValueError("the title cannot be cleared")
         return _title(v)
 
-    @field_validator("starts_at")
-    @classmethod
-    def _time_ok(cls, v: datetime | None) -> datetime:
-        if v is None:
-            raise ValueError("the time cannot be cleared")
-        return _aware(v)
-
     _place_ok = field_validator("location")(lambda cls, v: _place(v))
+
+
+class MeetingCancel(Strict):
+    expected_version: int = Field(ge=1)
+
+
+class MeetingOccurrencePatch(MeetingCancel):
+    action: Literal["cancel", "move"]
+    starts_local: datetime | None = None
+
+    @model_validator(mode="after")
+    def _valid_move(self):
+        if self.action == "move":
+            if self.starts_local is None or self.starts_local.tzinfo is not None or not (
+                2000 <= self.starts_local.year <= 2100
+            ):
+                raise ValueError("move requires a local date and time without an offset")
+        elif self.starts_local is not None:
+            raise ValueError("cancel does not accept a new time")
+        return self
+
+
+class MeetingOccurrenceOut(BaseModel):
+    id: uuid.UUID
+    original_starts_at: datetime
+    starts_at: datetime
+    ends_at: datetime | None
 
 
 class MeetingOut(BaseModel):
@@ -530,6 +582,12 @@ class MeetingOut(BaseModel):
     title: str
     starts_at: datetime
     location: str | None
+    timezone: str | None
+    repeat_weeks: int | None
+    repeat_until: date | None
+    duration_minutes: int | None
+    cancelled_at: datetime | None
+    occurrences: list[MeetingOccurrenceOut]
     past: bool
     created_by: uuid.UUID
     created_by_name: str
@@ -620,6 +678,8 @@ class OverviewMeeting(BaseModel):
     project_id: uuid.UUID
     project_name: str
     seconds_until: int
+    timezone: str | None = None
+    occurrence_id: uuid.UUID | None = None
 
 
 class OverviewTotals(BaseModel):

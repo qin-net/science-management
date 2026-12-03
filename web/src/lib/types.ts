@@ -380,6 +380,12 @@ export type Meeting = {
   title: string;
   starts_at: string;
   location: string | null;
+  timezone: string | null;
+  repeat_weeks: 1 | 2 | null;
+  repeat_until: string | null;
+  duration_minutes: number | null;
+  cancelled_at: string | null;
+  occurrences: MeetingOccurrence[];
   past: boolean;
   created_by: string;
   created_by_name: string;
@@ -389,6 +395,8 @@ export type Meeting = {
   created_at: string;
   updated_at: string;
 };
+
+export type MeetingOccurrence = { id: string; original_starts_at: string; starts_at: string; ends_at: string | null };
 
 export type MeetingsPage = { items: Meeting[]; total: number };
 
@@ -400,6 +408,8 @@ export type OverviewMeeting = {
   project_id: string;
   project_name: string;
   seconds_until: number;
+  timezone: string | null;
+  occurrence_id: string | null;
 };
 
 export type Overview = {
