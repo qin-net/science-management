@@ -94,6 +94,7 @@ const MESSAGES: Record<string, string> = {
   selection_not_in_version: "所选文本不属于这一稿件版本，请先保存或刷新后再试",
   selection_too_long: "所选文本过长，请分段处理（稿件建议最多 4000 字，公式分析最多 2000 字）",
   selection_changed: "所选文本已变化，请重新选择后再生成建议",
+  quality_version_changed: "稿件版本已变化，请刷新后重新生成质量报告",
   empty_manuscript: "当前稿件版本没有可审阅的大纲或草稿",
   invalid_assignee: "负责人必须是这个工作区的成员",
   nothing_to_export: "没有带标题的文献可以导出",

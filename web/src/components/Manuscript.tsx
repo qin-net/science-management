@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ManuscriptLatex } from "@/components/ManuscriptLatex";
 import { ManuscriptRichDoc } from "@/components/ManuscriptRichDoc";
 import { MockReview } from "@/components/MockReview";
+import { QualityReport } from "@/components/QualityReport";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
 import type { BlocksPage, PapersPage } from "@/lib/types";
@@ -575,6 +576,12 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
       </>}
       <ManuscriptLatex projectId={projectId} questionId={questionId}
         canWrite={canWrite} hasDraft={Boolean(latest)} onSaved={items.reload} />
+      <QualityReport
+        key={`quality-${latest?.version_no ?? "none"}`}
+        projectId={projectId}
+        manuscriptId={latest?.manuscript_id ?? ""}
+        version={latest?.version_no ?? null}
+      />
       <MockReview key={`mock-review-${current ?? "none"}`} base={base} version={current ?? null} />
       <div className="row">
         {canWrite && <button type="button" onClick={() => setEditing({ version: latest ?? null })}>{latest ? "修订当前稿件" : "新建稿件"}</button>}

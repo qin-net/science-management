@@ -913,12 +913,55 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                             "experiment_ids": [],
                             "dataset_ids": [],
                         },
+
+    elif mode == "quality":
+        def quality_claim(
+            category: str,
+            severity: str,
+            reason: str,
+            quote: str,
+        ) -> dict:
+            return {
+                "category": category,
+                "severity": severity,
+                "reason": reason,
+                "suggested_fix": "改写这一句并补上缺失的前提。",
+                "evidence": {
+                    "section_id": "draft",
+                    "section_title": "草稿",
+                    "quote": quote,
+                },
+            }
+
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "claims": [
+                        quality_claim(
+                            "logic",
+                            "high",
+                            "这一结论依赖未说明的前提。",
+                            "Seed claim with details.",
+                        ),
+                        quality_claim(
+                            "innovation",
+                            "medium",
+                            "创新点与已有工作的差异没有写清楚。",
+                            "Seed claim with details.",
+                        ),
+                        quality_claim(
+                            "logic",
+                            "high",
+                            "这条意见引用了不存在的原文。",
+                            "This sentence is not in the manuscript.",
+                        ),
                     ]
                 }
             )
         )
     elif mode == "meeting_diagnose_empty":
         model.default = message_reply(text=json.dumps({"findings": []}))
+
     elif mode in ("mock_review", "mock_review_bad"):
         if mode == "mock_review_bad":
             model.default = message_reply(text="{not json")
