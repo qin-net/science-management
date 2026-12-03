@@ -111,6 +111,17 @@ class Settings(BaseSettings):
     notebook_runner_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
     jupyterhub_url: str = ""
 
+    # Browser Worker (specs/browser-worker.md). Playwright is imported lazily; if it is not
+    # installed the tool answers 503 instead of pretending a page was read.
+    browser_user_per_minute: int = Field(default=10, gt=0)
+    browser_timeout_seconds: float = Field(default=15.0, gt=0, le=30)
+    browser_max_redirects: int = Field(default=5, ge=0, le=10)
+    browser_max_text_chars: int = Field(default=20_000, gt=0, le=100_000)
+    browser_screenshot_max_bytes: int = Field(default=2 * 1024 * 1024, gt=0)
+    browser_download_max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    # Comma-separated allowlist; empty means any public host that passes the SSRF rules.
+    browser_allowed_domains: str = ""
+
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.
     anthropic_api_key: str = ""

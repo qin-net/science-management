@@ -1,5 +1,7 @@
 /** Every failure reaches the UI as an ApiFailure carrying the server's code and request ID. */
 
+import type { BrowserFetch, BrowserImportResult } from "@/lib/types";
+
 const MESSAGES: Record<string, string> = {
   not_authenticated: "请先登录",
   session_expired: "登录已过期，请重新登录",
@@ -223,6 +225,18 @@ const MESSAGES: Record<string, string> = {
   parser_crashed: "解析进程异常退出",
   parser_empty_output: "解析器没有产出有效内容",
   parser_bad_output: "解析器产出的数据不合法",
+  browser_url_invalid: "网址格式不正确，请输入完整的 http 或 https 地址。",
+  browser_scheme_blocked: "只允许读取 http 或 https 网页。",
+  browser_host_blocked: "该网址指向内网、本机或云元数据地址，已阻止访问。",
+  browser_domain_not_allowed: "该域名不在允许读取的范围内。",
+  browser_timeout: "读取网页超时，本次未取得内容。这不代表没有相关研究。",
+  browser_blocked: "网页访问被安全策略阻止，本次未取得内容。",
+  browser_parse_error: "网页内容无法解析，本次未取得内容。",
+  browser_unavailable: "服务器暂未部署浏览器组件（Playwright），无法读取网页。",
+  browser_rate_limited: "读取网页太频繁，请稍后再试。",
+  browser_download_not_staged: "这个下载不在待导入状态，可能已导入或被拒绝。",
+  browser_artifact_missing: "网页截图或下载文件已不可用。",
+  browser_failed: "浏览器读取失败，本次未取得内容。",
   worker_lost: "Worker 在解析中途停止",
   worker_error: "Worker 内部错误",
   submission_comment_limit: "一套投稿目标最多登记 200 条审稿意见，请先整理已有意见",
@@ -326,4 +340,23 @@ export async function fetchFile(path: string): Promise<{ blob: Blob; headers: He
     throw await failureFrom(response);
   }
   return { blob: await response.blob(), headers: response.headers };
+}
+
+export function readWebPage(
+  projectId: string,
+  url: string,
+  options: { timeout_seconds?: number; max_redirects?: number } = {},
+): Promise<BrowserFetch> {
+  return sendJson(`/projects/${projectId}/browser-fetches`, "POST", { url, ...options });
+}
+
+export function importWebDownload(
+  projectId: string,
+  fetchId: string,
+  downloadId: string,
+): Promise<BrowserImportResult> {
+  return sendJson(
+    `/projects/${projectId}/browser-fetches/${fetchId}/downloads/${downloadId}/import`,
+    "POST",
+  );
 }

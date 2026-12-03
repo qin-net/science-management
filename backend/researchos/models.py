@@ -2886,3 +2886,75 @@ NOTIFICATION_EVENT_TYPES = (
 )
 NOTIFICATION_CHANNELS = ("inapp", "email")
 NOTIFICATION_STATUSES = ("pending", "sent", "failed", "suppressed", "read")
+
+
+
+class BrowserFetch(Base):
+    """One bounded browser read. A failed row is explicit "no content", not "no research"."""
+
+    __tablename__ = "browser_fetches"
+    __table_args__ = (
+        CheckConstraint("status in ('succeeded','failed')", name="ck_browser_fetch_status"),
+        CheckConstraint(
+            "char_length(requested_url) between 1 and 2048", name="ck_browser_fetch_requested_url"
+        ),
+        CheckConstraint(
+            "char_length(final_url) <= 2048", name="ck_browser_fetch_final_url"
+        ),
+        CheckConstraint("char_length(title) <= 500", name="ck_browser_fetch_title"),
+        CheckConstraint("char_length(text) <= 100000", name="ck_browser_fetch_text"),
+        Index("ix_browser_fetches_project_created", "project_id", "created_at", "id"),
+        Index("ix_browser_fetches_user_created", "created_by", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    requested_url: Mapped[str] = mapped_column(String(2048))
+    final_url: Mapped[str | None] = mapped_column(String(2048))
+    title: Mapped[str | None] = mapped_column(String(500))
+    text: Mapped[str | None] = mapped_column(Text)
+    text_truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16))
+    error_code: Mapped[str | None] = mapped_column(String(48))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class BrowserArtifact(Base):
+    """A screenshot or a staged download bound to its project and fetch."""
+
+    __tablename__ = "browser_artifacts"
+    __table_args__ = (
+        CheckConstraint("kind in ('screenshot','download')", name="ck_browser_artifact_kind"),
+        CheckConstraint("size_bytes between 1 and 10485760", name="ck_browser_artifact_size"),
+        CheckConstraint(
+            "char_length(storage_key) between 1 and 512", name="ck_browser_artifact_key"
+        ),
+        CheckConstraint(
+            "(kind = 'screenshot' AND import_status IS NULL) OR "
+            "(kind = 'download' AND import_status IN ('staged','imported','rejected'))",
+            name="ck_browser_artifact_import_status",
+        ),
+        Index("ix_browser_artifacts_fetch", "fetch_id", "created_at", "id"),
+        Index("ix_browser_artifacts_project", "project_id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    fetch_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("browser_fetches.id", ondelete="CASCADE")
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    kind: Mapped[str] = mapped_column(String(16))
+    filename: Mapped[str | None] = mapped_column(String(255))
+    media_type: Mapped[str] = mapped_column(String(128))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    storage_key: Mapped[str] = mapped_column(String(512))
+    import_status: Mapped[str | None] = mapped_column(String(16))
+    paper_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("papers.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = timestamp()

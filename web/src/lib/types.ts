@@ -3321,3 +3321,51 @@ export type NotificationPreferences = {
   unsubscribed: boolean;
   updated_at: string | null;
 };
+
+
+export type BrowserArtifact = {
+  id: string;
+  kind: "screenshot" | "download";
+  filename: string | null;
+  media_type: string;
+  size_bytes: number;
+  sha256: string;
+  import_status: "staged" | "imported" | "rejected" | null;
+  paper_id: string | null;
+  created_at: string;
+};
+
+export type BrowserSource = {
+  kind: "web_page";
+  fetch_id: string;
+  project_id: string;
+  url: string;
+  final_url: string | null;
+  title: string | null;
+  fetched_at: string;
+};
+
+export type BrowserFetch = {
+  id: string;
+  project_id: string;
+  requested_url: string;
+  final_url: string | null;
+  title: string | null;
+  text: string | null;
+  text_truncated: boolean;
+  status: "succeeded" | "failed";
+  error_code: string | null;
+  error_message: string | null;
+  fetched_at: string;
+  created_at: string;
+  source: BrowserSource;
+  screenshot: BrowserArtifact | null;
+  downloads: BrowserArtifact[];
+};
+
+export type BrowserImportResult = {
+  fetch_id: string;
+  download_id: string;
+  import_status: "imported";
+  paper_id: string;
+};

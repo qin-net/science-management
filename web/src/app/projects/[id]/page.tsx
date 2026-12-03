@@ -7,6 +7,7 @@ import { type ChangeEvent, type FormEvent, useState } from "react";
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
 import { BrainGraphPanel } from "@/components/BrainGraph";
+import { BrowserWorkerPanel } from "@/components/BrowserWorkerPanel";
 import { ConflictsPanel } from "@/components/ConflictsPanel";
 import { DebatePanel } from "@/components/DebatePanel";
 import { BrainStarMap } from "@/components/BrainStarMap";
@@ -545,6 +546,11 @@ export default function ProjectPage() {
                   project={project.data}
                   canWrite={canWrite}
                   onPapersChanged={() => setNotesRefresh((value) => value + 1)}
+                />
+                <BrowserWorkerPanel
+                  key={`browser:${project.data.id}`}
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
                 />
                 <RadarPanel
                   key={`radar:${project.data.id}`}

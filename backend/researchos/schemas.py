@@ -4352,3 +4352,71 @@ class NotificationPreferencesOut(BaseModel):
     event_opt_outs: list[str]
     unsubscribed: bool
     updated_at: datetime | None
+
+
+
+class BrowserReadRequest(Strict):
+    url: str = Field(min_length=1, max_length=2048)
+    timeout_seconds: float | None = Field(default=None, gt=0, le=30)
+    max_redirects: int | None = Field(default=None, ge=0, le=10, strict=True)
+
+    @field_validator("url")
+    @classmethod
+    def valid_url_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("url cannot be blank")
+        if any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
+            raise ValueError("url cannot contain control characters")
+        return value
+
+
+class BrowserSourceOut(BaseModel):
+    """The source object a browser result can be cited against."""
+
+    kind: Literal["web_page"] = "web_page"
+    fetch_id: uuid.UUID
+    project_id: uuid.UUID
+    url: str
+    final_url: str | None
+    title: str | None
+    fetched_at: datetime
+
+
+class BrowserArtifactOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: Literal["screenshot", "download"]
+    filename: str | None
+    media_type: str
+    size_bytes: int
+    sha256: str
+    import_status: Literal["staged", "imported", "rejected"] | None
+    paper_id: uuid.UUID | None
+    created_at: datetime
+
+
+class BrowserFetchOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    requested_url: str
+    final_url: str | None
+    title: str | None
+    text: str | None
+    text_truncated: bool
+    status: Literal["succeeded", "failed"]
+    error_code: str | None
+    error_message: str | None
+    fetched_at: datetime
+    created_at: datetime
+    source: BrowserSourceOut
+    screenshot: BrowserArtifactOut | None = None
+    downloads: list[BrowserArtifactOut] = Field(default_factory=list)
+
+
+class BrowserImportOut(BaseModel):
+    fetch_id: uuid.UUID
+    download_id: uuid.UUID
+    import_status: Literal["imported"]
+    paper_id: uuid.UUID
