@@ -1522,6 +1522,7 @@ class MeetingAdvisorTurn(Base):
     dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
     model: Mapped[str | None] = mapped_column(String(64))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
 
 OUTCOME_STAGES = (
     "draft",
