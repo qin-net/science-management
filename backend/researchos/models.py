@@ -1238,3 +1238,43 @@ class ExperimentArtifact(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
     content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
+class ExperimentProtocol(Base):
+    __tablename__ = "experiment_protocols"
+    __table_args__ = (
+        UniqueConstraint("project_id", "name", name="uq_experiment_protocol_name"),
+        CheckConstraint("latest_version >= 1", name="ck_experiment_protocol_version"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    latest_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ExperimentProtocolVersion(Base):
+    __tablename__ = "experiment_protocol_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "protocol_id", "version_no", name="uq_experiment_protocol_version_no"
+        ),
+        CheckConstraint("version_no >= 1", name="ck_experiment_protocol_version_no"),
+        Index(
+            "ix_experiment_protocol_versions_protocol",
+            "protocol_id",
+            "version_no",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    protocol_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment_protocols.id", ondelete="CASCADE")
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    content: Mapped[dict] = mapped_column(JSONB)

@@ -16,6 +16,7 @@ import { LiteratureSearch } from "@/components/LiteratureSearch";
 import { MultiRoundSearch } from "@/components/MultiRoundSearch";
 import { MultiSummaryPanel } from "@/components/MultiSummaryPanel";
 import { Notes } from "@/components/Notes";
+import { ExperimentProtocols } from "@/components/ExperimentProtocols";
 import { ExperimentRuns } from "@/components/ExperimentRuns";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
@@ -597,6 +598,11 @@ export default function ProjectPage() {
               </div>
             </div>
             <IdeaGalaxy key={`galaxy:${project.data.id}`} projectId={project.data.id} />
+            <ExperimentProtocols
+              key={`protocols:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
             <ExperimentRuns
               key={`experiment:${project.data.id}`}
               projectId={project.data.id}

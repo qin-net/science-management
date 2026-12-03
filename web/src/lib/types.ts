@@ -1490,3 +1490,137 @@ export type LabReport = {
   model: string | null;
   usage: { input_tokens: number | null; output_tokens: number | null } | null;
 };
+
+export type ProtocolTemplateId = "accuracy" | "macro_f1" | "mse" | "mae" | "r2";
+
+export type ProtocolUnknownSection =
+  | "objective"
+  | "hypothesis"
+  | "independent_variables"
+  | "dependent_variables"
+  | "controls"
+  | "dataset"
+  | "metrics"
+  | "statistical_method"
+  | "seeds"
+  | "compute_resources"
+  | "stopping_conditions"
+  | "ablation_plan";
+
+export type ProtocolMetricSpec = {
+  name: string;
+  definition: string;
+  direction: "higher_is_better" | "lower_is_better";
+};
+
+export type ProtocolAblationSpec = {
+  name: string;
+  change: string;
+  expected_effect: string;
+};
+
+export type ProtocolDatasetContent = {
+  name: string;
+  split_protocol: string;
+  split: {
+    method: "random" | "stratified" | "temporal";
+    future_free: boolean;
+    ratios: { train: number; validation: number; test: number };
+  };
+};
+
+export type ProtocolTrainingConfig = {
+  optimizer: "sgd" | "adam" | "adamw" | "rmsprop";
+  epochs: number;
+  batch_size: number;
+  seed: number;
+  hyperparameters: {
+    name: string;
+    minimum: number;
+    maximum: number;
+    step?: number | null;
+  }[];
+};
+
+export type ExperimentProtocolContent = {
+  objective: string;
+  hypothesis: string;
+  independent_variables: string[];
+  dependent_variables: string[];
+  controls: string[];
+  dataset: ProtocolDatasetContent | null;
+  metrics: ProtocolMetricSpec[];
+  statistical_method: string;
+  seeds: number[];
+  compute_resources: string;
+  stopping_conditions: string[];
+  ablation_plan: ProtocolAblationSpec[];
+  unknowns: ProtocolUnknownSection[];
+  evaluation_template_id: ProtocolTemplateId;
+  config: ProtocolTrainingConfig;
+};
+
+export type ExperimentProtocolVersion = {
+  id: string;
+  version_no: number;
+  created_by: string;
+  created_at: string;
+  content: ExperimentProtocolContent;
+};
+
+export type ExperimentProtocolSummary = {
+  id: string;
+  project_id: string;
+  name: string;
+  latest_version: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ExperimentProtocolsPage = {
+  items: ExperimentProtocolSummary[];
+  total: number;
+  offset: number;
+  limit: number;
+};
+
+export type ExperimentProtocol = ExperimentProtocolSummary & {
+  versions: ExperimentProtocolVersion[];
+  versions_truncated: boolean;
+};
+
+export type ProtocolEvaluationMetric = {
+  name: string;
+  label: string;
+  value: number | null;
+  unit: string;
+};
+
+export type ProtocolEvaluation = {
+  template_id: ProtocolTemplateId;
+  template_version: string;
+  definition: string;
+  metrics: ProtocolEvaluationMetric[];
+  result_template: {
+    columns: { key: string; label: string; unit: string }[];
+    aggregation: string;
+    unit: string;
+  };
+  note: string | null;
+  template_check: boolean;
+  persisted: boolean;
+};
+
+export type EvaluationTemplate = {
+  id: ProtocolTemplateId;
+  version: string;
+  label: string;
+  kind: "classification" | "regression";
+  definition: string;
+  result_template: {
+    columns: { key: string; label: string; unit: string }[];
+    aggregation: string;
+    unit: string;
+  };
+};

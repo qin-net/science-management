@@ -59,6 +59,7 @@
 | [036-p2-experiment-metrics.md](./036-p2-experiment-metrics.md) | P2.3：外部实验指标与两次对比 |
 | [experiment-statistics.md](./experiment-statistics.md) | P2：实验指标的 Welch/Mann–Whitney 统计检验（LAB-13 续） |
 | [experiment-progress.md](./experiment-progress.md) | HOME-05：活跃项目的实验运行进度聚合与首页监控面板 |
+| [experiment-protocols.md](./experiment-protocols.md) | P2：版本化结构化实验协议、训练配置与固定样例评价模板（LAB-04、LAB-05） |
 | [037-p1-literature-agent-two-tools.md](./037-p1-literature-agent-two-tools.md) | P1.2：文献 Agent 的本地 PDF 与公开搜索 |
 | [038-p1-analysis-history.md](./038-p1-analysis-history.md) | P1.2：项目页分析历史分页与状态反馈 |
 | [039-p0-project-materials.md](./039-p0-project-materials.md) | P0：项目资料关联视图 |

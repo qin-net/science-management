@@ -1949,3 +1949,174 @@ class TimeMachineSnapshot(BaseModel):
     as_of: datetime
     items: list[SnapshotVersion]
     unavailable: list[SnapshotUnavailable]
+
+
+# --- Structured experiment protocols and fixed evaluation templates (LAB-04, LAB-05) -----------
+
+ProtocolOptimizer = Literal["sgd", "adam", "adamw", "rmsprop"]
+ProtocolTemplateId = Literal["accuracy", "macro_f1", "mse", "mae", "r2"]
+ProtocolUnknownSection = Literal[
+    "objective",
+    "hypothesis",
+    "independent_variables",
+    "dependent_variables",
+    "controls",
+    "dataset",
+    "metrics",
+    "statistical_method",
+    "seeds",
+    "compute_resources",
+    "stopping_conditions",
+    "ablation_plan",
+]
+
+
+class ProtocolSplitRatios(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    train: float = Field(ge=0, le=100, allow_inf_nan=False)
+    validation: float = Field(ge=0, le=100, allow_inf_nan=False)
+    test: float = Field(ge=0, le=100, allow_inf_nan=False)
+
+
+class ProtocolDatasetSplit(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    method: Literal["random", "stratified", "temporal"]
+    future_free: bool
+    ratios: ProtocolSplitRatios
+
+
+class ProtocolDataset(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(default="", max_length=300)
+    split_protocol: str = Field(default="", max_length=2000)
+    split: ProtocolDatasetSplit
+
+
+class ProtocolMetric(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(default="", max_length=80)
+    definition: str = Field(default="", max_length=1000)
+    direction: Literal["higher_is_better", "lower_is_better"]
+
+
+class ProtocolAblation(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(default="", max_length=120)
+    change: str = Field(default="", max_length=1000)
+    expected_effect: str = Field(default="", max_length=1000)
+
+
+class ProtocolHyperparameter(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(default="", max_length=80)
+    minimum: float = Field(allow_inf_nan=False, ge=-1e100, le=1e100)
+    maximum: float = Field(allow_inf_nan=False, ge=-1e100, le=1e100)
+    step: float | None = Field(default=None, gt=0, allow_inf_nan=False, le=1e100)
+
+
+class ProtocolTrainingConfig(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    optimizer: ProtocolOptimizer
+    epochs: int = Field(ge=1, le=100000)
+    batch_size: int = Field(ge=1, le=1000000)
+    seed: int = Field(ge=0, le=2147483647)
+    hyperparameters: list[ProtocolHyperparameter] = Field(default_factory=list, max_length=50)
+
+
+class ProtocolContent(Strict):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    objective: str = Field(default="", max_length=2000)
+    hypothesis: str = Field(default="", max_length=2000)
+    independent_variables: list[str] = Field(default_factory=list, max_length=30)
+    dependent_variables: list[str] = Field(default_factory=list, max_length=30)
+    controls: list[str] = Field(default_factory=list, max_length=30)
+    dataset: ProtocolDataset | None = None
+    metrics: list[ProtocolMetric] = Field(default_factory=list, max_length=30)
+    statistical_method: str = Field(default="", max_length=1000)
+    seeds: list[int] = Field(default_factory=list, max_length=20)
+    compute_resources: str = Field(default="", max_length=1000)
+    stopping_conditions: list[str] = Field(default_factory=list, max_length=20)
+    ablation_plan: list[ProtocolAblation] = Field(default_factory=list, max_length=30)
+    unknowns: list[ProtocolUnknownSection] = Field(default_factory=list, max_length=12)
+    evaluation_template_id: ProtocolTemplateId
+    config: ProtocolTrainingConfig
+
+
+class ProtocolCreate(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    content: ProtocolContent
+
+
+class ProtocolVersionCreate(Strict):
+    expected_version: int = Field(ge=1)
+    content: ProtocolContent
+
+
+class ProtocolSummaryOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    name: str
+    latest_version: int
+    created_by: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProtocolsPage(BaseModel):
+    items: list[ProtocolSummaryOut]
+    total: int
+    offset: int
+    limit: int
+
+
+class ProtocolVersionOut(BaseModel):
+    id: uuid.UUID
+    version_no: int
+    created_by: uuid.UUID
+    created_at: datetime
+    content: dict
+
+
+class ProtocolOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    name: str
+    latest_version: int
+    created_by: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    versions: list[ProtocolVersionOut]
+    versions_truncated: bool
+
+
+class ProtocolEvaluationRequest(Strict):
+    template_id: ProtocolTemplateId
+    y_true: list[float]
+    y_pred: list[float]
+
+
+class ProtocolEvaluationMetricOut(BaseModel):
+    name: str
+    label: str
+    value: float | None
+    unit: str
+
+
+class ProtocolEvaluationOut(BaseModel):
+    template_id: str
+    template_version: str
+    definition: str
+    metrics: list[ProtocolEvaluationMetricOut]
+    result_template: dict
+    note: str | None = None
+    template_check: bool
+    persisted: bool
+
+
+class ProtocolTemplateOut(BaseModel):
+    id: str
+    version: str
+    label: str
+    kind: str
+    definition: str
+    result_template: dict
