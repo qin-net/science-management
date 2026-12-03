@@ -35,4 +35,6 @@ export const EVENT_LABELS: Record<string, string> = {
   "outcome.created": "登记论文成果",
   "outcome.updated": "修改论文成果",
   "outcome.transitioned": "论文成果状态变更",
+  "experiment_flow_version_saved": "保存实验流程版本",
+  "experiment_flow_run_submitted": "提交实验流程运行",
 };

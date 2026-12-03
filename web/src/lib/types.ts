@@ -2827,3 +2827,122 @@ export type CodeAssistResult = {
   model: string | null;
   usage: { input_tokens: number | null; output_tokens: number | null } | null;
 };
+
+/** LAB-18/19/20/22: experiment flow DAG versions, compiled runs and the digital twin. */
+export type FlowNodeType = "dataset" | "preprocess" | "train" | "evaluate" | "statistics" | "chart";
+
+export type FlowPort = { name: string; data_type: string };
+
+export type FlowNodeSpec = {
+  node_key: string;
+  node_type: FlowNodeType;
+  label: string;
+  params: Record<string, string | number | boolean>;
+  input_ports: FlowPort[];
+  output_ports: FlowPort[];
+  position: { x: number; y: number };
+};
+
+export type FlowEdgeSpec = {
+  source_node_key: string;
+  source_port: string;
+  target_node_key: string;
+  target_port: string;
+};
+
+export type FlowIssue = {
+  code: string;
+  message: string;
+  node_key?: string | null;
+  field?: string | null;
+};
+
+export type FlowValidation = {
+  valid: boolean;
+  checksum: string;
+  errors: FlowIssue[];
+  created_at: string;
+};
+
+export type FlowVersionSummary = {
+  id: string;
+  version: number;
+  title: string;
+  checksum: string;
+  created_at: string;
+  node_count: number;
+  edge_count: number;
+  valid: boolean;
+};
+
+export type FlowVersionDetail = FlowVersionSummary & {
+  nodes: FlowNodeSpec[];
+  edges: FlowEdgeSpec[];
+  validation: FlowValidation | null;
+};
+
+export type FlowRunStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "unavailable";
+
+export type FlowRunNodeStatus =
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "blocked"
+  | "skipped"
+  | "cancelled"
+  | "not_executed";
+
+export type FlowRunner = { status: "available" | "unavailable"; code: string; message: string | null };
+
+export type FlowRef = { id: string; version: number; title: string; checksum: string };
+
+export type FlowRunSummary = {
+  id: string;
+  mode: "manual" | "auto_loop";
+  status: FlowRunStatus;
+  attempt: number;
+  max_attempts: number;
+  runner: FlowRunner;
+  failure_reason: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  flow_version: FlowRef;
+};
+
+export type FlowRunNode = {
+  node_key: string;
+  node_type: FlowNodeType;
+  label: string;
+  params: Record<string, string | number | boolean>;
+  input_ports: FlowPort[];
+  output_ports: FlowPort[];
+  position: { x: number; y: number };
+  status: FlowRunNodeStatus;
+  attempt: number;
+  inputs: Record<string, unknown>;
+  outputs: Record<string, unknown>;
+  resources: Record<string, unknown>;
+  duration_ms: number | null;
+  failure_reason: string | null;
+  updated_at: string;
+  evidence_ids: string[];
+};
+
+export type FlowRunDetail = FlowRunSummary & {
+  project_id: string;
+  budget_seconds: number;
+  nodes: FlowRunNode[];
+  edges: FlowEdgeSpec[];
+  compiled_job: Record<string, unknown>;
+  loop: Record<string, unknown>;
+};
+
+export type FlowRunPage = { items: FlowRunSummary[]; has_more: boolean };

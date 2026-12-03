@@ -17,6 +17,7 @@ import { ExperimentMemoryPanel } from "@/components/ExperimentMemory";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
 import { LabNotebook } from "@/components/LabNotebook";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
+import { LabFlowPanel } from "@/components/LabFlowPanel";
 import { LiteratureComparison } from "@/components/LiteratureComparison";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
@@ -652,6 +653,11 @@ export default function ProjectPage() {
             />
             <LabAutoml
               key={`lab-automl:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <LabFlowPanel
+              key={`lab-flow:${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />

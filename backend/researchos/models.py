@@ -2120,3 +2120,260 @@ class LabBudgetAlert(Base):
     ratio: Mapped[float] = mapped_column(Float)
     threshold: Mapped[float] = mapped_column(Float)
     message: Mapped[str] = mapped_column(Text)
+
+
+class ExperimentFlowVersion(Base):
+    __tablename__ = "experiment_flow_versions"
+    __table_args__ = (
+        UniqueConstraint("project_id", "version", name="uq_experiment_flow_version"),
+        CheckConstraint("version >= 1", name="ck_experiment_flow_version_number"),
+        CheckConstraint(
+            "char_length(title) between 1 and 200",
+            name="ck_experiment_flow_version_title",
+        ),
+        CheckConstraint(
+            "node_count between 1 and 30", name="ck_experiment_flow_version_nodes"
+        ),
+        CheckConstraint(
+            "edge_count between 0 and 60", name="ck_experiment_flow_version_edges"
+        ),
+        Index(
+            "ix_experiment_flow_versions_project_version",
+            "project_id",
+            "version",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    version: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(200))
+    checksum: Mapped[str] = mapped_column(String(64))
+    node_count: Mapped[int] = mapped_column(Integer)
+    edge_count: Mapped[int] = mapped_column(Integer)
+
+
+class ExperimentFlowNode(Base):
+    __tablename__ = "experiment_flow_nodes"
+    __table_args__ = (
+        UniqueConstraint("flow_version_id", "node_key", name="uq_experiment_flow_node_key"),
+        CheckConstraint(
+            "node_type in ('dataset','preprocess','train','evaluate','statistics','chart')",
+            name="ck_experiment_flow_node_type",
+        ),
+        CheckConstraint(
+            "char_length(node_key) between 1 and 64",
+            name="ck_experiment_flow_node_key",
+        ),
+        CheckConstraint(
+            "char_length(label) between 1 and 200", name="ck_experiment_flow_node_label"
+        ),
+        CheckConstraint(
+            "octet_length(params::text) <= 16384", name="ck_experiment_flow_node_params"
+        ),
+        CheckConstraint(
+            "octet_length(input_ports::text) <= 8192",
+            name="ck_experiment_flow_node_inputs",
+        ),
+        CheckConstraint(
+            "octet_length(output_ports::text) <= 8192",
+            name="ck_experiment_flow_node_outputs",
+        ),
+        CheckConstraint(
+            "octet_length(position::text) <= 256", name="ck_experiment_flow_node_position"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    flow_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment_flow_versions.id", ondelete="CASCADE")
+    )
+    node_key: Mapped[str] = mapped_column(String(64))
+    node_type: Mapped[str] = mapped_column(String(16))
+    label: Mapped[str] = mapped_column(String(200))
+    params: Mapped[dict] = mapped_column(JSONB)
+    input_ports: Mapped[list] = mapped_column(JSONB)
+    output_ports: Mapped[list] = mapped_column(JSONB)
+    position: Mapped[dict] = mapped_column(JSONB)
+
+
+class ExperimentFlowEdge(Base):
+    __tablename__ = "experiment_flow_edges"
+    __table_args__ = (
+        UniqueConstraint(
+            "flow_version_id",
+            "source_node_key",
+            "source_port",
+            "target_node_key",
+            "target_port",
+            name="uq_experiment_flow_edge",
+        ),
+        CheckConstraint(
+            "source_node_key <> target_node_key", name="ck_experiment_flow_edge_loop"
+        ),
+        CheckConstraint(
+            "char_length(source_port) between 1 and 40",
+            name="ck_experiment_flow_edge_source_port",
+        ),
+        CheckConstraint(
+            "char_length(target_port) between 1 and 40",
+            name="ck_experiment_flow_edge_target_port",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    flow_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment_flow_versions.id", ondelete="CASCADE")
+    )
+    source_node_key: Mapped[str] = mapped_column(String(64))
+    source_port: Mapped[str] = mapped_column(String(40))
+    target_node_key: Mapped[str] = mapped_column(String(64))
+    target_port: Mapped[str] = mapped_column(String(40))
+
+
+class ExperimentFlowValidation(Base):
+    __tablename__ = "experiment_flow_validations"
+    __table_args__ = (
+        CheckConstraint(
+            "octet_length(errors::text) <= 32768",
+            name="ck_experiment_flow_validation_errors",
+        ),
+        Index(
+            "ix_experiment_flow_validations_version",
+            "flow_version_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    flow_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment_flow_versions.id", ondelete="CASCADE")
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    valid: Mapped[bool] = mapped_column(Boolean)
+    checksum: Mapped[str] = mapped_column(String(64))
+    errors: Mapped[list] = mapped_column(JSONB)
+
+
+class ExperimentFlowRun(Base):
+    __tablename__ = "experiment_flow_runs"
+    __table_args__ = (
+        CheckConstraint("mode in ('manual','auto_loop')", name="ck_experiment_flow_run_mode"),
+        CheckConstraint(
+            "status in ('queued','running','succeeded','failed','cancelled','unavailable')",
+            name="ck_experiment_flow_run_status",
+        ),
+        CheckConstraint(
+            "runner_status in ('available','unavailable')",
+            name="ck_experiment_flow_run_runner",
+        ),
+        CheckConstraint("attempt between 1 and 20", name="ck_experiment_flow_run_attempt"),
+        CheckConstraint(
+            "max_attempts between 1 and 20", name="ck_experiment_flow_run_max_attempts"
+        ),
+        CheckConstraint(
+            "budget_seconds between 60 and 86400",
+            name="ck_experiment_flow_run_budget",
+        ),
+        CheckConstraint(
+            "failure_reason is null or char_length(failure_reason) <= 1000",
+            name="ck_experiment_flow_run_failure",
+        ),
+        CheckConstraint(
+            "octet_length(compiled_job::text) <= 1048576",
+            name="ck_experiment_flow_run_job",
+        ),
+        CheckConstraint(
+            "octet_length(loop::text) <= 32768", name="ck_experiment_flow_run_loop"
+        ),
+        Index(
+            "ix_experiment_flow_runs_project_created",
+            "project_id",
+            "created_at",
+            "id",
+        ),
+        Index(
+            "ix_experiment_flow_runs_version_created",
+            "flow_version_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    flow_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment_flow_versions.id")
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mode: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16))
+    attempt: Mapped[int] = mapped_column(Integer)
+    max_attempts: Mapped[int] = mapped_column(Integer)
+    budget_seconds: Mapped[int] = mapped_column(Integer)
+    runner_status: Mapped[str] = mapped_column(String(16))
+    runner_code: Mapped[str] = mapped_column(String(64))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    compiled_job: Mapped[dict] = mapped_column(JSONB)
+    loop: Mapped[dict] = mapped_column(JSONB)
+
+
+class ExperimentFlowRunNode(Base):
+    __tablename__ = "experiment_flow_run_nodes"
+    __table_args__ = (
+        UniqueConstraint("run_id", "node_key", name="uq_experiment_flow_run_node"),
+        CheckConstraint(
+            "status in ('pending','running','succeeded','failed','blocked','skipped',"
+            "'cancelled','not_executed')",
+            name="ck_experiment_flow_run_node_status",
+        ),
+        CheckConstraint(
+            "node_type in ('dataset','preprocess','train','evaluate','statistics','chart')",
+            name="ck_experiment_flow_run_node_type",
+        ),
+        CheckConstraint(
+            "attempt between 0 and 20", name="ck_experiment_flow_run_node_attempt"
+        ),
+        CheckConstraint(
+            "octet_length(inputs::text) <= 32768",
+            name="ck_experiment_flow_run_node_inputs",
+        ),
+        CheckConstraint(
+            "octet_length(outputs::text) <= 32768",
+            name="ck_experiment_flow_run_node_outputs",
+        ),
+        CheckConstraint(
+            "octet_length(resources::text) <= 8192",
+            name="ck_experiment_flow_run_node_resources",
+        ),
+        CheckConstraint(
+            "duration_ms is null or duration_ms between 0 and 604800000",
+            name="ck_experiment_flow_run_node_duration",
+        ),
+        CheckConstraint(
+            "failure_reason is null or char_length(failure_reason) <= 1000",
+            name="ck_experiment_flow_run_node_failure",
+        ),
+        Index("ix_experiment_flow_run_nodes_run", "run_id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("experiment_flow_runs.id", ondelete="CASCADE")
+    )
+    node_key: Mapped[str] = mapped_column(String(64))
+    node_type: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16))
+    attempt: Mapped[int] = mapped_column(Integer)
+    inputs: Mapped[dict] = mapped_column(JSONB)
+    outputs: Mapped[dict] = mapped_column(JSONB)
+    resources: Mapped[dict] = mapped_column(JSONB)
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = timestamp()

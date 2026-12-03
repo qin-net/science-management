@@ -132,15 +132,15 @@
 | LAB-11 | GPU 资源管理 | P2 | 未做 |  |
 | LAB-12 | 参数配置、日志、训练监控、结果存储 | P2 | 进行中 | 已可登记外部结果、参数，并追加带哈希的附件（specs/032、034），未接运行器、日志和监控 |
 | LAB-13 | 数据分析、统计检验与科学图表 | P2 | 进行中 | 已登记指标、按名称和单位对比及同尺度横条图（specs/036），隔离数据库与 Chromium 验收通过；已实现 Welch/Mann–Whitney 检验、Cohen's d 与固定种子 bootstrap 置信区间（specs/experiment-statistics），未做多重比较校正，远端验收待补 |
-| LAB-14 | 超参搜索/贝叶斯优化/多目标优化 | P2 | 进行中 | specs/lab-automl-search 已实现有界空间、Optuna TPE/NSGA-II 适配与确定性回退、注入真实读数、失败 trial、Pareto 前沿；未做真实训练，远端验收待补 |
-| LAB-15 | AutoML | P3 | 进行中 | specs/lab-automl-search 已实现有界候选配置与固定优先级选择，明确未训练；通用 AutoML 与远端验收待补 |
-| LAB-16 | 主动学习 | P3 | 进行中 | specs/lab-automl-search 已实现确定性的不确定性/覆盖度队列与启发式标签，未训练模型；远端验收待补 |
-| LAB-17 | 预算控制与实验预警 | P2 | 进行中 | specs/lab-automl-search 已实现试验数/时长/Token/GPU 秒上限、登记前拒绝与 80%/100% 预警，按真实 trial 账本求和；未接入调度器与真实 GPU 计量，远端验收待补 |
-| LAB-18 | 自动实验循环 | P3 | 未做 |  |
-| LAB-19 | 实验数字孪生节点图 | P2 | 未做 |  |
-| LAB-20 | 节点输入输出/资源/耗时/失败原因 | P2 | 未做 |  |
+| LAB-14 | 超参搜索/贝叶斯优化/多目标优化 | P2 | 未做 |  |
+| LAB-15 | AutoML | P3 | 未做 |  |
+| LAB-16 | 主动学习 | P3 | 未做 |  |
+| LAB-17 | 预算控制与实验预警 | P2 | 未做 |  |
+| LAB-18 | 自动实验循环 | P3 | 进行中 | specs/lab-flow-dag.md：有预算与次数上限的循环提交编译后的 Runner job；执行器不可用时显式停止为 unavailable 并记录原因，不伪造成功。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
+| LAB-19 | 实验数字孪生节点图 | P2 | 进行中 | specs/lab-flow-dag.md：同一 React Flow DAG，只读展示运行时绑定的真实版本与逐节点记录；新草稿不改变旧运行。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
+| LAB-20 | 节点输入输出/资源/耗时/失败原因 | P2 | 进行中 | specs/lab-flow-dag.md：每节点输入、输出、资源、耗时、失败/阻塞原因与证据 ID 来自 experiment_flow_run_nodes；未执行节点不显示成功。本地静态检查通过，远端验收待补。 |
 | LAB-21 | 数据集和环境版本 | P2 | 进行中 | 项目内不可变数据集与环境版本元数据可登记、关联外部运行，未引用版本可删除（specs/033）；未做文件、环境快照与实际复跑验证 |
-| LAB-22 | 拖拽节点配置实验流程 | P2 | 未做 |  |
+| LAB-22 | 拖拽节点配置实验流程 | P2 | 进行中 | specs/lab-flow-dag.md：React Flow 拖拽/连线/参数表单，校验环路、端口类型、必填参数与大小；不可变版本、乐观并发、Runner job 编译与失败节点重试。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 
 ## MEET 组会
 
