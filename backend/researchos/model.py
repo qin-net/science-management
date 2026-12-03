@@ -218,6 +218,7 @@ def call[Parsed: BaseModel](
     body = {
         "model": settings.model_name,
         "max_tokens": settings.model_max_output_tokens,
+        "stream": False,
         "system": system,
         "messages": [{"role": "user", "content": user_message}],
         "output_config": {"format": {"type": "json_schema", "schema": schema}},

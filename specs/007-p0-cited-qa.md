@@ -135,7 +135,7 @@
 
 ### 3.3 上游请求
 
-`POST {base}/v1/messages`，头 `x-api-key`、`anthropic-version: 2023-06-01`、`content-type: application/json`。请求体含 `model`、`max_tokens`、`system`、一条 `user` 消息，以及 `output_config.format = {type: "json_schema", schema: …}`，schema 的对象都带 `additionalProperties: false`，不使用 `minimum`、`maxLength` 等官方不支持的关键字。不使用 `tool_choice` 强制工具（部分新模型不支持）。结果取响应里第一个 `text` 块并解析为 JSON。
+`POST {base}/v1/messages`，头 `x-api-key`、`anthropic-version: 2023-06-01`、`content-type: application/json`。请求体显式设置 `stream: false`，并含 `model`、`max_tokens`、`system`、一条 `user` 消息，以及 `output_config.format = {type: "json_schema", schema: …}`，schema 的对象都带 `additionalProperties: false`，不使用 `minimum`、`maxLength` 等官方不支持的关键字。不使用 `tool_choice` 强制工具（部分新模型不支持）。结果取响应里第一个 `text` 块并解析为 JSON。
 
 ### 3.4 事件
 
@@ -285,3 +285,9 @@
 Y5：从一份真实 PDF 提问，在另一标签页上传并解析新版本，再点击旧回答中的出处。阅读器必须显示旧版本并选中旧原文。Y6：未知版本、失效原文块均明确提示。复用已有版本和块接口，无数据库迁移，无外部调用变化。
 
 2026-12-01 开发机验收：`backend/.venv/bin/python scripts/e2e.py ask.spec.ts --workers=1` 共 7 passed（39.8 秒）；同日联跑中批注 5 项全部通过。Y5 在第二个标签页上传真实 PDF 并完成解析后，旧回答仍打开 v1 并选中原文；Y6 验证不存在的版本与文本块分别显示明确提示。问答回复来自测试模型，上传、解析、版本列表、权限接口、原文块和 Chromium 均走真实应用。
+
+### 新兼容网关的非流式请求
+
+适配器消费一个完整的 JSON 响应。在新接入的 Anthropic 兼容网关上，省略 `stream` 的合成请求未通过解析；显式传 `stream: false` 时，同一请求和 schema 返回完整 JSON。统一声明非流式模式，沿用原有请求预算、正文解析和错误映射。Q5 复核请求体，在线验收只提交合成输入。连接信息和密钥由部署配置提供。
+
+2026-12-03 使用新开发机上的私有配置实测。应用适配器收到 HTTP 200，并按 schema 校验了合成 JSON 响应。Q5 请求契约测试通过。另外，`POST /v1/embeddings` 的 `bge-m3` 合成输入返回 1024 维有限数值，属于接口验收。
