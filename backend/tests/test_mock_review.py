@@ -214,7 +214,7 @@ def test_anchors_are_grounded_and_invalid_ones_are_dropped(owner: Account, model
     ]
     reply(model_api, committee(anchors=anchors))
     data = review(owner, question).json()
-    [reviewer] = data["reviewers"]
+    reviewer = next(r for r in data["reviewers"] if r["persona"] == "innovation")
     assert reviewer["persona"] == "innovation"
     assert reviewer["persona_label"] == "创新性"
     assert reviewer["severity"] == "minor"

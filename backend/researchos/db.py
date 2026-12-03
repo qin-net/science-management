@@ -15,7 +15,11 @@ def get_engine() -> Engine:
     url = get_settings().database_url
     if not url:
         raise ApiError(503, "database_not_configured", "DATABASE_URL is not set; see .env.example")
-    return create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 5, "options": "-c timezone=UTC"},
+    )
 
 
 def session_factory() -> sessionmaker[Session]:

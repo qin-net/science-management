@@ -224,7 +224,7 @@ def list_events(
         base = base & ResearchEvent.event_type.startswith(kind, autoescape=True)
     if actor_id is not None:
         base = base & (ResearchEvent.actor_id == actor_id)
-    if cursor is not None:
+    if cursor:
         at, ident = _decode_cursor(cursor)
         base = base & or_(
             ResearchEvent.created_at > at,
