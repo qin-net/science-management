@@ -247,9 +247,12 @@ def latest_files(
             )
             .where(CodeFileVersion.project_id == project_id)
             .order_by(CodeFileVersion.path)
-            .limit(limit + 1)
         )
     )
+    # The database collation may order case/underscore differently across deployments; the
+    # API contract is Python's code-point order so the tree is stable everywhere. The file
+    # cap is small (MAX_FILES), so sorting in memory cannot grow unbounded.
+    rows.sort(key=lambda row: row.path)
     return rows[:limit], len(rows) > limit
 
 

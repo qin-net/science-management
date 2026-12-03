@@ -1,5 +1,6 @@
 """Engine and session management."""
 
+import os
 from collections.abc import Iterator
 from functools import lru_cache
 
@@ -18,7 +19,12 @@ def get_engine() -> Engine:
     return create_engine(
         url,
         pool_pre_ping=True,
-        connect_args={"connect_timeout": 5, "options": "-c timezone=UTC"},
+        connect_args={
+            "connect_timeout": 5,
+            # Some bundled PostgreSQL builds ship without full tzdata and only accept GMT.
+            # The override is for local test servers; deployments keep UTC.
+            "options": os.environ.get("RESEARCHOS_PG_OPTIONS", "-c timezone=UTC"),
+        },
     )
 
 
