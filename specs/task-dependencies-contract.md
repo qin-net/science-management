@@ -30,4 +30,4 @@
 
 协调复验在交接提交 `3e53be5` 上发现 React Flow 13 的节点变化回调返回可迭代的 `NodeChangeset`。修复节点选择处理后，本地 `npm --prefix web run typecheck` 和 `npm --prefix web run build` 均通过。
 
-远端候选 `1d71f7c` 在独立 PostgreSQL/pgvector 运行 64 项后端用例，覆盖里程碑、任务前置、看板、首页和迁移漂移。测试库执行降至 0036、升级到 head 与 `alembic check` 均通过。维护窗口退出码 0，暂停的应用容器已恢复。Chromium 交互仍待验收。
+远端候选 `1d71f7c` 在独立 PostgreSQL/pgvector 运行 64 项后端用例，覆盖里程碑、任务前置、看板、首页和迁移漂移。测试库执行降至 0036、升级到 head 与 `alembic check` 均通过。候选 `01ae248` 的生产构建及 Chromium G1/G2 验证任务边、前置状态、里程碑历史和首页链接。两个维护窗口结束后均核对暂停的容器恢复。

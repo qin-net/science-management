@@ -227,6 +227,7 @@ test("personal reading marks update only the dashboard reading count", async ({ 
   const paper = page.getByTestId("paper-row");
   await expect(paper.getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
   await paper.getByRole("link").click();
+  await page.waitForURL(/\/projects\/[^/]+\/papers\/[^/]+$/);
   const reader = page.url();
   const mark = page.getByTestId("paper-reading-mark");
   await mark.getByRole("button", { name: "标记读过" }).click();

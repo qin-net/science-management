@@ -288,17 +288,13 @@ evidence = "specs/analysis-eval-contract.md"
 
 [[node]]
 id = "home.task-progress"
-title = "从现有任务数据聚合驾驶舱项目进度"
-status = "queued"
-kind = "impl"
+title = "已验收的首页任务进度与风险统计"
+status = "baseline"
+kind = "baseline"
 depends_on = ["home.metrics-contract"]
 requirements = ["HOME-01"]
-priority = 0
-touches = ["backend/researchos/api/overview.py", "backend/researchos/schemas.py", "backend/tests/test_overview.py", "specs/home-metrics-contract.md", "web/e2e/overview.spec.ts", "web/src/app/page.tsx", "web/src/components/Overview.module.css", "web/src/components/Overview.tsx", "web/src/lib/types.ts"]
-resources = ["pytest:shared-postgres"]
-needs = ["isolated-postgres"]
-acceptance = "用现有任务状态实现可见项目的分母、完成数、未满足前置数和逾期数；验证空项目、取消、归档、跨工作区和权限撤销。"
-verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_overview.py"] }, { cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "overview.spec.ts"] }]
+specs = ["005"]
+evidence = "specs/home-metrics-contract.md"
 
 [[node]]
 id = "delivery.gantt-snapshot"
@@ -410,17 +406,13 @@ acceptance = "拆通知与计划契约、显式同意、时区、调度和幂等
 
 [[node]]
 id = "proj.dependencies"
-title = "复验任务依赖图与项目里程碑交付"
-status = "queued"
-kind = "verify"
+title = "已验收的任务依赖图与项目里程碑"
+status = "baseline"
+kind = "baseline"
 depends_on = ["proj.dependencies-contract"]
 requirements = ["PROJ-04", "HOME-03", "HOME-07"]
-priority = 1
-touches = []
-resources = ["pytest:shared-postgres", "port:3100", "port:8100", "port:8101"]
-needs = ["linux-ci", "isolated-postgres"]
-acceptance = "对交接提交 3e53be5 或其集成候选验证 0037 在隔离库升级、降到 0036 再升级，检查模型漂移；生产构建和 Chromium 覆盖图边、版本化里程碑、权限和首页回查。"
-verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_milestones.py", "tests/test_task_dependencies.py", "tests/test_foundation.py::test_models_and_migrations_do_not_drift"] }, { cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "milestones.spec.ts", "tasks.spec.ts"] }]
+specs = ["046"]
+evidence = "specs/task-dependencies-contract.md"
 
 [[node]]
 id = "proj.progress"
