@@ -47,6 +47,7 @@
 | [manuscript-format-check.md](./manuscript-format-check.md) | WRITE-11：稿件图表与格式规范检查（确定性 lint） |
 | [manuscript-latex.md](./manuscript-latex.md) | WRITE-03/04：LaTeX 版本、离线检查、编译不可用状态、BibTeX/公式补全与模板切换 |
 | [writing-polish.md](./writing-polish.md) | P1：稿件选区的学术润色与中英翻译（WRITE-07） |
+| [writing-richtext.md](./writing-richtext.md) | WRITE-01：结构化富文本块（标题/段落/表格/图片/公式/引用/证据）与版本化保存 |
 | [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报 |
 | [026-p1-meeting-pptx.md](./026-p1-meeting-pptx.md) | P1.5：离线组会 PPTX |
 | [meeting-intelligence.md](./meeting-intelligence.md) | P2/P3：组会记录提议抽取与回答 rubric 诊断（MEET-10、MEET-13） |

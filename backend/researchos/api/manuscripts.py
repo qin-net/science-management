@@ -1,11 +1,12 @@
 """Immutable drafts with checked source anchors; the workbench does not execute content."""
 
+import copy
 import re
 import uuid
 from collections import Counter
 from difflib import unified_diff
 from itertools import islice
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import (
@@ -13,6 +14,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictStr,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -28,7 +30,17 @@ from researchos.errors import ApiError, not_found
 from researchos.manuscript_chapters import ManuscriptChapters, carry_chapters, saved_chapters
 from researchos.manuscript_export import MEDIA_TYPES, ExportFormat, Paragraph, render
 from researchos.manuscript_format import CITE, RULES, lint_manuscript
+from researchos.manuscript_rich_doc import (
+    CitationBlock,
+    EvidenceBlock,
+    ImageBlock,
+    RichDoc,
+    describe_validation,
+    saved_rich_doc,
+)
 from researchos.models import (
+    ExperimentArtifact,
+    ExperimentRun,
     GlossaryTerm,
     Manuscript,
     ManuscriptVersion,
@@ -116,6 +128,23 @@ class CitationOut(CitationInput):
 class ManuscriptOut(ManuscriptFields, VersionSummary):
     manuscript_id: uuid.UUID
     citations: list[CitationOut]
+    # Missing in every version saved before WRITE-01; read paths must not fail on it.
+    rich_doc: RichDoc | None = None
+
+
+class RichDocVersionOut(BaseModel):
+    manuscript_id: uuid.UUID
+    version_no: int
+    rich_doc: RichDoc | None
+
+
+class RichDocInput(BaseModel):
+    """The client payload is validated by hand so errors are Chinese and block-indexed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=0, strict=True)
+    rich_doc: Any
 
 
 class ManuscriptPage(BaseModel):
@@ -280,11 +309,13 @@ def _show(db: Session, project: uuid.UUID, version: ManuscriptVersion) -> Manusc
                 else:
                     status = "current"
         citations.append({**item, "status": status})
+    fields = {key: value for key, value in data.items() if key != "rich_doc"}
     return ManuscriptOut.model_validate(
         {
-            **data,
+            **fields,
             "chapters": saved_chapters(data.get("chapters")),
             "citations": citations,
+            "rich_doc": saved_rich_doc(data.get("rich_doc")),
             "id": version.id,
             "version_no": version.version_no,
             "manuscript_id": version.manuscript_id,
@@ -476,18 +507,24 @@ def append_version(
         )
     content = payload.model_dump(exclude={"chapters", "citations", "expected_version"})
     content["citations"] = citations
-    chapters = payload.chapters
-    if chapters is None and manuscript is not None:
+    previous = None
+    if manuscript is not None:
         previous = db.scalar(
             select(ManuscriptVersion.content).where(
                 ManuscriptVersion.manuscript_id == manuscript.id,
                 ManuscriptVersion.version_no == latest,
             )
         )
-        if previous is not None:
-            chapters = carry_chapters(previous, content)
+    chapters = payload.chapters
+    if chapters is None and previous is not None:
+        chapters = carry_chapters(previous, content)
     if chapters is not None:
         content["chapters"] = [chapter.model_dump() for chapter in chapters]
+    # A plain-text revision must not silently drop a rich document (WRITE-01).
+    if previous is not None:
+        carried_rich = saved_rich_doc(previous.get("rich_doc"))
+        if carried_rich is not None:
+            content["rich_doc"] = carried_rich
 
     if manuscript is None:
         manuscript = Manuscript(question_id=question_id, latest_version=1)
@@ -505,6 +542,173 @@ def append_version(
     db.commit()
     db.refresh(saved_version)
     return _show(db, project_id, saved_version)
+
+
+def _rich_invalid(index: int, message: str, block_id: str | None = None) -> ApiError:
+    details: dict = {"block_index": index}
+    if block_id is not None:
+        details["block_id"] = block_id
+    return ApiError(422, "rich_doc_invalid", f"第 {index + 1} 个富文本块：{message}", details)
+
+
+def _parse_rich_doc(raw: object) -> RichDoc:
+    try:
+        return RichDoc.model_validate(raw)
+    except ValidationError as error:
+        index, message, field = describe_validation(error)
+        details: dict = {"block_index": index}
+        if field is not None:
+            details["field"] = field
+        raise ApiError(422, "rich_doc_invalid", message, details) from None
+
+
+def _check_image(db: Session, project_id: uuid.UUID, index: int, block: ImageBlock) -> None:
+    reference = uuid.UUID(block.reference_id)
+    if block.source == "figure":
+        version = db.scalar(
+            select(PaperVersion)
+            .join(Paper, Paper.id == PaperVersion.paper_id)
+            .where(
+                PaperVersion.id == uuid.UUID(block.version_id or ""),
+                PaperVersion.project_id == project_id,
+                Paper.id == uuid.UUID(block.paper_id or ""),
+                Paper.project_id == project_id,
+            )
+        )
+        if version is None:
+            raise _rich_invalid(index, "文献图表不属于本项目", block.id)
+        for item in version.figures or []:
+            try:
+                item_id = uuid.UUID(str(item.get("id")))
+            except (ValueError, TypeError):
+                continue
+            if item_id == reference and item.get("file"):
+                return
+        raise _rich_invalid(index, "文献图表不存在或没有可用图片", block.id)
+    run_id = uuid.UUID(block.run_id or "")
+    if (
+        db.scalar(
+            select(ExperimentRun.id).where(
+                ExperimentRun.id == run_id, ExperimentRun.project_id == project_id
+            )
+        )
+        is None
+    ):
+        raise _rich_invalid(index, "实验运行不属于本项目", block.id)
+    if (
+        db.scalar(
+            select(ExperimentArtifact.id).where(
+                ExperimentArtifact.id == reference, ExperimentArtifact.run_id == run_id
+            )
+        )
+        is None
+    ):
+        raise _rich_invalid(index, "实验附件不属于本项目或该次实验", block.id)
+
+
+def _check_evidence(db: Session, project_id: uuid.UUID, index: int, block: EvidenceBlock) -> None:
+    row = db.execute(
+        select(PaperBlock, PaperVersion, Paper)
+        .join(PaperVersion, PaperVersion.id == PaperBlock.paper_version_id)
+        .join(Paper, Paper.id == PaperVersion.paper_id)
+        .where(
+            PaperBlock.id == uuid.UUID(block.block_id),
+            PaperBlock.project_id == project_id,
+            PaperVersion.project_id == project_id,
+            Paper.project_id == project_id,
+        )
+    ).first()
+    if row is None:
+        raise _rich_invalid(index, "证据原文块不属于本项目", block.id)
+    paper_block, pdf, paper = row
+    if str(paper.id) != block.paper_id:
+        raise _rich_invalid(index, "证据原文块与所选文献不一致", block.id)
+    if block.quote not in paper_block.text:
+        raise _rich_invalid(index, "证据引文必须逐字来自所选原文片段", block.id)
+    # Client-supplied snapshots are never trusted; write the real ones.
+    block.version_id = str(pdf.id)
+    block.page_no = paper_block.page_no
+    block.content_hash = paper_block.content_hash
+
+
+def _check_rich_references(db: Session, project_id: uuid.UUID, doc: RichDoc) -> None:
+    citations = [
+        (index, block)
+        for index, block in enumerate(doc.blocks)
+        if isinstance(block, CitationBlock)
+    ]
+    if citations:
+        keys = {block.key for _, block in citations}
+        found = set(
+            db.scalars(
+                select(Paper.citation_key).where(
+                    Paper.project_id == project_id, Paper.citation_key.in_(keys)
+                )
+            )
+        )
+        for index, block in citations:
+            if block.key not in found:
+                raise _rich_invalid(index, "引用键不属于本项目导出的文献", block.id)
+    for index, block in enumerate(doc.blocks):
+        if isinstance(block, ImageBlock):
+            _check_image(db, project_id, index, block)
+        elif isinstance(block, EvidenceBlock):
+            _check_evidence(db, project_id, index, block)
+
+
+@router.get("/versions/{number}/rich-doc", response_model=RichDocVersionOut)
+def read_rich_doc(
+    project_id: uuid.UUID,
+    question_id: uuid.UUID,
+    response: Response,
+    number: int = Path(ge=1, le=2147483647),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> RichDocVersionOut:
+    require_project(db, user, project_id)
+    response.headers["Cache-Control"] = PRIVATE
+    version = _version(db, _scope(db, project_id, question_id), number)
+    return RichDocVersionOut(
+        manuscript_id=version.manuscript_id,
+        version_no=version.version_no,
+        rich_doc=saved_rich_doc(version.content.get("rich_doc")),
+    )
+
+
+@router.put("/versions/{number}/rich-doc", response_model=ManuscriptOut)
+def write_rich_doc(
+    project_id: uuid.UUID,
+    question_id: uuid.UUID,
+    payload: RichDocInput,
+    response: Response,
+    number: int = Path(ge=1, le=2147483647),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ManuscriptOut:
+    """Validate one rich document and append a new immutable manuscript version."""
+    require_writable_project(db, user, project_id)
+    response.headers["Cache-Control"] = PRIVATE
+    manuscript = _scope(db, project_id, question_id, lock=True)
+    if manuscript is None:
+        raise not_found("manuscript")
+    if number != payload.expected_version or manuscript.latest_version != payload.expected_version:
+        raise ApiError(409, "version_conflict", "manuscript changed; refresh before saving")
+    base = _version(db, manuscript, number)
+    doc = _parse_rich_doc(payload.rich_doc)
+    _check_rich_references(db, project_id, doc)
+    content = copy.deepcopy(base.content)
+    content["rich_doc"] = doc.model_dump(mode="json")
+    manuscript.latest_version = number + 1
+    saved = ManuscriptVersion(
+        manuscript_id=manuscript.id,
+        version_no=number + 1,
+        created_by=user.id,
+        content=content,
+    )
+    db.add(saved)
+    db.commit()
+    db.refresh(saved)
+    return _show(db, project_id, saved)
 
 
 class FormatFindingOut(BaseModel):

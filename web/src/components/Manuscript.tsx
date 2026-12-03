@@ -3,6 +3,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { ManuscriptLatex } from "@/components/ManuscriptLatex";
+import { ManuscriptRichDoc } from "@/components/ManuscriptRichDoc";
 import { MockReview } from "@/components/MockReview";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
@@ -560,6 +561,17 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
         </select></label>}
         {compareWith && current && compareWith !== current && <Compare key={`${compareWith}:${current}`} base={base} before={compareWith} after={current} />}
         <FormatCheck key={latest.version_no} projectId={projectId} version={latest} />
+        <ManuscriptRichDoc
+          key={`rich-doc-${latest.version_no}`}
+          projectId={projectId}
+          base={base}
+          versionNo={latest.version_no}
+          canWrite={canWrite}
+          onSaved={async () => {
+            if (offset) setOffset(0); else await items.reload();
+            await onSaved?.();
+          }}
+        />
       </>}
       <ManuscriptLatex projectId={projectId} questionId={questionId}
         canWrite={canWrite} hasDraft={Boolean(latest)} onSaved={items.reload} />
