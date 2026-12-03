@@ -509,6 +509,38 @@ class MeetingOccurrence(Base):
     state: Mapped[str] = mapped_column(String(10))
 
 
+class SubmissionDeadline(Base):
+    """A manually maintained paper submission target (specs/submission-deadline.md, HOME-11)."""
+
+    __tablename__ = "submission_deadlines"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(venue) between 1 and 200", name="ck_submission_venue_length"
+        ),
+        CheckConstraint(
+            "char_length(date_source) between 1 and 2000",
+            name="ck_submission_date_source_length",
+        ),
+        CheckConstraint(
+            "char_length(timezone) between 1 and 128", name="ck_submission_timezone_length"
+        ),
+        CheckConstraint("version >= 1", name="ck_submission_version"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    venue: Mapped[str] = mapped_column(String(200))
+    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    timezone: Mapped[str] = mapped_column(String(128))
+    date_source: Mapped[str] = mapped_column(Text)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
 class GlossaryTerm(Base):
     """A project's fixed wording for a term in one target language (specs/014)."""
 

@@ -240,6 +240,46 @@ export function NextMeeting({ data }: { data: OverviewData }) {
   );
 }
 
+export function NextSubmission({ data }: { data: OverviewData }) {
+  const submission = data.next_submission;
+  return (
+    <section className="panel" data-testid="next-submission">
+      <h2>下一次投稿</h2>
+      {submission === null ? (
+        <div className="empty" data-testid="next-submission-empty">
+          没有登记投稿
+        </div>
+      ) : (
+        <div className="stack">
+          <div className="row-between">
+            <Link
+              href={`/projects/${submission.project_id}`}
+              data-testid="next-submission-venue"
+            >
+              {submission.venue}
+            </Link>
+            <strong data-testid="next-submission-countdown">
+              {countdown(submission.seconds_until)}
+            </strong>
+          </div>
+          <span className="muted small" data-testid="next-submission-detail">
+            {submission.project_name} ·{" "}
+            {meetingZoneLabel(submission.deadline_at, submission.timezone)}
+          </span>
+          <span className="muted small" data-testid="next-submission-source">
+            日期来源：{submission.date_source}
+          </span>
+          {submission.verified_at && (
+            <span className="muted small" data-testid="next-submission-verified">
+              核实于 {formatTime(submission.verified_at)}
+            </span>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function MyTasks({ data }: { data: OverviewData }) {
   const { total, items } = data.my_tasks;
   return (
@@ -390,6 +430,11 @@ export function Basis({ today, taskProgressAt }: { today: string; taskProgressAt
         <li>
           下一次组会：活跃项目里开始时间不早于服务器当前时刻、最早的一个。
           倒计时按页面加载的时刻算，不会自动走，刷新才更新；已结束的和已归档项目的组会不计入。
+        </li>
+        <li>
+          下一次投稿：活跃项目里截止时间不早于服务器当前时刻、最早的一个。
+          倒计时按页面加载的时刻算，不会自动走；已截止的和已归档项目的不计入。
+          日期由人工登记，请以日期来源和核实时间为准。
         </li>
         <li>
           未完成任务数和逾期任务数只含活跃项目；已归档项目的任务只在它自己的那一行里显示。

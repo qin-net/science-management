@@ -8,6 +8,7 @@ import {
   Basis,
   MyTasks,
   NextMeeting,
+  NextSubmission,
   ProjectCounts,
   RecentEvents,
   Totals,
@@ -58,7 +59,10 @@ function Projects({ workspace }: { workspace: Workspace }) {
       {overview.data && (
         <>
           {overview.data.projects.length > 0 && <Totals data={overview.data} />}
-          <NextMeeting data={overview.data} />
+          <div className="grid-2">
+            <NextMeeting data={overview.data} />
+            <NextSubmission data={overview.data} />
+          </div>
           <MyTasks data={overview.data} />
           <Activity data={overview.data} />
           <RecentEvents data={overview.data} />

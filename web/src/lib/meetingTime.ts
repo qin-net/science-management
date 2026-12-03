@@ -15,3 +15,25 @@ export function meetingZoneLabel(iso: string, timeZone: string) {
   const { year, month, day, hour, minute, timeZoneName } = zonedParts(iso, timeZone, true);
   return `${year}-${month}-${day} ${hour}:${minute} ${timeZoneName} · ${timeZone}`;
 }
+
+/** Offset of `timeZone` from UTC, in milliseconds, at one instant. */
+function zoneOffsetMs(instant: number, timeZone: string): number {
+  const { year, month, day, hour, minute } = zonedParts(new Date(instant).toISOString(), timeZone, false);
+  const asUtc = Date.UTC(
+    Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), 0,
+  );
+  return asUtc - instant;
+}
+
+/**
+ * Convert a "YYYY-MM-DDTHH:mm" wall time in `timeZone` to an absolute ISO instant.
+ * The browser's own zone is not used. DST gaps resolve to the offset in effect after the jump.
+ */
+export function zonedInputToIso(local: string, timeZone: string): string {
+  const wall = `${local}${local.length === 16 ? ":00" : ""}Z`;
+  const guess = Date.parse(wall);
+  if (Number.isNaN(guess)) return new Date(local).toISOString();
+  const first = guess - zoneOffsetMs(guess, timeZone);
+  const corrected = guess - zoneOffsetMs(first, timeZone);
+  return new Date(corrected).toISOString();
+}

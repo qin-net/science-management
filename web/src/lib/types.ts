@@ -412,6 +412,38 @@ export type OverviewMeeting = {
   occurrence_id: string | null;
 };
 
+export type SubmissionDeadline = {
+  id: string;
+  project_id: string;
+  venue: string;
+  deadline_at: string;
+  timezone: string;
+  date_source: string;
+  verified_at: string | null;
+  seconds_until: number;
+  past: boolean;
+  created_by: string;
+  version: number;
+  editable: boolean;
+  deletable: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SubmissionDeadlinesPage = { items: SubmissionDeadline[]; total: number };
+
+export type OverviewSubmission = {
+  id: string;
+  venue: string;
+  deadline_at: string;
+  project_id: string;
+  project_name: string;
+  seconds_until: number;
+  timezone: string;
+  date_source: string;
+  verified_at: string | null;
+};
+
 export type Overview = {
   today: string;
   reading_coverage?: ReadingCoverage;
@@ -430,6 +462,7 @@ export type Overview = {
   recent_events: OverviewEvent[];
   activity: OverviewDay[];
   next_meeting: OverviewMeeting | null;
+  next_submission: OverviewSubmission | null;
 };
 
 export type Evidence = {

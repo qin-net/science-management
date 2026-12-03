@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, date, datetime
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
     BaseModel,
@@ -603,6 +604,122 @@ class MeetingsPage(BaseModel):
     total: int
 
 
+def _submission_zone(value: str) -> str:
+    """Accept an IANA name, rejecting the aliases and prefixes that are not portable."""
+    if value in {"localtime", "posixrules"} or value.startswith(("posix/", "right/")):
+        raise ValueError("choose a valid IANA time zone")
+    try:
+        ZoneInfo(value)
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        raise ValueError("choose a valid IANA time zone") from error
+    return value
+
+
+def _submission_text(value: str, *, limit: int, field: str) -> str:
+    result = _plain_text(value, limit=limit, field=field)
+    if not result:
+        raise ValueError(f"{field} is empty")
+    return result
+
+
+class SubmissionDeadlineCreate(Strict):
+    venue: str
+    deadline_at: datetime
+    timezone: str = Field(min_length=1, max_length=128)
+    date_source: str
+    verified_at: datetime | None = None
+
+    @field_validator("venue")
+    @classmethod
+    def _venue_ok(cls, value: str) -> str:
+        return _submission_text(value, limit=200, field="the venue")
+
+    @field_validator("deadline_at")
+    @classmethod
+    def _deadline_ok(cls, value: datetime) -> datetime:
+        return _aware(value)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone_ok(cls, value: str) -> str:
+        return _submission_zone(value)
+
+    @field_validator("date_source")
+    @classmethod
+    def _source_ok(cls, value: str) -> str:
+        return _submission_text(value, limit=2000, field="the date source")
+
+    @field_validator("verified_at")
+    @classmethod
+    def _verified_ok(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else _aware(value)
+
+
+class SubmissionDeadlinePatch(Strict):
+    expected_version: int = Field(ge=1)
+    venue: str | None = None
+    deadline_at: datetime | None = None
+    timezone: str | None = None
+    date_source: str | None = None
+    verified_at: datetime | None = None
+
+    @field_validator("venue")
+    @classmethod
+    def _venue_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the venue cannot be cleared")
+        return _submission_text(value, limit=200, field="the venue")
+
+    @field_validator("deadline_at")
+    @classmethod
+    def _deadline_ok(cls, value: datetime | None) -> datetime:
+        if value is None:
+            raise ValueError("the deadline cannot be cleared")
+        return _aware(value)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the timezone cannot be cleared")
+        return _submission_zone(value)
+
+    @field_validator("date_source")
+    @classmethod
+    def _source_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the date source cannot be cleared")
+        return _submission_text(value, limit=2000, field="the date source")
+
+    @field_validator("verified_at")
+    @classmethod
+    def _verified_ok(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else _aware(value)
+
+
+class SubmissionDeadlineOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    venue: str
+    deadline_at: datetime
+    timezone: str
+    date_source: str
+    verified_at: datetime | None
+    seconds_until: int
+    past: bool
+    created_by: uuid.UUID
+    version: int
+    editable: bool
+    deletable: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class SubmissionDeadlinesPage(BaseModel):
+    items: list[SubmissionDeadlineOut]
+    total: int
+
+
 def _acceptance_text(value: str | None) -> str:
     if value is None:
         raise ValueError("verification text is required")
@@ -680,6 +797,18 @@ class OverviewMeeting(BaseModel):
     seconds_until: int
     timezone: str | None = None
     occurrence_id: uuid.UUID | None = None
+
+
+class OverviewSubmission(BaseModel):
+    id: uuid.UUID
+    venue: str
+    deadline_at: datetime
+    project_id: uuid.UUID
+    project_name: str
+    seconds_until: int
+    timezone: str
+    date_source: str
+    verified_at: datetime | None
 
 
 class OverviewTotals(BaseModel):
@@ -788,6 +917,7 @@ class Overview(BaseModel):
     recent_events: list[OverviewEvent]
     activity: list[OverviewDay]
     next_meeting: OverviewMeeting | None
+    next_submission: OverviewSubmission | None
 
 
 class CitedQuestion(Strict):

@@ -22,6 +22,7 @@ from researchos.models import (
     PaperVersion,
     Project,
     ResearchEvent,
+    SubmissionDeadline,
     Task,
     TaskDependency,
     User,
@@ -35,6 +36,7 @@ from researchos.schemas import (
     OverviewMyTasks,
     OverviewProject,
     OverviewProjectProgress,
+    OverviewSubmission,
     OverviewTask,
     OverviewTotals,
     OverviewWritingProgress,
@@ -273,6 +275,7 @@ def overview(
         ),
         activity=_activity(db, workspace_id, today),
         next_meeting=_next_meeting(db, workspace_id, active, names),
+        next_submission=_next_submission(db, workspace_id, active, names),
         totals=totals,
         projects=cards,
         my_tasks=OverviewMyTasks(total=my_total, items=my_items),
@@ -351,4 +354,40 @@ def _next_meeting(
         seconds_until=max(0, int((starts_at - now).total_seconds())),
         timezone=meeting.timezone,
         occurrence_id=occurrence_id,
+    )
+
+
+def _next_submission(
+    db: Session, workspace_id: uuid.UUID, active: set[uuid.UUID], names: dict[uuid.UUID, str]
+) -> OverviewSubmission | None:
+    """Earliest deadline that has not passed, in an active project of this workspace."""
+    if not active:
+        return None
+    now = datetime.now(UTC)
+    item = db.scalar(
+        select(SubmissionDeadline)
+        .where(
+            SubmissionDeadline.workspace_id == workspace_id,
+            SubmissionDeadline.project_id.in_(active),
+            SubmissionDeadline.deadline_at >= now,
+        )
+        .order_by(
+            SubmissionDeadline.deadline_at,
+            SubmissionDeadline.created_at,
+            SubmissionDeadline.id,
+        )
+        .limit(1)
+    )
+    if item is None:
+        return None
+    return OverviewSubmission(
+        id=item.id,
+        venue=item.venue,
+        deadline_at=item.deadline_at,
+        project_id=item.project_id,
+        project_name=names[item.project_id],
+        seconds_until=max(0, int((item.deadline_at - now).total_seconds())),
+        timezone=item.timezone,
+        date_source=item.date_source,
+        verified_at=item.verified_at,
     )
