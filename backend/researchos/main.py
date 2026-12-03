@@ -48,6 +48,7 @@ from researchos.api import (
     survey,
     task_drafts,
     tasks,
+    time_machine,
     translations,
     weekly_reports,
     workspaces,
@@ -144,6 +145,7 @@ def create_app() -> FastAPI:
         translations,
         memories,
         agent_executions,
+        time_machine,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
     app.include_router(

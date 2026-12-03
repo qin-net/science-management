@@ -20,6 +20,9 @@ export function Header({ children }: { children?: ReactNode }) {
       <Link className="brand" href="/">
         Research<span>OS</span>
       </Link>
+      <Link href="/time-machine" data-testid="time-machine-nav">
+        时间机器
+      </Link>
       {children}
       <div className="spacer" />
       <button onClick={logout}>退出</button>

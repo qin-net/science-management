@@ -546,7 +546,7 @@ export default function ProjectPage() {
                 />
                 <Milestones key={project.data.id} projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"} />
-                <section className="panel">
+                <section className="panel" id="notes">
                   <Notes
                     projectId={project.data.id}
                     canWrite={canWrite && project.data.status === "active"}

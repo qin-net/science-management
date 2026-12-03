@@ -189,7 +189,7 @@
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
 | EXTRA-01 | Research Copilot 全局助手 | P1 | 未做 |  |
-| EXTRA-02 | Research Time Machine | P2 | 未做 |  |
+| EXTRA-02 | Research Time Machine | P2 | 进行中 | 只读事件回看与已记录版本快照（specs/research-time-machine）；远端验收待补 |
 | EXTRA-03 | Research Radar | P1 | 进行中 | 文献来源手动快照和可保存追踪范围已验收；自动订阅及代码、数据集、会议源未做（specs/028、030） |
 | EXTRA-04 | Research DNA | P3 | 未做 |  |
 | EXTRA-05 | Idea Galaxy | P3 | 未做 |  |

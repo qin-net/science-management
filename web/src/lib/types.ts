@@ -156,6 +156,61 @@ export type SourceName =
   | "semantic_scholar"
   | "ieee"
   | "acm";
+/** EXTRA-02: one event in the read-only research time machine. */
+export type TimeMachineEvent = {
+  id: string;
+  event_type: string;
+  kind: string;
+  label: string;
+  object_type: string;
+  object_id: string;
+  project_id: string;
+  project_name: string | null;
+  project_archived: boolean;
+  actor_id: string | null;
+  actor_name: string | null;
+  object_route: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+export type TimeMachinePage = {
+  items: TimeMachineEvent[];
+  since: string;
+  until: string;
+  limit: number;
+  has_more: boolean;
+  next_cursor: string | null;
+};
+
+export type SnapshotVersion = {
+  object_type: string;
+  object_id: string;
+  label: string;
+  project_id: string | null;
+  project_name: string | null;
+  version: number;
+  version_key: string | null;
+  recorded_at: string;
+  state: string | null;
+  details: Record<string, unknown>;
+  object_route: string | null;
+};
+
+export type SnapshotUnavailable = {
+  object_type: string;
+  object_id: string;
+  reason: string;
+  label: string;
+};
+
+export type TimeMachineSnapshot = {
+  event_id: string | null;
+  as_of: string;
+  items: SnapshotVersion[];
+  unavailable: SnapshotUnavailable[];
+};
+
 
 export type SourceStatus =
   | "ok"

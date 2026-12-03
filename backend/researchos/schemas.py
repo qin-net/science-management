@@ -1731,3 +1731,61 @@ class MemoryInferOut(BaseModel):
     dropped: int
     projects_sent: int
     usage: AskUsageOut
+
+
+class TimeMachineEvent(BaseModel):
+    """One append-only event with everything needed to render a row and link to its object."""
+
+    id: uuid.UUID
+    event_type: str
+    kind: str
+    label: str
+    object_type: str
+    object_id: uuid.UUID
+    project_id: uuid.UUID
+    project_name: str | None
+    project_archived: bool
+    actor_id: uuid.UUID | None
+    actor_name: str | None
+    object_route: str | None
+    payload: dict
+    created_at: datetime
+
+
+class TimeMachinePage(BaseModel):
+    items: list[TimeMachineEvent]
+    since: datetime
+    until: datetime
+    limit: int
+    has_more: bool
+    next_cursor: str | None
+
+
+class SnapshotVersion(BaseModel):
+    """Version metadata that was actually recorded and is visible as of the requested instant."""
+
+    object_type: str
+    object_id: uuid.UUID
+    label: str
+    project_id: uuid.UUID | None
+    project_name: str | None
+    version: int
+    version_key: uuid.UUID | None = None
+    recorded_at: datetime
+    state: str | None = None
+    details: dict = Field(default_factory=dict)
+    object_route: str | None = None
+
+
+class SnapshotUnavailable(BaseModel):
+    object_type: str
+    object_id: uuid.UUID
+    reason: str
+    label: str
+
+
+class TimeMachineSnapshot(BaseModel):
+    event_id: uuid.UUID | None
+    as_of: datetime
+    items: list[SnapshotVersion]
+    unavailable: list[SnapshotUnavailable]

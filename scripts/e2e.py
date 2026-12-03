@@ -636,6 +636,7 @@ def start_control(
     GET /hold-jobs                  new parse jobs wait an hour before a worker may take them
     GET /release-jobs               undo /hold-jobs and let waiting jobs run
     GET /alter-anchors              make every annotation remember a different text (see below)
+    GET /shift-event?event_id=X&days=N  move one recorded event back N days
     """
     dsn = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
 
@@ -676,6 +677,16 @@ def start_control(
                         conn.execute(DROP_HOLD)
                         conn.execute(
                             "UPDATE jobs SET next_run_at = now() WHERE status = 'queued'"
+                        )
+                elif parts.path == "/shift-event":
+                    # Move one recorded event back in time so the time machine has days to
+                    # group in a browser test. Only rows already written through the API change.
+                    with psycopg.connect(dsn, autocommit=True) as conn:
+                        conn.execute(
+                            "UPDATE research_events "
+                            "SET created_at = created_at - make_interval(days => %s) "
+                            "WHERE id = %s",
+                            (int(query["days"]), query["event_id"]),
                         )
                 elif parts.path == "/alter-anchors":
                     # The pdfium parser is deterministic, so re-parsing the same file cannot
