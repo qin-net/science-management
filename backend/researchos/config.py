@@ -36,6 +36,10 @@ class Settings(BaseSettings):
 
     pandoc_binary: str = "pandoc"
     manuscript_xelatex_binary: str = "xelatex"
+    # WRITE-03 compile seam. This slice never executes a local TeX binary and has no
+    # sandboxed compiler adapter, so an empty value (or any value) reports
+    # ``compiler_unavailable`` instead of producing a PDF.
+    manuscript_latex_sandbox_compiler: str = ""
 
     parser_default: str = "pdfium"
     parse_timeout_seconds: int = Field(default=600, gt=0)

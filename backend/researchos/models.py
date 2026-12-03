@@ -1621,3 +1621,46 @@ class ProjectOutcomeHistory(Base):
     actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = timestamp()
+
+
+class ManuscriptLatex(Base):
+    """One versioned LaTeX source family per manuscript (WRITE-03)."""
+
+    __tablename__ = "manuscript_latex"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    manuscript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscripts.id", ondelete="CASCADE"), unique=True
+    )
+    latest_version: Mapped[int] = mapped_column(Integer)
+
+
+class ManuscriptLatexVersion(Base):
+    """Immutable saved source; a save always appends a new row and never overwrites one."""
+
+    __tablename__ = "manuscript_latex_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "manuscript_id", "version_no", name="uq_manuscript_latex_version"
+        ),
+        CheckConstraint("version_no >= 1", name="ck_manuscript_latex_version_no"),
+        CheckConstraint(
+            "char_length(source) between 1 and 200000",
+            name="ck_manuscript_latex_source_length",
+        ),
+        CheckConstraint(
+            "char_length(template_id) between 1 and 40",
+            name="ck_manuscript_latex_template_length",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    manuscript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("manuscripts.id", ondelete="CASCADE")
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    template_id: Mapped[str] = mapped_column(String(40))
+    parameters: Mapped[dict] = mapped_column(JSONB, default=dict)
+    source: Mapped[str] = mapped_column(Text, deferred=True)

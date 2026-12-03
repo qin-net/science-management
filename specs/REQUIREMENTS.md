@@ -100,8 +100,8 @@
 | --- | --- | --- | --- | --- |
 | WRITE-01 | Word 风格富文本/表格/图片/公式 | P1 | 未做 |  |
 | WRITE-02 | 批注与共同编辑 | P2 | 未做 |  |
-| WRITE-03 | LaTeX 编辑与 PDF 预览 | P1 | 未做 |  |
-| WRITE-04 | BibTeX/公式补全/模板切换 | P1 | 未做 |  |
+| WRITE-03 | LaTeX 编辑与 PDF 预览 | P1 | 进行中 | specs/manuscript-latex：版本化 UTF-8 源码、member+ 保存与 409 冲突、viewer/归档只读、确定性离线 lint（行/列）、编译无沙箱时显式 `compiler_unavailable` 且不生成 PDF；本地静态检查通过，远端 pytest/Chromium 验收待补。 |
+| WRITE-04 | BibTeX/公式补全/模板切换 | P1 | 进行中 | specs/manuscript-latex：引用键来自项目已保存文献（编辑沿用冲突规则）、固定公式目录、三模板显式参数映射/前导预览与 422 校验、写作面板补全；本地静态检查通过，远端验收待补。 |
 | WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 阻塞 | PaperAgent 无许可证，见 D-010；LangGraph 组装路线待 P1.4 |
 | WRITE-06 | 大纲、相关工作、方法、实验章节 | P1 | 进行中 | specs/024 已实现人工大纲和草稿版本；人工切片浏览器已通过；章节结构待做 |
 | WRITE-07 | 学术表达润色/中英翻译 | P1 | 进行中 | specs/writing-polish 已实现选区润色/中英翻译、术语与引用标记校验、客户端替换；远端验收待补 |
