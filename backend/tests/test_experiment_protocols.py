@@ -240,7 +240,7 @@ def test_config_schema_bounds_and_unknown_fields_are_rejected(owner: Account):
         {**base, "batch_size": 0},
         {**base, "seed": -1},
         {**base, "optimizer": "lbfgs"},
-        {**base, "hyperparameters": [{"name": f"h{i}", "minimum": 0, "maximum": 1}] * 51},
+        {**base, "hyperparameters": [{"name": "h", "minimum": 0, "maximum": 1}] * 51},
     ]
     for config in overrides:
         response = create(owner, project, "bounds", config=config)
