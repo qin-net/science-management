@@ -2082,3 +2082,62 @@ export type CollaborationRecommendations = {
     note: string;
   };
 };
+
+
+export type ExperimentDataRef = {
+  name: string;
+  unit: string | null;
+  evidence: Evidence[];
+};
+
+export type ExperimentDataTable = {
+  table_no: string | null;
+  caption: string | null;
+  page_no: number;
+  rows: string[][];
+  quote: string;
+  evidence: Evidence[];
+};
+
+export type ExperimentDataResult = {
+  dataset: string | null;
+  metric: string | null;
+  method: string | null;
+  value: string;
+  unit: string | null;
+  table_no: string | null;
+  source: "table" | "text" | "figure";
+  estimated: boolean;
+  quote: string;
+  evidence: Evidence[];
+};
+
+export type ExperimentData = {
+  paper_id: string;
+  version_id: string;
+  version_no: number;
+  parse_job_id: string | null;
+  parse_fingerprint: string;
+  coverage: string;
+  datasets: ExperimentDataRef[];
+  metrics: ExperimentDataRef[];
+  baselines: ExperimentDataRef[];
+  tables: ExperimentDataTable[];
+  results: ExperimentDataResult[];
+  datasets_not_found: boolean;
+  metrics_not_found: boolean;
+  baselines_not_found: boolean;
+  tables_not_found: boolean;
+  results_not_found: boolean;
+  dropped_items: number;
+  dropped_quotes: number;
+  dropped_citations: number;
+  dropped_values: number;
+  warnings: string[];
+  prompt_version: number;
+  model: string;
+  model_settings: string;
+  generated_at: string;
+  cached: boolean;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};

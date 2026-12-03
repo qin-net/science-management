@@ -2753,3 +2753,66 @@ class SharedLiteraturePage(BaseModel):
     total: int
     offset: int
     limit: int
+
+
+class ExperimentDataRequest(Strict):
+    language: Literal["zh", "en"] = "zh"
+    refresh: StrictBool = False
+
+
+class ExperimentDataRefOut(BaseModel):
+    name: str
+    unit: str | None
+    evidence: list[EvidenceOut]
+
+
+class ExperimentTableOut(BaseModel):
+    table_no: str | None
+    caption: str | None
+    page_no: int
+    rows: list[list[str]]
+    quote: str
+    evidence: list[EvidenceOut]
+
+
+class ExperimentResultOut(BaseModel):
+    dataset: str | None
+    metric: str | None
+    method: str | None
+    value: str
+    unit: str | None
+    table_no: str | None
+    source: Literal["table", "text", "figure"]
+    estimated: bool
+    quote: str
+    evidence: list[EvidenceOut]
+
+
+class ExperimentDataOut(BaseModel):
+    paper_id: uuid.UUID
+    version_id: uuid.UUID
+    version_no: int
+    parse_job_id: uuid.UUID | None
+    parse_fingerprint: str
+    coverage: str
+    datasets: list[ExperimentDataRefOut]
+    metrics: list[ExperimentDataRefOut]
+    baselines: list[ExperimentDataRefOut]
+    tables: list[ExperimentTableOut]
+    results: list[ExperimentResultOut]
+    datasets_not_found: bool
+    metrics_not_found: bool
+    baselines_not_found: bool
+    tables_not_found: bool
+    results_not_found: bool
+    dropped_items: int
+    dropped_quotes: int
+    dropped_citations: int
+    dropped_values: int
+    warnings: list[str]
+    prompt_version: int
+    model: str
+    model_settings: str
+    generated_at: datetime
+    cached: bool
+    usage: AskUsageOut

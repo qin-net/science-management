@@ -265,6 +265,95 @@ def formula_reply(body: dict) -> ModelReply:
     }
     return message_reply(text=json.dumps(payload))
 
+def experiment_data_reply(body: dict) -> ModelReply:
+    """Copy exact quotes from the blocks that mention each kind of experiment data."""
+    out: dict[str, list[dict]] = {
+        "datasets": [],
+        "metrics": [],
+        "baselines": [],
+        "tables": [],
+        "results": [],
+    }
+    content = body["messages"][0]["content"]
+    try:
+        root = ET.fromstring(f"<root>{content}</root>")
+    except ET.ParseError:
+        return message_reply(text=json.dumps(out))
+    blocks = [(element.get("n"), element.text or "") for element in root.iter("block")]
+
+    def first(*keywords: str) -> tuple[str, str] | None:
+        for number, text in blocks:
+            lowered = text.lower()
+            if number and all(word in lowered for word in keywords):
+                return number, text
+        return None
+
+    def add_ref(key: str, name: str, unit: str, *keywords: str) -> None:
+        found = first(*keywords)
+        if found is not None:
+            number, text = found
+            out[key].append(
+                {"name": name, "unit": unit, "block_number": int(number), "quote": text}
+            )
+
+    add_ref("datasets", "ImageNet-1K", "", "dataset")
+    add_ref("metrics", "top-1 accuracy", "%", "metric")
+    add_ref("baselines", "ResNet-50", "", "baseline")
+
+    table_block = first("table 1")
+    if table_block is not None:
+        number, text = table_block
+        out["tables"].append(
+            {
+                "table_no": "Table 1",
+                "caption": "Results on ImageNet-1K.",
+                "block_number": int(number),
+                "quote": text,
+                "rows": [
+                    ["Method", "Top-1 (%)", "Params (M)"],
+                    ["Ours", "82.3", "25.6"],
+                    ["ResNet-50", "76.5", "25.6"],
+                ],
+            }
+        )
+
+    text_result = first("result", "82.3")
+    if text_result is not None:
+        number, text = text_result
+        out["results"].append(
+            {
+                "dataset": "ImageNet-1K",
+                "metric": "top-1 accuracy",
+                "method": "Ours",
+                "value": "82.3",
+                "unit": "%",
+                "table_no": "Table 1",
+                "source": "table",
+                "estimated": False,
+                "block_number": int(number),
+                "quote": text,
+            }
+        )
+
+    figure_result = first("figure 3")
+    if figure_result is not None:
+        number, text = figure_result
+        out["results"].append(
+            {
+                "dataset": "ImageNet-1K",
+                "metric": "top-1 accuracy",
+                "method": "Ours",
+                "value": "84.1" if "84.1" in text else "unknown",
+                "unit": "%",
+                "table_no": "Figure 3",
+                "source": "figure",
+                "estimated": True,
+                "block_number": int(number),
+                "quote": text,
+            }
+        )
+    return message_reply(text=json.dumps(out))
+
 
 def echo_glossary(body: dict) -> ModelReply:
     """Translate block 1 as the glossary targets it was sent, so the browser can see them."""
@@ -642,6 +731,9 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         model.responder = experiment_design_reply
     elif mode == "formula":
         model.responder = formula_reply
+
+    elif mode == "experiment_data":
+        model.responder = experiment_data_reply
     elif mode == "lab":
         model.responder = lab_reply
     elif mode == "conflicts":
@@ -1008,6 +1100,8 @@ def write_fixtures() -> None:
         "experiment.pdf": pdf_samples.experiment_design_pdf(),
         "formula.pdf": pdf_samples.formula_pdf(),
         "references.pdf": pdf_samples.references_pdf(),
+
+        "experiment-data.pdf": pdf_samples.experiment_data_pdf(),
         "outline.pdf": pdf_samples.outline_pdf(),
         "rotate-0.pdf": pdf_samples.transformed_pdf(),
         "rotate-90.pdf": pdf_samples.transformed_pdf(rotate=90),

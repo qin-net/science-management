@@ -16,6 +16,7 @@ import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
 import { ReferencePanel } from "@/components/ReferencePanel";
 import { MotivationPanel } from "@/components/MotivationPanel";
+import { ExperimentDataPanel } from "@/components/ExperimentDataPanel";
 import { ExperimentDesignPanel } from "@/components/ExperimentDesignPanel";
 import { FormulaPanel } from "@/components/FormulaPanel";
 import { RelatedResearchPanel } from "@/components/RelatedResearchPanel";
@@ -1044,23 +1045,47 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               />
             )}
             {version && (
-              <FormulaPanel
-                key={`formula-${version.id}:${version.current_parse_job_id}`}
-                projectId={projectId}
-                paperId={paperId}
-                versionId={version.id}
-                versionNo={version.version_no}
-                canAnalyse={role === "member" || role === "admin" || role === "owner"}
-                available={blocks.loading ? null : Boolean(blocks.data?.items.length)}
-                selection={singleRange ? {
-                  blockId: singleRange.block.id,
-                  pageNo: singleRange.block.page_no,
-                  text: Array.from(singleRange.block.text).slice(
-                    singleRange.start,
-                    singleRange.end,
-                  ).join(""),
-                } : null}
-              />
+              <>
+                <FormulaPanel
+                  key={`formula-${version.id}:${version.current_parse_job_id}`}
+                  projectId={projectId}
+                  paperId={paperId}
+                  versionId={version.id}
+                  versionNo={version.version_no}
+                  canAnalyse={role === "member" || role === "admin" || role === "owner"}
+                  available={blocks.loading ? null : Boolean(blocks.data?.items.length)}
+                  selection={singleRange ? {
+                    blockId: singleRange.block.id,
+                    pageNo: singleRange.block.page_no,
+                    text: Array.from(singleRange.block.text).slice(
+                      singleRange.start,
+                      singleRange.end,
+                    ).join(""),
+                  } : null}
+                />
+                <ExperimentDataPanel
+                  key={`experiment-data-${version.id}:${version.current_parse_job_id}`}
+                  projectId={projectId}
+                  paperId={paperId}
+                  versionId={version.id}
+                  versionNo={version.version_no}
+                  canExtract={role === "member" || role === "admin" || role === "owner"}
+                  available={blocks.loading ? null : Boolean(blocks.data?.items.length)}
+                  onLocate={(evidence) => {
+                    if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                      return false;
+                    }
+                    const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                    if (!target) {
+                      return false;
+                    }
+                    setRange(null);
+                    pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                    return true;
+                  }}
+                />
+              </>
+            )}
             )}
             <LimitationsPanel
               projectId={projectId}

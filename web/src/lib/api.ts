@@ -64,6 +64,7 @@ const MESSAGES: Record<string, string> = {
   experiment_artifact_limit: "该实验已达到附件数量上限",
   experiment_statistics_group: "统计检验每组需要 1 至 20 条不重复的实验记录",
   experiment_statistics_selection: "基线和对比不能使用同一条实验记录",
+  experiment_data_stale: "抽取结果不属于当前 PDF 版本，已丢弃，请重新抽取",
   empty_experiment_artifact: "结果文件为空",
   input_version_in_use: "该数据或环境版本已被实验运行引用，不能删除",
   project_archived: "项目已归档，只读",

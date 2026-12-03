@@ -244,3 +244,27 @@ def unicode_annotation_pdf() -> bytes:
     out = io.BytesIO()
     pdf.write(out)
     return out.getvalue()
+
+
+def experiment_data_pdf() -> bytes:
+    """Dataset, metric, baseline, a small results table and a figure-derived number."""
+    lines = [
+        "Dataset: ImageNet-1K.",
+        "Metric: top-1 accuracy (%).",
+        "Baseline: ResNet-50.",
+        "Table 1: Results on ImageNet-1K.",
+        "Method | Top-1 (%) | Params (M)",
+        "Ours | 82.3 | 25.6",
+        "ResNet-50 | 76.5 | 25.6",
+        "Result: Ours reaches 82.3% top-1 accuracy on ImageNet-1K.",
+        "Figure 3: accuracy rises to 84.1% with more data.",
+    ]
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=10)
+    pdf.add_page()
+    for index, line in enumerate(lines):
+        pdf.text(30, 80 + index * 24, line)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=6)
+    pdf.text(60, 100, uuid.uuid4().hex)
+    return bytes(pdf.output())
