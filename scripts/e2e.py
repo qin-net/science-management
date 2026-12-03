@@ -982,6 +982,45 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
     elif mode == "meeting_diagnose_empty":
         model.default = message_reply(text=json.dumps({"findings": []}))
 
+
+    elif mode in ("debate", "debate_bad"):
+        if mode == "debate_bad":
+            model.default = message_reply(text="{not json")
+        else:
+            def debate_reply(body: dict) -> ModelReply:
+                # Copy the first evidence prefix the server sent, so the happy path cannot fail
+                # because the stub transcribed a quote differently, and add one invented source.
+                root = ET.fromstring(f"<root>{body['messages'][0]['content']}</root>")
+                source = next(root.iter("source"))
+                number = int(source.get("n", "1"))
+                text = (source.text or "").strip()
+                quote = text[:24] if text else "证据"
+
+                def say(role: str, summary: str, uncertainty: str) -> dict:
+                    return {
+                        "role": role,
+                        "text": summary,
+                        "evidence": [
+                            {"source": number, "quote": quote},
+                            {"source": 999, "quote": quote},
+                        ],
+                        "uncertainty": uncertainty,
+                        "open_questions": ["还需要哪些数据才能判断？"],
+                    }
+
+                return message_reply(
+                    text=json.dumps(
+                        {
+                            "turns": [
+                                say("proposer", "提议者认为现有证据支持继续检验。", "medium"),
+                                say("challenger", "质疑者指出证据缺口和替代解释。", "high"),
+                                say("synthesizer", "综合者：现有证据只能部分回答，仍需核实。", "medium"),
+                            ]
+                        }
+                    )
+                )
+
+            model.responder = debate_reply
     elif mode in ("mock_review", "mock_review_bad"):
         if mode == "mock_review_bad":
             model.default = message_reply(text="{not json")

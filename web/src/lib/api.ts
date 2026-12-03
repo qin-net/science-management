@@ -109,6 +109,8 @@ const MESSAGES: Record<string, string> = {
   lab_unsupported_output: "模型没有给出可追溯到本项目文献的报告内容，请重试",
   model_rate_limited: "使用模型太频繁或今日额度已用完，请稍后再试",
   no_readable_papers: "所选文献都没有可用的解析文本，请先等待解析完成",
+  no_debate_evidence:
+    "这个项目还没有可用于辩论的原文、笔记或假设，请先导入并解析文献，或添加笔记/研究假设",
   invalid_blocks: "要翻译的文本块已不在这个版本的当前解析结果里，请刷新后重试",
   term_exists: "术语表里已有这个原文（不区分大小写），请直接改它的译法",
   glossary_full: "这个语言的术语表已满（最多 500 条）",

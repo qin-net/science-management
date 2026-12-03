@@ -2339,3 +2339,58 @@ export type DigitalTwin = {
     event_scan_limit: number;
   };
 };
+
+
+export type DebateSourceKind = "paper" | "note" | "claim";
+export type DebateUncertainty = "low" | "medium" | "high";
+
+export type DebateSource = {
+  source: number;
+  kind: DebateSourceKind;
+  label: string;
+  characters: number;
+  paper_id: string | null;
+  paper_title: string | null;
+  version_id: string | null;
+  block_id: string | null;
+  page_no: number | null;
+  object_id: string;
+};
+
+export type DebateEvidence = {
+  source: number;
+  kind: DebateSourceKind;
+  label: string;
+  quote: string;
+  paper_id: string | null;
+  paper_title: string | null;
+  version_id: string | null;
+  block_id: string | null;
+  page_no: number | null;
+  object_id: string;
+};
+
+export type DebateTurn = {
+  role: "proposer" | "challenger" | "synthesizer";
+  role_label: string;
+  text: string;
+  uncertainty: DebateUncertainty;
+  uncertainty_label: string;
+  open_questions: string[];
+  evidence: DebateEvidence[];
+  dropped_evidence: number;
+};
+
+export type Debate = {
+  project_id: string;
+  question: string;
+  turns: DebateTurn[];
+  sources: DebateSource[];
+  dropped_turns: number;
+  dropped_evidence: number;
+  warnings: string[];
+  disclaimer: string;
+  generated_at: string;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};
