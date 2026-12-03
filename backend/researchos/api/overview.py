@@ -383,11 +383,11 @@ def _next_submission(
     return OverviewSubmission(
         id=item.id,
         venue=item.venue,
-        deadline_at=item.deadline_at,
+        deadline_at=item.deadline_at.astimezone(UTC),
         project_id=item.project_id,
         project_name=names[item.project_id],
         seconds_until=max(0, int((item.deadline_at - now).total_seconds())),
         timezone=item.timezone,
         date_source=item.date_source,
-        verified_at=item.verified_at,
+        verified_at=item.verified_at.astimezone(UTC) if item.verified_at else None,
     )

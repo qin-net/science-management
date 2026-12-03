@@ -19,7 +19,7 @@ def upgrade() -> None:
         sa.Column("id", sa.UUID(), nullable=False),
         sa.Column("workspace_id", sa.UUID(), nullable=False),
         sa.Column("project_id", sa.UUID(), nullable=False),
-        sa.Column("venue", sa.String(200), nullable=False),
+        sa.Column("venue", sa.Text(), nullable=False),
         sa.Column("deadline_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("timezone", sa.String(128), nullable=False),
         sa.Column("date_source", sa.Text(), nullable=False),

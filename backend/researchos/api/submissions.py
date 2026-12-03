@@ -54,18 +54,19 @@ def _render(
             id=item.id,
             project_id=item.project_id,
             venue=item.venue,
-            deadline_at=item.deadline_at,
+            # Instants leave the API in UTC; the display zone is a separate field.
+            deadline_at=item.deadline_at.astimezone(UTC),
             timezone=item.timezone,
             date_source=item.date_source,
-            verified_at=item.verified_at,
+            verified_at=item.verified_at.astimezone(UTC) if item.verified_at else None,
             seconds_until=max(0, int((item.deadline_at - now).total_seconds())),
             past=item.deadline_at < now,
             created_by=item.created_by,
             version=item.version,
             editable=writable,
             deletable=writable,
-            created_at=item.created_at,
-            updated_at=item.updated_at,
+            created_at=item.created_at.astimezone(UTC),
+            updated_at=item.updated_at.astimezone(UTC),
         )
         for item in items
     ]

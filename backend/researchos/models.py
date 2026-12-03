@@ -530,7 +530,7 @@ class SubmissionDeadline(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
-    venue: Mapped[str] = mapped_column(String(200))
+    venue: Mapped[str] = mapped_column(Text)
     deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     timezone: Mapped[str] = mapped_column(String(128))
     date_source: Mapped[str] = mapped_column(Text)
