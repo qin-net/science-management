@@ -306,7 +306,9 @@ test("J3, J5: import adds a paper without a PDF; it opens as metadata and takes 
   await expect(page.locator("label", { hasText: "标题（来自 arXiv）" })).toBeVisible();
 });
 
-test("citation network loads on request and expands outgoing and incoming years", async ({ page }) => {
+test("citation network shares years between the interactive graph and accessible list", async ({
+  page,
+}) => {
   await signUp(page);
   await createProject(page);
   await search(page);
@@ -324,6 +326,24 @@ test("citation network loads on request and expands outgoing and incoming years"
     .toHaveAttribute("href", "https://openalex.org/W1001");
   const references = network.getByRole("region", { name: "本文引用 →" });
   const citations = network.getByRole("region", { name: "← 引用本文" });
+  const graph = network.getByRole("region", { name: "引文关系图" });
+  await expect(graph.getByText("实线 · OpenAlex 已核对的引用关系")).toBeVisible();
+  await expect(graph.locator(".react-flow__edge-path[marker-end]")).toHaveCount(3);
+  const viewport = graph.getByTestId("citation-graph-viewport").locator(".react-flow__viewport");
+  const transform = () => viewport.evaluate((item) => getComputedStyle(item).transform);
+  const beforeZoom = await transform();
+  await graph.getByRole("button", { name: "放大引文图" }).click();
+  await expect.poll(transform).not.toBe(beforeZoom);
+  await graph.getByRole("button", { name: "适配引文图" }).click();
+
+  const outgoingNode = graph.getByRole("group", { name: /本文引用，Synthetic cited study/ });
+  await outgoingNode.click();
+  await expect(graph.getByTestId("citation-graph-selection").getByRole("link"))
+    .toHaveAttribute("href", "https://openalex.org/W1002");
+  const incomingNode = graph.getByRole("group", { name: /引用本文，Synthetic citing study/ });
+  await incomingNode.press("Enter");
+  await expect(graph.getByTestId("citation-graph-selection").getByRole("link"))
+    .toHaveAttribute("href", "https://openalex.org/W1004");
   await references.getByText("2016 年（1）", { exact: true }).click();
   await expect(references.getByRole("link", { name: "Synthetic cited study" }))
     .toHaveAttribute("href", "https://openalex.org/W1002");
@@ -331,6 +351,20 @@ test("citation network loads on request and expands outgoing and incoming years"
   await expect(citations.getByRole("link", { name: "Synthetic citing study" }))
     .toHaveAttribute("href", "https://openalex.org/W1004");
   await expect(references.getByText("年份未知（1）", { exact: true })).toBeVisible();
+
+  const year = network.getByLabel("发表年份", { exact: true });
+  await year.selectOption("2024");
+  await expect(outgoingNode).toHaveCount(0);
+  await expect(incomingNode).toBeVisible();
+  await expect(graph.locator(".react-flow__edge-path[marker-end]")).toHaveCount(1);
+  await expect(citations.getByRole("link", { name: "Synthetic citing study" })).toBeVisible();
+  await expect(references).toContainText("所选年份 0 条");
+  await year.selectOption("unknown");
+  await expect(incomingNode).toHaveCount(0);
+  await expect(references.getByRole("link", { name: "Synthetic reference without a year" }))
+    .toHaveAttribute("href", "https://openalex.org/W1003");
+  await year.selectOption("all");
+  await expect(graph.locator(".react-flow__edge-path[marker-end]")).toHaveCount(3);
   expect((await control(page, "/seen?source=openalex")).count).toBe(originalRequests + 3);
 });
 
