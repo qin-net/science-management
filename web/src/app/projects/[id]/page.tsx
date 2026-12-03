@@ -30,6 +30,7 @@ import { ProjectPlanning } from "@/components/ProjectPlanning";
 import { ProjectOutcomes } from "@/components/ProjectOutcomes";
 import { RadarPanel } from "@/components/RadarPanel";
 import { ResearchDna } from "@/components/ResearchDna";
+import { RelatedWorkPanel } from "@/components/RelatedWorkPanel";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
 import { Submissions } from "@/components/Submissions";
 import { SurveyPanel } from "@/components/SurveyPanel";
@@ -637,6 +638,11 @@ export default function ProjectPage() {
             <LiteratureComparison key={`comparison:${project.data.id}`} projectId={project.data.id} />
             <ConflictsPanel
               key={`conflicts:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <RelatedWorkPanel
+              key={`related-work-${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />

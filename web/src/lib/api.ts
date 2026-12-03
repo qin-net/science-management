@@ -60,6 +60,8 @@ const MESSAGES: Record<string, string> = {
   duplicate_comparison_papers: "选择的文献有重复，请重新选择",
   invalid_comparison_dimension: "对比维度无效，请刷新后重试",
   duplicate_comparison_dimension: "对比维度有重复，请刷新后重试",
+
+  invalid_dimension: "所选矩阵维度不存在，请刷新后重试",
   experiment_attachment_size: "请选择 1 字节至 1 MiB 的结果文件",
   experiment_artifact_limit: "该实验已达到附件数量上限",
   experiment_statistics_group: "统计检验每组需要 1 至 20 条不重复的实验记录",

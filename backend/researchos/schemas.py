@@ -1647,6 +1647,109 @@ class SurveyOut(BaseModel):
     generated_at: datetime | None = None
 
 
+# --- Related Work drafts from selected matrix cells (MATRIX-04) -----------------------------
+
+
+class RelatedWorkRequest(Strict):
+    """A bounded selection of project papers and matrix dimensions; no client-supplied text."""
+
+    paper_ids: list[uuid.UUID] = Field(min_length=2, max_length=8)
+    dimensions: list[str] = Field(min_length=1, max_length=8)
+    language: Literal["zh", "en"] = "zh"
+
+    @field_validator("paper_ids")
+    @classmethod
+    def distinct_papers(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(value) != len(set(value)):
+            raise ValueError("paper IDs must be distinct")
+        return value
+
+    @field_validator("dimensions")
+    @classmethod
+    def distinct_dimensions(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("dimensions must be distinct")
+        for item in value:
+            if not item or len(item) > 48:
+                raise ValueError("a dimension key is empty or too long")
+            if "\x00" in item:
+                raise ValueError("a dimension key cannot contain NUL")
+        return value
+
+
+class RelatedWorkEvidenceOut(BaseModel):
+    """The saved matrix-cell snapshot and its live status, for a link back to the paper."""
+
+    block_id: uuid.UUID
+    version_id: uuid.UUID
+    page_no: int
+    status: Literal["current", "superseded_version", "superseded_parse", "missing"]
+
+
+class RelatedWorkCellOut(BaseModel):
+    cell_id: str
+    paper_id: uuid.UUID
+    paper_title: str | None
+    dimension: str
+    dimension_label: str
+    text: str
+    version: int
+    source: RelatedWorkEvidenceOut | None
+
+
+class RelatedWorkParagraphOut(BaseModel):
+    text: str
+    citation_keys: list[str]
+    cells: list[RelatedWorkCellOut]
+
+
+class RelatedWorkSectionOut(BaseModel):
+    heading: str
+    paragraphs: list[RelatedWorkParagraphOut]
+
+
+class RelatedWorkReferenceOut(BaseModel):
+    key: str
+    key_source: Literal["citation_key", "doi", "arxiv_id"]
+    paper_id: uuid.UUID
+    paper_title: str | None
+    authors: list[str]
+    year: int | None
+    doi: str | None
+    arxiv_id: str | None
+
+
+class RelatedWorkUnavailableOut(BaseModel):
+    paper_id: uuid.UUID
+    paper_title: str | None
+    reason: Literal["no_cells", "no_citation_key"]
+
+
+class RelatedWorkDraftOut(BaseModel):
+    title: str
+    sections: list[RelatedWorkSectionOut]
+    references: list[RelatedWorkReferenceOut]
+
+
+class RelatedWorkOut(BaseModel):
+    status: Literal["completed", "partial", "empty"]
+    empty_reason: Literal["no_cells", "empty_cells", "no_citation_key"] | None = None
+    missing_cells: int = 0
+    unavailable: list[RelatedWorkUnavailableOut] = Field(default_factory=list)
+    draft: RelatedWorkDraftOut | None = None
+    # "template" is the deterministic assembly; "model" only when a model draft passed checks.
+    mode: Literal["template", "model"] = "template"
+    fallback_reason: Literal[
+        "model_not_configured", "model_error", "invalid_output"
+    ] | None = None
+    dropped_citations: int = 0
+    dropped_claims: int = 0
+    truncated: bool = False
+    model: str | None = None
+    usage: AskUsageOut | None = None
+    generated_at: datetime | None = None
+
+
 class MotivationOut(BaseModel):
     author_statements: list[AnswerSegmentOut]
     interpretations: list[AnswerSegmentOut]

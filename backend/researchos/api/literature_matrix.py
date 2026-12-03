@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from researchos.agent_records import EvidenceStatus
 from researchos.api.matrix_dimensions import DimensionOut, list_for_project, render_dimension
+from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.models import (
@@ -21,6 +22,8 @@ from researchos.models import (
     PaperVersion,
     User,
 )
+from researchos.related_work import generate as generate_related_work
+from researchos.schemas import RelatedWorkOut, RelatedWorkRequest
 from researchos.security import current_user, require_project, require_writable_project
 
 router = APIRouter(prefix="/projects/{project_id}/literature-matrix", tags=["literature matrix"])
@@ -228,6 +231,25 @@ def get_matrix(
             render_dimension(item) for item in list_for_project(db, project_id)
         ],
     )
+
+
+@router.post("/related-work", response_model=RelatedWorkOut)
+def generate_related_work_draft(
+    project_id: uuid.UUID,
+    payload: RelatedWorkRequest,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> RelatedWorkOut:
+    """Compose a Related Work draft from selected matrix cells only.
+
+    Viewers may generate because the response is read-only; appending is a manuscript write and
+    stays behind the existing manuscript endpoint. Archived projects remain readable.
+    """
+    project, _ = require_project(db, user, project_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return generate_related_work(db, settings, project, payload, user)
 
 
 def _trend_label(dimension: str, raw: str) -> tuple[str, str, bool] | None:

@@ -174,7 +174,7 @@ data/       本地数据库与上传文件（不入库）
 2. PROJ-04 在现有依赖关系上接入 React Flow 图视图和里程碑验收。
 3. 图表提取（READ-04）：验证 Docling 路径及表格区域；评估问答、总结等其他模型功能是否使用用户记忆。
 4. [P1.2](specs/020-p1-literature-analysis.md) 已有后台执行与进度页面，[Spec 037](specs/037-p1-literature-agent-two-tools.md) 已验收两工具最小切片；LangGraph 与真实模型质量验收另做。
-5. [P1.3 文献矩阵](specs/021-p1-literature-matrix.md) 支持人工对照和 PDF 出处；[研究问题和假设](specs/022-p1-research-questions.md) 支持范围、证伪条件和状态。[版本化研究方案](specs/023-p1-research-plans.md) 已保留每版问题、假设、文献快照；P1.4 人工写作见 [specs/024](specs/024-p1-writing-workspace.md)。
+5. [P1.3 文献矩阵](specs/021-p1-literature-matrix.md) 支持人工对照和 PDF 出处；[相关工作初稿](specs/matrix-related-work.md) 只用所选矩阵单元格生成带引用和反向原文链接的初稿，可显式追加到稿件。 [研究问题和假设](specs/022-p1-research-questions.md) 支持范围、证伪条件和状态。[版本化研究方案](specs/023-p1-research-plans.md) 已保留每版问题、假设、文献快照；P1.4 人工写作见 [specs/024](specs/024-p1-writing-workspace.md)。
 6. 项目页「项目周报」加载并保存所选日期范围后，可从当前版或历史版点击「导出组会 PPTX」。文件在浏览器生成，幻灯片文字为原生文本，事件 ID 在备注里；本机 PowerPoint 中文样例已通过文字边界和可编辑性检查，其他环境及多主题未验收（[specs/026](specs/026-p1-meeting-pptx.md)）。
 7. 同一周报版本可点击「下载成果包 ZIP」，包含 TXT、PPTX 和 `manifest.json`；使用 HTTPS 或 localhost。缺件会在页面及清单中提示（[specs/027](specs/027-p1-delivery-bundle.md)）。也可归档完整 ZIP，之后从周报同一版本重新下载（需数据库迁移到 `0024` 或更新）。
 8. 项目页「文献雷达」可保存追踪范围、手动采样并比较同范围窗口，展示每源状态和缓存。部分失败不覆盖完整基线，移出不代表文献下架。需要迁移到 `0025`；自动订阅尚未接入。

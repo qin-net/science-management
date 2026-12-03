@@ -76,6 +76,7 @@
 | [046-p0-task-dependencies.md](./046-p0-task-dependencies.md) | P0 前置任务、AI 草案接受与首页待办（HOME-03） |
 | [matrix-trend-timeline.md](./matrix-trend-timeline.md) | P1 文献矩阵趋势与技术演进时间线（MATRIX-03） |
 | [literature-comparison.md](./literature-comparison.md) | P1 基于矩阵单元格的多篇论文对比与条件可比性判断（READ-18） |
+| [matrix-related-work.md](./matrix-related-work.md) | P1 由所选矩阵单元格生成 Related Work 初稿（MATRIX-04） |
 | [047-p1-experiment-design.md](./047-p1-experiment-design.md) | P1：单篇文献的实验设计分析（READ-13） |
 | [047-p1-reproducibility-guide.md](./047-p1-reproducibility-guide.md) | P1：单篇文献的复现指南、逐字引用校验与缺失信息清单（READ-17） |
 | [home-next-steps.md](./home-next-steps.md) | HOME-09：首页规则派生的下一步科研建议 |
