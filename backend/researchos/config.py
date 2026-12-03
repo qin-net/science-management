@@ -58,6 +58,13 @@ class Settings(BaseSettings):
     dblp_base_url: str = "https://dblp.org"
     semantic_scholar_base_url: str = "https://api.semanticscholar.org"
     semantic_scholar_api_key: SecretStr = SecretStr("")
+    # IEEE Xplore Metadata API (specs/ieee-acm-sources). Without the key the source reports
+    # itself unavailable and sends no request; it never falls back to scraping.
+    ieee_api_key: SecretStr = SecretStr("")
+    ieee_base_url: str = "https://ieeexploreapi.ieee.org"
+    # The ACM view is a filtered view of Crossref metadata for the DOI prefix 10.1145.
+    # Production talks to Crossref itself; the separate setting lets tests point at a stub.
+    acm_base_url: str = "https://api.crossref.org"
     search_source_timeout_seconds: float = Field(default=10.0, gt=0)
     search_max_wait_seconds: float = Field(default=8.0, ge=0)
     search_embedding_model_dir: str = ""

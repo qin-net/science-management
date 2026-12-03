@@ -1,0 +1,35 @@
+{
+  "status": "ok",
+  "message-type": "work-list",
+  "message": {
+    "total-results": 3,
+    "items": [
+      {
+        "DOI": "10.1145/3571234.3571235",
+        "title": ["Synthetic ACM lead"],
+        "author": [
+          {"given": "Dana", "family": "Chen"},
+          {"given": "Marta", "family": "Silva"}
+        ],
+        "issued": {"date-parts": [[2022]]},
+        "container-title": ["ACM Fixture Conference"],
+        "abstract": "<jats:p>A synthetic ACM abstract.</jats:p>",
+        "is-referenced-by-count": 12,
+        "URL": "https://doi.org/10.1145/3571234.3571235"
+      },
+      {
+        "DOI": "10.1145/9988776.9988777",
+        "title": ["Synthetic ACM journal record"],
+        "author": [{"given": "Rui", "family": "Chen"}],
+        "issued": {"date-parts": [[2021]]},
+        "container-title": ["ACM Fixture Journal"],
+        "URL": "https://doi.org/10.1145/9988776.9988777"
+      },
+      {
+        "DOI": "10.9999/not-acm",
+        "title": ["A record outside the ACM prefix"],
+        "issued": {"date-parts": [[2020]]}
+      }
+    ]
+  }
+}

@@ -54,6 +54,7 @@ class Merged:
     landing_url: str | None
     pmid: str | None = None
     pmcid: str | None = None
+    ieee_id: str | None = None
     score: float = 0.0
     similar_to: list[str] = field(default_factory=list)
     similar_papers: list[str] = field(default_factory=list)
@@ -107,7 +108,7 @@ def _combine(group: list[tuple[Record, int]]) -> Merged:
     records = [record for record, _ in group]
 
     def pick(name: str):
-        for source in (*PRIORITY[name], "pubmed", "dblp", "semantic_scholar"):
+        for source in (*PRIORITY[name], "pubmed", "dblp", "semantic_scholar", "ieee", "acm"):
             for record in records:
                 value = getattr(record, name)
                 if record.source == source and value:
@@ -127,6 +128,10 @@ def _combine(group: list[tuple[Record, int]]) -> Merged:
             if value := getattr(pubmed_record, name):
                 values[name] = value
                 provenance[name] = "pubmed"
+    ieee_record = next((record for record in records if record.source == "ieee"), None)
+    if ieee_record is not None and ieee_record.ieee_id:
+        values["ieee_id"] = ieee_record.ieee_id
+        provenance["ieee_id"] = "ieee"
 
     # Several records of one source can land in a group; the best-ranked one speaks for it.
     years: dict[str, int] = {}

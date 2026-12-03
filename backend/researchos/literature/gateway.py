@@ -29,6 +29,9 @@ LOCK_KEYS = {
     "pubmed": 740_003,
     "dblp": 740_004,
     "semantic_scholar": 740_005,
+    "ieee": 740_006,
+    # The ACM view is Crossref metadata, so it shares Crossref's advisory lock.
+    "acm": 740_002,
 }
 NAMES = {
     "arxiv": "arXiv",
@@ -37,12 +40,15 @@ NAMES = {
     "pubmed": "PubMed",
     "dblp": "DBLP",
     "semantic_scholar": "Semantic Scholar",
+    "ieee": "IEEE Xplore",
+    "acm": "ACM Digital Library",
 }
 OPENALEX_SPACING = 0.2
 DEFAULT_COOLDOWN = 60.0
 DEFAULT_CROSSREF_INTERVAL = 1.0
 DBLP_INTERVAL = 2.0
 SEMANTIC_SCHOLAR_INTERVAL = 1.0
+IEEE_INTERVAL = 1.0
 DEFAULT_SEARCH_COST_USD = 0.001
 RETRY_PAUSE = 0.3
 
@@ -167,6 +173,10 @@ def _interval(settings: Settings, source: str, learned: float | None) -> float:
         return DBLP_INTERVAL
     if source == "semantic_scholar":
         return SEMANTIC_SCHOLAR_INTERVAL
+    if source == "ieee":
+        return IEEE_INTERVAL
+    if source == "acm":
+        return learned or DEFAULT_CROSSREF_INTERVAL
     return OPENALEX_SPACING
 
 
@@ -320,7 +330,7 @@ def _execute(
         if attempts < max_attempts:
             time.sleep(max(RETRY_PAUSE, interval if source in LOCK_KEYS else 0.0))
     learned = None
-    if result is not None and source == "crossref":
+    if result is not None and source in ("crossref", "acm"):
         learned = _crossref_interval(result.headers)
     extra_state: dict = {"interval": learned}
 
@@ -336,6 +346,14 @@ def _execute(
     status = result.status
     if status == 429:
         return _rate_limited(conn, source, name, interval, result)
+    if source == "ieee" and status in (401, 403):
+        _finish(conn, source, interval, extra_state)
+        return SourceOutcome(
+            source,
+            "unauthorized",
+            message=f"{name} 拒绝了 API key（HTTP {status}），请检查 IEEE_API_KEY",
+            extra={"reason": "ieee_api_key_invalid"},
+        )
     if status == 404 and op == "lookup":
         _finish(conn, source, interval, extra_state)
         return SourceOutcome(source, "not_found", message=f"{name} 没有这条记录")

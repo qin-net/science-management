@@ -12,8 +12,9 @@
 | --- | --- |
 | 注册、登录、退出；Workspace 与成员角色 | OIDC/Keycloak、账号恢复 |
 | 项目创建、编辑、归档。项目资料入口关联目标、背景、假设、文献、实验和组会，可直接查看稿件及下载归档成果。 | 项目级权限（同 Workspace 成员可见全部项目） |
-| PDF 上传、校验、去重、版本、元数据和可选私有 S3（[存储配置](specs/041-p0-s3-paper-storage.md)） | Semantic Scholar 等其他来源 |
+| PDF 上传、校验、去重、版本、元数据和可选私有 S3（[存储配置](specs/041-p0-s3-paper-storage.md)） | 机构订阅全文下载 |
 | 文献检索融合、DOI/arXiv 去重，按摘要、DOI 和来源被引次数筛选。支持本地 E5 和逐次启用的远端 BGE-M3 重排。[specs/040](specs/040-p0-literature-ranking.md) | 其他来源与多轮检索 |
+| IEEE Xplore 元数据接口与 ACM Digital Library 视图（Crossref 10.1145）：显式选择、独立来源状态、去重保留来源；IEEE key 缺失时报告 `ieee_api_key_missing` 且不发请求。[specs/ieee-acm-sources](specs/ieee-acm-sources.md) | 机构订阅全文下载；不抓取 IEEE/ACM 页面 |
 | 持久化解析任务：租约、重试、取消、重启恢复 | 章节、结构化表格、公式识别（Docling 未接入默认流程） |
 | PDFium 文本块（页码、坐标、内容 hash）及可选私有全文索引 | OCR 文字与结构质量评估 |
 | PDFium 图注及原文裁图，阅读器支持跳转原页（specs/018） | 表格裁图、Docling 图表、独立矢量路径定位 |
@@ -28,7 +29,7 @@
 | 段落翻译（中文/英文）：阅读页一键翻译当前页的文本块，译文显示在原文下、标「机器翻译」；同一段文字按内容哈希只翻一次，重新解析后仍复用；只读成员能看不能发起 | 全文双语对照、跨行合并成句再翻、编辑单条译文 |
 | 翻译术语表：项目页按目标语言维护「原文 → 译法」，翻译时只把命中的术语发给模型；改动术语后，含这个词的译文标「术语表已变」，点翻译才重译，不含的不受影响 | 自动抽取术语、导入导出、核对译文是否真的用了术语 |
 | AI 任务草案：任务区按项目目标、背景、未完成任务（可选文献）生成最多 10 条草案，带理由、出处原文与前置任务/草案；修改后点接受才建任务。前置关系随已确认草案保存，看板与首页待办可查看等待条件 | 换说法的重复检测、自动重试 |
-| 三源检索（来源状态、去重合并、缓存、限速）；按 DOI / arXiv ID 导入无 PDF 文献 | 自动下载 PDF；OpenAlex key 与 Crossref polite pool 的在线路径 |
+| 三源默认检索与可选 PubMed、DBLP、Semantic Scholar、IEEE Xplore、ACM Digital Library 视图（来源状态、去重合并、缓存、限速）；按 DOI / arXiv ID 导入无 PDF 文献 | 自动下载 PDF；OpenAlex key 与 Crossref polite pool 的在线路径 |
 | 自然语言检索：一句话描述由模型解析成主题、领域、年份与中英文关键词，点关键词即带年份检索；原描述与解析结果存为项目检索记录，可回看、删除；有用户记忆时一并发给模型 | 按领域过滤来源、跨关键词合并结果、多轮检索（LIT-09） |
 | 用户记忆：首页「我的研究记忆」按研究方向、偏好记录，只有本人可见；可手写、编辑、删除；可让模型按当前工作区进行中项目推断，推断的条目标「AI 推断」并列出依据项目，编辑或确认后变成「我说的」 | 问答、总结、翻译、任务草案使用记忆；从阅读行为推断；项目记忆（BRAIN-07） |
 
@@ -69,6 +70,8 @@ bash scripts/doctor.sh   # 逐项检查数据库、迁移、存储、Worker 心�
 - `MAX_UPLOAD_MB`、`STORAGE_DIR`：上传大小上限与文件目录，默认 `data/files`。
 - `CONTACT_EMAIL`：写进 User-Agent 与 Crossref 的 `mailto`，让 Crossref 把请求放进 polite pool（未在线验证）。留空也能用。
 - `OPENALEX_API_KEY`：留空时与同一出口 IP 的所有请求共用 OpenAlex 每日额度（D-009），界面会提示。key 只放在请求头里（带 key 的在线路径未验证）。
+- `IEEE_API_KEY`：IEEE Xplore Metadata API 的 key。留空时选择 IEEE 会在来源状态中显示 `unavailable` / `ieee_api_key_missing`，不发送任何请求，也不返回假结果。该 API 要求 key 出现在查询参数里，因此应用关闭了 httpx 记录完整 URL 的日志。
+- ACM Digital Library 不是独立 API：来源视图用 Crossref 元数据筛选 DOI 前缀 `10.1145/`，只保存元数据与外链，不抓取 ACM 页面。
 - `SEARCH_USER_PER_MINUTE` 等检索相关项见 `.env.example`。arXiv 的请求间隔不能小于 3 秒。
 - `DOCLING_PYTHON`：Docling 独立环境的 Python 绝对路径，留空即禁用。Docling 适配器代码存在，但本仓库没有它的安装脚本，也没有在默认流程中验证过。
 - `API_ORIGIN`：Web 转发 `/api` 的目标，默认 `http://127.0.0.1:8000`。它在 `next build` 时编译进产物，要在构建环境里设置，不读 `.env`。

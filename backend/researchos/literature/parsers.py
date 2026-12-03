@@ -628,3 +628,92 @@ def _semantic_scholar_item(item: dict, paper_id: str) -> Record:
         citations=_int(item.get("citationCount")),
         landing_url=f"https://www.semanticscholar.org/paper/{paper_id.lower()}?utm_source=api",
     )
+
+
+# --- IEEE Xplore -------------------------------------------------------------------
+
+
+_IEEE_ARTICLE_NUMBER = re.compile(r"[1-9][0-9]{0,11}")
+
+
+def parse_ieee_search(body: bytes, limit: int) -> tuple[list[Record], int | None]:
+    """Metadata only. The Xplore API is asked for JSON. A missing or malformed document is a
+    BadResponse, never an empty result set pretending the search found nothing."""
+    data = _json(body, "IEEE Xplore")
+    articles = data.get("articles")
+    if not isinstance(articles, list):
+        raise BadResponse("IEEE Xplore response has no articles list")
+    total = _int(data.get("total_records"))
+    if total is not None and total > 2_147_483_647:
+        raise BadResponse("IEEE Xplore returned an invalid result count")
+    records = [
+        record
+        for item in articles[:limit]
+        if isinstance(item, dict) and (record := _ieee_item(item)) is not None
+    ]
+    if articles and not records:
+        raise BadResponse("IEEE Xplore returned no usable publication records")
+    if total == 0 and articles:
+        raise BadResponse("IEEE Xplore returned an inconsistent result count")
+    return records, total
+
+
+def _ieee_item(item: dict) -> Record | None:
+    number: str | None = None
+    raw_number = item.get("article_number")
+    if isinstance(raw_number, int) and not isinstance(raw_number, bool):
+        number = str(raw_number)
+    elif isinstance(raw_number, str):
+        number = raw_number.strip()
+    if number is not None and not _IEEE_ARTICLE_NUMBER.fullmatch(number):
+        number = None
+
+    people = item.get("authors")
+    people = people.get("authors") if isinstance(people, dict) else people
+    names = [
+        name
+        for person in (people if isinstance(people, list) else [])
+        if (name := plain(person.get("full_name") if isinstance(person, dict) else person, 500))
+    ]
+    year = item.get("publication_year")
+    if isinstance(year, str) and re.fullmatch(r"[0-9]{4}", year.strip()):
+        year = int(year.strip())
+    doi = normalize_doi(plain(item.get("doi"), 255))
+    title = plain(item.get("article_title") or item.get("title"), 2000)
+    if not (title or doi or number):
+        return None
+    landing = safe_url(item.get("html_url"))
+    if landing is None and number:
+        landing = f"https://ieeexplore.ieee.org/document/{number}"
+    return Record(
+        source="ieee",
+        title=title,
+        authors=names,
+        year=_year(year),
+        venue=plain(item.get("publication_title"), 1000),
+        doi=doi,
+        arxiv_id=arxiv_id_from_doi(doi),
+        abstract=plain(item.get("abstract")),
+        # A pdf_url from Xplore is not evidence of open access; only the record page is kept.
+        landing_url=landing,
+        ieee_id=number,
+    )
+
+
+# --- ACM Digital Library (Crossref 10.1145 view) -----------------------------------
+
+
+def parse_acm_search(body: bytes, limit: int) -> tuple[list[Record], int | None]:
+    """Crossref items are only kept and relabelled when their DOI is under ACM's prefix."""
+    records, total = parse_crossref_search(body)
+    acm: list[Record] = []
+    for record in records:
+        if record.doi and record.doi.startswith("10.1145/"):
+            record.source = "acm"
+            acm.append(record)
+    if records and not acm:
+        raise BadResponse("Crossref returned no ACM records for the ACM view")
+    # If upstream ignored the prefix filter, do not report its larger count as ACM's.
+    if total is not None and len(acm) != len(records):
+        total = len(acm)
+    return acm[:limit], total

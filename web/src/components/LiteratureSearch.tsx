@@ -22,6 +22,8 @@ const SOURCE_NAMES: Record<SourceName, string> = {
   pubmed: "PubMed",
   dblp: "DBLP",
   semantic_scholar: "Semantic Scholar",
+  ieee: "IEEE Xplore",
+  acm: "ACM Digital Library",
 };
 const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as SourceName[];
 const DEFAULT_SOURCES: SourceName[] = ["arxiv", "openalex", "crossref"];
@@ -36,6 +38,7 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
   throttled: "本地限速",
   bad_request: "请求被拒",
   bad_response: "响应不可用",
+  unauthorized: "未授权",
 };
 
 const RANKING_NOTES: Record<SearchResponse["ranking_status"], string> = {
@@ -92,6 +95,7 @@ function SourceBadges({ sources }: { sources: SearchResponse["sources"] }) {
           data-testid="source-status"
           data-source={name}
           data-status={report.status}
+          data-reason={report.reason ?? undefined}
         >
           <span className={`badge ${report.status === "ok" ? "succeeded" : "failed"}`}>
             {SOURCE_NAMES[name]}：{STATUS_LABELS[report.status]}
@@ -165,6 +169,7 @@ function ResultItem({
         来源：{result.sources.map((name) => SOURCE_NAMES[name]).join("、")}
         {result.doi && ` · DOI ${result.doi}`}
         {result.arxiv_id && ` · arXiv ${result.arxiv_id}`}
+        {result.ieee_id && ` · IEEE ${result.ieee_id}`}
       </span>
       {typeof result.relevance === "number" && (
         <span className="small" data-testid="result-relevance">语义相关性 {result.relevance.toFixed(3)}</span>
@@ -416,6 +421,15 @@ export function LiteratureSearch({
           {usesSemanticScholar && (
             <a href="https://api.semanticscholar.org/license/" target="_blank"
               rel="noreferrer" className="small">Semantic Scholar API 条款</a>
+          )}
+          {sources.includes("ieee") && (
+            <a href="https://developer.ieee.org/docs/read/Metadata_API_details" target="_blank"
+              rel="noreferrer" className="small">IEEE Xplore API 条款</a>
+          )}
+          {sources.includes("acm") && (
+            <span className="muted small" role="status" data-testid="acm-note">
+              ACM 记录来自 Crossref 的 10.1145 元数据，不抓取 ACM 页面。
+            </span>
           )}
         </fieldset>
         {sources.includes("dblp") && (

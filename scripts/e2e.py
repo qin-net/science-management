@@ -55,6 +55,8 @@ EMPTY = {
     "crossref": Reply(
         body='{"message": {"total-results": 0, "items": []}}', headers=JSON
     ),
+    "ieee": Reply(body='{"total_records": 0, "articles": []}', headers=JSON),
+    "acm": Reply(body='{"message": {"total-results": 0, "items": []}}', headers=JSON),
 }
 # Seconds a "slow" source stays silent: longer than SEARCH_SOURCE_TIMEOUT_SECONDS (2) so it times
 # out, and the one retry makes the source take about four seconds in all.
@@ -101,6 +103,11 @@ def _markup(reply: Reply, source: str) -> Reply:
         data = json.loads(body)
         for work in data["results"]:
             work["title"] = hostile + (work.get("title") or "")
+        body = json.dumps(data)
+    elif source == "ieee":
+        data = json.loads(body)
+        for article in data["articles"]:
+            article["article_title"] = hostile + (article.get("article_title") or "")
         body = json.dumps(data)
     else:
         data = json.loads(body)
@@ -801,6 +808,9 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
         "DBLP_BASE_URL": f"{upstream.url}/dblp",
         "SEMANTIC_SCHOLAR_BASE_URL": f"{upstream.url}/semantic_scholar",
         "SEMANTIC_SCHOLAR_API_KEY": "",
+        "IEEE_BASE_URL": f"{upstream.url}/ieee",
+        "IEEE_API_KEY": "",
+        "ACM_BASE_URL": f"{upstream.url}/acm",
         "OPENALEX_API_KEY": "",
         "SEARCH_SOURCE_TIMEOUT_SECONDS": "2",
         "SEARCH_MAX_WAIT_SECONDS": "3",

@@ -26,6 +26,7 @@ FAILED = {
     "throttled",
     "bad_request",
     "bad_response",
+    "unauthorized",
 }
 
 
@@ -66,6 +67,15 @@ def charge_user(
 
 
 def _search_one(settings: Settings, source: str, q: dict, *, retry: bool = True) -> SourceOutcome:
+    if source == "ieee" and not http.ieee_api_key(settings):
+        # The user selected IEEE, so it must appear in the response with an explicit reason.
+        # No request is sent and no result is invented.
+        return SourceOutcome(
+            "ieee",
+            "unavailable",
+            message="未配置 IEEE Xplore API key（IEEE_API_KEY），无法检索 IEEE Xplore",
+            extra={"reason": "ieee_api_key_missing"},
+        )
     request = http.build_search(
         settings, source, q["query"], q["limit"], q["year_from"], q["year_to"]
     )
@@ -182,6 +192,7 @@ def result_view(merged: Merged, by_key: dict, by_title: dict) -> dict:
         "arxiv_id": merged.arxiv_id,
         **({"pmid": merged.pmid} if merged.pmid else {}),
         **({"pmcid": merged.pmcid} if merged.pmcid else {}),
+        **({"ieee_id": merged.ieee_id} if merged.ieee_id else {}),
         "abstract": merged.abstract,
         "sources": merged.sources,
         "provenance": merged.provenance,

@@ -32,6 +32,9 @@ CROSSREF_SELECT = (
     "DOI,title,author,issued,published,container-title,abstract,is-referenced-by-count,URL"
 )
 SEMANTIC_SCHOLAR_FIELDS = "paperId,title,authors,year,venue,externalIds,citationCount"
+# ACM Digital Library assigns every record a DOI under this prefix. The "acm" source is a
+# Crossref view limited to that prefix, so no ACM page is fetched or scraped.
+ACM_DOI_PREFIX = "10.1145/"
 _ARXIV_TERM_DROP = re.compile(r"[^\w.\-]", re.UNICODE)
 
 
@@ -83,6 +86,14 @@ def arxiv_search_query(query: str, year_from: int | None, year_to: int | None) -
         high = f"{year_to or 2999:04d}12312359"
         text += f" AND submittedDate:[{low} TO {high}]"
     return text
+
+
+def ieee_api_key(settings: Settings) -> str:
+    """The configured IEEE Xplore key, or an empty string. Tolerates a plain string so tests
+    can set it without constructing a SecretStr."""
+    value = settings.ieee_api_key
+    get = getattr(value, "get_secret_value", None)
+    return str(get()) if callable(get) else str(value or "")
 
 
 def _headers(settings: Settings, source: str) -> dict[str, str]:
@@ -167,6 +178,41 @@ def build_search(
             params,
             headers,
         )
+    if source == "ieee":
+        key = ieee_api_key(settings)
+        if not key:
+            # The search path reports this explicitly before calling here; never send a request
+            # with an empty credential and never invent results.
+            return None
+        ieee_params: dict[str, str | int] = {
+            # The Xplore Metadata API takes its credential as a query parameter. It must not be
+            # logged; logs.py silences httpx's URL-bearing request line.
+            "apikey": key,
+            "format": "json",
+            "querytext": query,
+            "max_records": limit,
+            "start_record": 1,
+        }
+        if year_from is not None:
+            ieee_params["start_year"] = year_from
+        if year_to is not None:
+            ieee_params["end_year"] = year_to
+        return Request(
+            f"{settings.ieee_base_url.rstrip('/')}/api/v1/search/articles",
+            ieee_params,
+            headers,
+        )
+    if source == "acm":
+        params = {"query.bibliographic": query, "select": CROSSREF_SELECT, "rows": limit}
+        filters = [f"prefix:{ACM_DOI_PREFIX.rstrip('/')}"]
+        if year_from is not None:
+            filters.append(f"from-pub-date:{year_from}")
+        if year_to is not None:
+            filters.append(f"until-pub-date:{year_to}")
+        params["filter"] = ",".join(filters)
+        if settings.contact_email:
+            params["mailto"] = settings.contact_email
+        return Request(f"{settings.acm_base_url.rstrip('/')}/works", params, headers)
     params = {"query.bibliographic": query, "select": CROSSREF_SELECT, "rows": limit}
     filters = []
     if year_from is not None:
@@ -339,6 +385,10 @@ def parse_search(
         return parsers.parse_dblp_search(body, limit)
     if source == "semantic_scholar":
         return parsers.parse_semantic_scholar_search(body, limit)
+    if source == "ieee":
+        return parsers.parse_ieee_search(body, limit)
+    if source == "acm":
+        return parsers.parse_acm_search(body, limit)
     return parsers.parse_crossref_search(body)
 
 

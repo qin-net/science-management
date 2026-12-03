@@ -31,7 +31,7 @@
 | LIT-04 | Semantic Scholar | P1 | 进行中 | 远端离线与 Chromium 已验证可选检索、雷达入口及本地排序。真实公共额度与密钥联机验收待补。 |
 | LIT-05 | PubMed | P1 | 进行中 | 远端离线与 Chromium 已验证可选 PubMed、原页、DOI 融合、PMID 和 PMCID 保留；真实 NCBI 联机验收待补。 |
 | LIT-06 | DBLP | P1 | 进行中 | 远端离线与 Chromium 已验证检索和雷达选择、DBLP 原页及年份限制；真实 DBLP 联机验收待补。 |
-| LIT-07 | IEEE/ACM | P2 | 未做 |  |
+| LIT-07 | IEEE/ACM | P2 | 进行中 | IEEE Xplore Metadata API（需 `IEEE_API_KEY`，缺失时显式 `unavailable` / `ieee_api_key_missing` 且不发请求）与 ACM Digital Library 的 Crossref `10.1145` 视图已实现，见 [规格](./ieee-acm-sources.md)；静态检查通过，后端假 HTTP 用例与 Chromium 验收待补，远端验收待补。 |
 | LIT-08 | 自然语言检索 | P0 | 完成 | `specs/016` 第 7 节：一句话描述解析成主题、领域、年份与中英文关键词，原描述与解析存为检索记录；点关键词走三源检索；真实模型实测一次。限制：领域不过滤、不跨关键词合并（D-029） |
 | LIT-09 | 研究问题驱动多轮检索 | P1 | 进行中 | specs/020、037：后台多轮 PDF 补查、可选一次 Crossref 公开检索、证据报告与独立阅读线索；specs/038：项目页分析历史分页与空/错误状态；未做更多来源、自动导入、LangGraph 或真实模型选工具质量评估 |
 | LIT-10 | 去重、相关性及质量筛选 | P0 | 完成 | DOI/arXiv ID 去重、标题提示、分来源被引数和筛选。本地 E5 与逐次授权的远端 BGE-M3 可用于公开结果重排，失败时回退到来源融合。中英文实测和质量边界见 specs/040。 |

@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, field
 
 DEFAULT_SOURCES = ("arxiv", "openalex", "crossref")
-SOURCES = (*DEFAULT_SOURCES, "pubmed", "dblp", "semantic_scholar")
+SOURCES = (*DEFAULT_SOURCES, "pubmed", "dblp", "semantic_scholar", "ieee", "acm")
 
 
 @dataclass
@@ -21,6 +21,8 @@ class Record:
     landing_url: str | None = None
     pmid: str | None = None
     pmcid: str | None = None
+    # IEEE Xplore's article number, kept so the original record stays reachable.
+    ieee_id: str | None = None
     openalex_id: str | None = None
     referenced_work_ids: list[str] | None = None
     # OpenAlex author IDs in authorship order, parallel to `authors` when both come from one

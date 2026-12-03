@@ -14,6 +14,7 @@
 | [pubmed-source.md](./pubmed-source.md) | P1：按需选择 PubMed 来源 |
 | [dblp-source.md](./dblp-source.md) | P1：按需选择 DBLP 来源 |
 | [semantic-scholar-source.md](./semantic-scholar-source.md) | P1：按需选择 Semantic Scholar 来源 |
+| [ieee-acm-sources.md](./ieee-acm-sources.md) | P2：IEEE Xplore 元数据与 ACM Digital Library（Crossref 10.1145）视图（LIT-07） |
 | [citation-network.md](./citation-network.md) | P1：项目文献引文网络 |
 | [related-research.md](./related-research.md) | P1：同作者、同主题与关键论文推荐 |
 | [003-p0-notes-annotations.md](./003-p0-notes-annotations.md) | P0.4（第一部分）：笔记与带来源的批注 |

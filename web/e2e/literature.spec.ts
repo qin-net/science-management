@@ -207,6 +207,64 @@ test("Semantic Scholar is opt-in for search and Radar and keeps ranking internal
   expect((await control(page, "/seen?source=semantic_scholar")).count).toBe(2);
 });
 
+test("IEEE is explicitly unavailable without a key and ACM is an honest 10.1145 view", async ({
+  page,
+}) => {
+  await signUp(page);
+  await createProject(page);
+  const literature = page.getByTestId("literature-search");
+  const picker = literature.getByRole("group", { name: "检索来源" });
+  const ieee = picker.getByRole("checkbox", { name: "IEEE Xplore" });
+  const acm = picker.getByRole("checkbox", { name: "ACM Digital Library" });
+  await expect(ieee).not.toBeChecked();
+  await expect(acm).not.toBeChecked();
+  for (const source of ["arXiv", "OpenAlex", "Crossref"]) {
+    await picker.getByRole("checkbox", { name: source }).uncheck();
+  }
+
+  await ieee.check();
+  await expect(picker.getByRole("link", { name: "IEEE Xplore API 条款" })).toBeVisible();
+  await search(page, "photonics metadata");
+  const ieeeStatus = status(page, "ieee");
+  await expect(ieeeStatus).toHaveAttribute("data-status", "unavailable");
+  await expect(ieeeStatus).toHaveAttribute("data-reason", "ieee_api_key_missing");
+  await expect(ieeeStatus.getByTestId("source-message")).toContainText("IEEE Xplore API key");
+  // An unavailable source never shows a fabricated count or fake results.
+  await expect(ieeeStatus).not.toContainText("返回 0 条");
+  await expect(page.getByTestId("search-result")).toHaveCount(0);
+  expect((await control(page, "/seen?source=ieee")).count).toBe(0);
+
+  // Retrying is a fresh request, but still no upstream call and no invented answer.
+  await literature.getByRole("button", { name: "检索", exact: true }).click();
+  await expect(status(page, "ieee")).toHaveAttribute("data-status", "unavailable");
+  expect((await control(page, "/seen?source=ieee")).count).toBe(0);
+
+  await ieee.uncheck();
+  await acm.check();
+  await expect(picker.getByTestId("acm-note")).toBeVisible();
+  await search(page, "acm metadata");
+  await expect(status(page, "acm")).toHaveAttribute("data-status", "ok");
+  await expect(status(page, "crossref")).toHaveCount(0);
+  const lead = literature.getByTestId("search-result").filter({ hasText: "Synthetic ACM lead" });
+  await expect(lead).toContainText("来源：ACM Digital Library");
+  await expect(lead).toContainText("10.1145/3571234.3571235");
+  await expect(literature.getByTestId("search-result")).toHaveCount(2);
+  await expect(
+    literature.getByTestId("search-result").filter({ hasText: "A record outside the ACM prefix" }),
+  ).toHaveCount(0);
+  expect((await control(page, "/seen?source=acm")).count).toBe(1);
+
+  // A failing ACM view is visible and retryable; the retry fetches afresh, not from cache.
+  await setMode(page, "acm", "unavailable");
+  await literature.getByLabel("关键词").fill("acm second query");
+  await literature.getByRole("button", { name: "检索", exact: true }).click();
+  await expect(status(page, "acm")).toHaveAttribute("data-status", "unavailable");
+  await expect(status(page, "acm").getByTestId("source-message")).toContainText("暂时无法访问");
+  await setMode(page, "acm", "ok");
+  await literature.getByRole("button", { name: "检索", exact: true }).click();
+  await expect(status(page, "acm")).toHaveAttribute("data-status", "ok");
+});
+
 test("J2: failing sources say why while the working source still shows results", async ({
   page,
 }) => {

@@ -147,7 +147,15 @@ export type ResearchEvent = {
   created_at: string;
 };
 
-export type SourceName = "arxiv" | "openalex" | "crossref" | "pubmed" | "dblp" | "semantic_scholar";
+export type SourceName =
+  | "arxiv"
+  | "openalex"
+  | "crossref"
+  | "pubmed"
+  | "dblp"
+  | "semantic_scholar"
+  | "ieee"
+  | "acm";
 
 export type SourceStatus =
   | "ok"
@@ -158,7 +166,8 @@ export type SourceStatus =
   | "cooling_down"
   | "throttled"
   | "bad_request"
-  | "bad_response";
+  | "bad_response"
+  | "unauthorized";
 
 export type SourceReport = {
   status: SourceStatus;
@@ -168,6 +177,7 @@ export type SourceReport = {
   fetched_at: string | null;
   duration_ms: number | null;
   message: string | null;
+  reason?: string;
   retry_after?: number;
   reset_at?: string;
   until?: string;
@@ -184,6 +194,7 @@ export type SearchResult = {
   arxiv_id: string | null;
   pmid?: string;
   pmcid?: string;
+  ieee_id?: string;
   abstract: string | null;
   sources: SourceName[];
   provenance: Record<string, string>;
