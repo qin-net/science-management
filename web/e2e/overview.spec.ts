@@ -84,7 +84,7 @@ test("HOME-04: the workspace shows confirmed chapters from the current manuscrip
   await writingProgress.getByRole("link", { name: "查看稿件" }).click();
   await questions.getByRole("button", { name: "打开写作工作区" }).click();
   await writing.getByRole("button", { name: "修订当前稿件" }).click();
-  await writing.getByLabel("草稿", { exact: true }).fill("Edited draft");
+  await writing.getByRole("textbox", { name: "草稿", exact: true }).fill("Edited draft");
   await expect(writing.getByLabel("确认第 1 章")).not.toBeChecked();
   await writing.getByRole("button", { name: "保存稿件新版本" }).click();
   await expect(writing.getByText("Methods · 待确认")).toBeVisible();
