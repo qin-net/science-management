@@ -7,6 +7,7 @@ import { EVENT_LABELS } from "@/lib/events";
 import type {
   Overview as OverviewData,
   OverviewProject,
+  ReadingCoverage,
   TaskStatus,
 } from "@/lib/types";
 import styles from "./Overview.module.css";
@@ -19,10 +20,16 @@ const STATUSES: TaskStatus[] = [
   "cancelled",
 ];
 
+function readingFraction(coverage: ReadingCoverage): string {
+  return coverage.current_versions
+    ? `${coverage.read_versions} / ${coverage.current_versions}`
+    : "暂无 PDF";
+}
+
 // Every number here is computed by the server; this file only lays them out.
 export function Totals({ data }: { data: OverviewData }) {
   const { totals } = data;
-  const cells: [string, string, number][] = [
+  const cells: [string, string, number | string][] = [
     ["projects", "活跃项目", totals.active_projects],
     ["papers", "文献", totals.papers],
     ["parsed", "已解析文献", totals.parsed_papers],
@@ -30,6 +37,9 @@ export function Totals({ data }: { data: OverviewData }) {
     ["open", "未完成任务", totals.open_tasks],
     ["overdue", "逾期任务", totals.overdue_tasks],
   ];
+  if (data.reading_coverage) {
+    cells.splice(3, 0, ["read", "我读过 / 当前 PDF", readingFraction(data.reading_coverage)]);
+  }
   return (
     <div className="totals" data-testid="overview-totals">
       {cells.map(([key, label, value]) => (
@@ -64,6 +74,11 @@ export function ProjectCounts({
       {progress && <ProjectProgress progress={progress} name={project.name} />}
       <span className="muted small">
         文献 {project.paper_count}（已解析 {project.parsed_paper_count}，有笔记 {project.noted_paper_count}）
+        {project.reading_coverage && (
+          <span data-testid="project-reading-coverage">
+            {" · "}我读过 {readingFraction(project.reading_coverage)}
+          </span>
+        )}
         {STATUSES.map(
           (status) => ` · ${STATUS_LABELS[status]} ${project.tasks[status]}`,
         )}
@@ -290,7 +305,7 @@ export function Basis({ today, taskProgressAt }: { today: string; taskProgressAt
         <li>文献数是导入的条数，不代表读过。</li>
         <li>
           有笔记的文献：至少有一条笔记或批注的文献，按文献去重，项目笔记不算。
-          有笔记不等于读过：系统不记录谁打开或读过哪篇文献。
+          有笔记不等于读过。个人阅读覆盖只统计你主动标记读过的当前 PDF 版本，旧版标记不计入。
         </li>
         <li>
           最近 14 天活动：按 UTC 日期统计包含今天在内 14 天里属于项目的操作记录。

@@ -215,6 +215,16 @@ class PaperStructure(BaseModel):
     items: list[PaperStructureItem]
 
 
+class VersionReadingPatch(Strict):
+    read: StrictBool
+
+
+class VersionReadingState(BaseModel):
+    version_id: uuid.UUID
+    read: bool
+    read_at: datetime | None
+
+
 class SelectionGeometryItem(BaseModel):
     block_id: uuid.UUID
     boxes: list[list[float] | None]
@@ -621,6 +631,11 @@ class OverviewProjectProgress(BaseModel):
     empty_reason: Literal["no_tasks", "all_cancelled"] | None
 
 
+class ReadingCoverage(BaseModel):
+    current_versions: int
+    read_versions: int
+
+
 class OverviewProject(BaseModel):
     id: uuid.UUID
     name: str
@@ -630,6 +645,7 @@ class OverviewProject(BaseModel):
     noted_paper_count: int
     tasks: dict[str, int]
     progress: OverviewProjectProgress | None
+    reading_coverage: ReadingCoverage
     last_activity_at: datetime | None
 
 
@@ -674,6 +690,7 @@ class OverviewDay(BaseModel):
 class Overview(BaseModel):
     today: date
     task_progress_at: datetime
+    reading_coverage: ReadingCoverage
     totals: OverviewTotals
     projects: list[OverviewProject]
     my_tasks: OverviewMyTasks

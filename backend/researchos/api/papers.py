@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
-from researchos import bibliography, citations, events, storage
+from researchos import bibliography, citations, events, reading, storage
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -28,6 +28,7 @@ from researchos.models import (
     Paper,
     PaperBlock,
     PaperVersion,
+    Project,
     StorageCleanup,
     Task,
     User,
@@ -48,6 +49,8 @@ from researchos.schemas import (
     SelectionGeometry,
     SelectionGeometryItem,
     VersionOut,
+    VersionReadingPatch,
+    VersionReadingState,
 )
 from researchos.security import current_user, require_project, require_writable_project
 
@@ -672,6 +675,51 @@ def get_blocks(
         limit=limit,
         parsed=True,
     )
+
+
+@router.get(
+    "/papers/{paper_id}/versions/{version_id}/reading", response_model=VersionReadingState
+)
+def get_version_reading(
+    response: Response,
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> VersionReadingState:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return reading.get_state(db, version, user.id)
+
+
+@router.put(
+    "/papers/{paper_id}/versions/{version_id}/reading", response_model=VersionReadingState
+)
+def update_version_reading(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    payload: VersionReadingPatch,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> VersionReadingState:
+    require_project(db, user, project_id)
+    project = db.get_one(
+        Project, project_id, with_for_update={"read": True}, populate_existing=True
+    )
+    paper = _load_paper(db, project_id, paper_id, lock=True)
+    version = _load_version(db, project_id, paper_id, version_id)
+    # Authorization may have changed while this request waited for the paper lock.
+    require_project(db, user, project_id)
+    if project.status != "active":
+        raise ApiError(409, "project_archived", "archived projects are read-only")
+    if paper.current_version_id != version.id:
+        raise ApiError(409, "reading_version_changed", "only the current PDF can be marked read")
+    state = reading.set_state(db, version, user.id, payload.read)
+    db.commit()
+    return state
 
 
 @router.get("/papers/{paper_id}/versions/{version_id}/structure", response_model=PaperStructure)

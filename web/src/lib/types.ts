@@ -110,6 +110,12 @@ export type PaperStructure = {
   items: PaperStructureItem[];
 };
 
+export type VersionReadingState = {
+  version_id: string;
+  read: boolean;
+  read_at: string | null;
+};
+
 export type GlyphGeometry = {
   block_id: string;
   boxes: (PdfBox | null)[];
@@ -269,6 +275,11 @@ export type TasksPage = {
   counts: Record<TaskStatus | "overdue", number>;
 };
 
+export type ReadingCoverage = {
+  current_versions: number;
+  read_versions: number;
+};
+
 export type OverviewProject = {
   id: string;
   name: string;
@@ -277,6 +288,7 @@ export type OverviewProject = {
   parsed_paper_count: number;
   noted_paper_count: number;
   tasks: Record<TaskStatus | "overdue", number>;
+  reading_coverage?: ReadingCoverage;
   progress?: {
     completed_tasks: number;
     eligible_tasks: number;
@@ -366,6 +378,7 @@ export type OverviewMeeting = {
 
 export type Overview = {
   today: string;
+  reading_coverage?: ReadingCoverage;
   task_progress_at?: string;
   totals: {
     active_projects: number;

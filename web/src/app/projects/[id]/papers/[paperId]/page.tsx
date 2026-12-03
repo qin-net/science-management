@@ -6,6 +6,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "
 import { AskPanel } from "@/components/AskPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
 import { Notes } from "@/components/Notes";
+import { PaperReadingMark } from "@/components/PaperReadingMark";
 import { PaperStructurePanel } from "@/components/PaperStructurePanel";
 import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
 import { rangeBounds } from "@/components/PdfSelection";
@@ -730,6 +731,11 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
       ) : (
         <div className="reader">
           <aside className="reader-pane left">
+            <PaperReadingMark
+              key={version.id}
+              base={`${base}/versions/${version.id}`}
+              canMark={Boolean(role) && project.data?.status === "active" && version.id === current?.id}
+            />
             {outline && outline.url === pdfUrl && (
               <PdfOutline key={pdfUrl} outline={outline} onPage={(target) => {
                 setSelected(null);

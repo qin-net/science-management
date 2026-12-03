@@ -4,11 +4,11 @@ import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, nulls_last, select
 from sqlalchemy.orm import Session, aliased
 
-from researchos import task_dependencies
+from researchos import reading, task_dependencies
 from researchos.api.tasks import overdue_condition
 from researchos.db import get_db
 from researchos.models import (
@@ -34,6 +34,7 @@ from researchos.schemas import (
     OverviewProjectProgress,
     OverviewTask,
     OverviewTotals,
+    ReadingCoverage,
 )
 from researchos.security import current_user, require_workspace
 
@@ -53,9 +54,13 @@ ACTIVITY_KINDS = {
 
 @router.get("/{workspace_id}/overview", response_model=Overview)
 def overview(
-    workspace_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)
+    workspace_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> Overview:
     require_workspace(db, user, workspace_id)
+    response.headers["Cache-Control"] = "private, no-store"
     task_progress_at = datetime.now(UTC)
     today = task_progress_at.date()
     projects = list(
@@ -93,6 +98,8 @@ def overview(
             .group_by(Note.project_id)
         ).all()
     )
+    reading_coverage = reading.coverage_by_project(db, workspace_id, user.id)
+    no_current_pdf = ReadingCoverage(current_versions=0, read_versions=0)
     prerequisite = aliased(Task)
     has_unfinished_prerequisite = (
         select(TaskDependency.task_id)
@@ -176,6 +183,7 @@ def overview(
                 noted_paper_count=noted.get(project.id, 0),
                 tasks=counts,
                 progress=progress,
+                reading_coverage=reading_coverage.get(project.id, no_current_pdf),
                 last_activity_at=last_seen.get(project.id),
             )
         )
@@ -247,6 +255,10 @@ def overview(
     return Overview(
         today=today,
         task_progress_at=task_progress_at,
+        reading_coverage=ReadingCoverage(
+            current_versions=sum(coverage.current_versions for coverage in reading_coverage.values()),
+            read_versions=sum(coverage.read_versions for coverage in reading_coverage.values()),
+        ),
         activity=_activity(db, workspace_id, today),
         next_meeting=_next_meeting(db, workspace_id, active, names),
         totals=totals,

@@ -220,6 +220,30 @@ test("N6: task progress has an explicit empty state and excludes cancellations",
   await expect(meter).toHaveAttribute("max", "2");
 });
 
+test("personal reading marks update only the dashboard reading count", async ({ page }) => {
+  await signUp(page);
+  await createProject(page, "Reading coverage project");
+  await page.getByTestId("upload-input").setInputFiles(fixture("multipage.pdf"));
+  const paper = page.getByTestId("paper-row");
+  await expect(paper.getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
+  await paper.getByRole("link").click();
+  const reader = page.url();
+  const mark = page.getByTestId("paper-reading-mark");
+  await mark.getByRole("button", { name: "标记读过" }).click();
+  await expect(mark.getByRole("button", { name: "取消已读标记" })).toBeVisible();
+  await page.goto("/");
+  await expect(total(page, "read")).toHaveText("1 / 1");
+  await expect(total(page, "parsed")).toHaveText("1");
+  await expect(total(page, "noted")).toHaveText("0");
+  await expect(page.getByTestId("project-reading-coverage")).toContainText("我读过 1 / 1");
+
+  await page.goto(reader);
+  await mark.getByRole("button", { name: "取消已读标记" }).click();
+  await expect(mark.getByRole("button", { name: "标记读过" })).toBeVisible();
+  await page.goto("/");
+  await expect(total(page, "read")).toHaveText("0 / 1");
+});
+
 // --- specs/009: papers with notes, and the last 14 days of activity -----------------------
 
 const dayRow = (page: Page, date?: string) => {
