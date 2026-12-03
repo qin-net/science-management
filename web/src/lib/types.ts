@@ -312,6 +312,11 @@ export type OverviewProject = {
     waiting_tasks: number;
     overdue_tasks: number;
     empty_reason: "no_tasks" | "all_cancelled" | null;
+    milestones?: {
+      accepted: number;
+      planned: number;
+      overdue: number;
+    };
   } | null;
   last_activity_at: string | null;
 };

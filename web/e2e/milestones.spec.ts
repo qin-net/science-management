@@ -29,6 +29,14 @@ test("G2: acceptance creates a historical milestone that the home link can open"
   await expect(card.getByTestId("milestone-verification")).toHaveCount(0);
 
   await page.goto("/");
+  const progress = page.getByTestId("project-milestone-progress");
+  await expect(progress).toContainText("已验收 0 / 1");
+  const meter = progress.getByRole("progressbar", { name: "Pilot study的里程碑验收进度" });
+  await expect(meter).toHaveAttribute("value", "0");
+  await expect(meter).toHaveAttribute("max", "1");
+  await expect(progress.getByRole("link", { name: "查看里程碑" })).toHaveAttribute(
+    "href", /\/projects\/[^/]+#milestones$/,
+  );
   const link = page.getByRole("link", { name: "验收里程碑", exact: true });
   await expect(link).toHaveAttribute("href", /milestone_version=2#milestones$/);
   await link.click();

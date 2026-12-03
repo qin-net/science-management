@@ -15,6 +15,8 @@ from researchos.models import (
     OPEN_TASK_STATUSES,
     TASK_STATUSES,
     Meeting,
+    Milestone,
+    MilestoneVersion,
     Note,
     Paper,
     PaperVersion,
@@ -29,6 +31,7 @@ from researchos.schemas import (
     OverviewDay,
     OverviewEvent,
     OverviewMeeting,
+    OverviewMilestoneProgress,
     OverviewMyTasks,
     OverviewProject,
     OverviewProjectProgress,
@@ -103,6 +106,8 @@ def overview(
     no_current_pdf = ReadingCoverage(current_versions=0, read_versions=0)
     writing = writing_progress.by_project(db, workspace_id)
     no_manuscripts = OverviewWritingProgress()
+    milestone_counts = _milestone_progress(db, active, today)
+    no_milestones = OverviewMilestoneProgress(accepted=0, planned=0, overdue=0)
     prerequisite = aliased(Task)
     has_unfinished_prerequisite = (
         select(TaskDependency.task_id)
@@ -175,6 +180,7 @@ def overview(
                     if eligible_count
                     else ("all_cancelled" if counts["cancelled"] else "no_tasks")
                 ),
+                milestones=milestone_counts.get(project.id, no_milestones),
             )
         cards.append(
             OverviewProject(
@@ -272,6 +278,34 @@ def overview(
         my_tasks=OverviewMyTasks(total=my_total, items=my_items),
         recent_events=recent,
     )
+
+
+def _milestone_progress(
+    db: Session, project_ids: set[uuid.UUID], today: date
+) -> dict[uuid.UUID, OverviewMilestoneProgress]:
+    if not project_ids:
+        return {}
+
+    planned = MilestoneVersion.state == "planned"
+    rows = db.execute(
+        select(
+            Milestone.project_id,
+            func.count().filter(MilestoneVersion.state == "accepted"),
+            func.count().filter(planned),
+            func.count().filter(planned, MilestoneVersion.due_date < today),
+        )
+        .join(
+            MilestoneVersion,
+            (MilestoneVersion.milestone_id == Milestone.id)
+            & (MilestoneVersion.version == Milestone.current_version),
+        )
+        .where(Milestone.project_id.in_(project_ids), MilestoneVersion.state != "archived")
+        .group_by(Milestone.project_id)
+    )
+    return {
+        project_id: OverviewMilestoneProgress(accepted=accepted, planned=pending, overdue=overdue)
+        for project_id, accepted, pending, overdue in rows
+    }
 
 
 def _activity(db: Session, workspace_id: uuid.UUID, today: date) -> list[OverviewDay]:

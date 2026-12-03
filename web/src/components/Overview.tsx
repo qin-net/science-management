@@ -71,7 +71,7 @@ export function ProjectCounts({
   const progress = project.status === "active" ? project.progress : null;
   return (
     <div data-testid="project-counts">
-      {progress && <ProjectProgress progress={progress} name={project.name} />}
+      {progress && <ProjectProgress progress={progress} project={project} />}
       {project.writing_progress && (
         <ProjectWritingProgress projectId={project.id} writing={project.writing_progress} />
       )}
@@ -137,10 +137,12 @@ function ProjectWritingProgress({ projectId, writing }: {
   );
 }
 
-function ProjectProgress({ progress, name }: {
+function ProjectProgress({ progress, project }: {
   progress: NonNullable<OverviewProject["progress"]>;
-  name: string;
+  project: Pick<OverviewProject, "id" | "name">;
 }) {
+  const { milestones } = progress;
+  const milestoneCount = milestones ? milestones.accepted + milestones.planned : 0;
   return (
     <div className={styles.progress} data-testid="project-progress">
       {progress.percent === null ? (
@@ -156,7 +158,7 @@ function ProjectProgress({ progress, name }: {
           </div>
           <progress
             className={styles.meter}
-            aria-label={`${name}的任务完成进度`}
+            aria-label={`${project.name}的任务完成进度`}
             value={progress.completed_tasks}
             max={progress.eligible_tasks}
           />
@@ -167,6 +169,30 @@ function ProjectProgress({ progress, name }: {
             等待前置 {progress.waiting_tasks} · 逾期 {progress.overdue_tasks}
           </div>
         </>
+      )}
+      {milestones && (
+        <div className={styles.progress} data-testid="project-milestone-progress">
+          <div className={styles.readout}>
+            <strong>里程碑进度</strong>
+            <span className="muted small">
+              {milestoneCount ? `已验收 ${milestones.accepted} / ${milestoneCount}` : "暂无里程碑"}
+            </span>
+            <Link className="small" href={`/projects/${project.id}#milestones`}>查看里程碑</Link>
+          </div>
+          {milestoneCount > 0 && (
+            <>
+              <progress
+                className={styles.meter}
+                aria-label={`${project.name}的里程碑验收进度`}
+                value={milestones.accepted}
+                max={milestoneCount}
+              />
+              <span className={`small ${styles.risk}`} data-attention={milestones.overdue > 0}>
+                待验收 {milestones.planned} · 逾期 {milestones.overdue}
+              </span>
+            </>
+          )}
+        </div>
       )}
     </div>
   );
@@ -370,12 +396,18 @@ export function Basis({ today, taskProgressAt }: { today: string; taskProgressAt
         </li>
         <li>最近动态只显示谁在哪个项目做了什么类型的操作，不含标题和正文。</li>
         {taskProgressAt && (
-          <li>
-            任务进度：活跃项目已完成任务数除以计入进度的任务数，百分比向下取整，已取消任务不计入。
-            等待前置的统计只计未完成且未取消的任务，一个任务只计一次。
-            数据来自看板的任务状态和前置关系，统计于{" "}
-            <time dateTime={taskProgressAt}>{formatTime(taskProgressAt)}</time>。
-          </li>
+          <>
+            <li>
+              活跃项目的任务进度以未取消任务为分母，百分比向下取整。
+              每个有未完成前置的未完成且未取消任务只计一次。
+            </li>
+            <li>
+              里程碑进度以当前版本为准，分母包含待验收和已验收里程碑。
+              待验收里程碑的目标日期早于 UTC 今天时计入逾期。
+              任务和里程碑统计于{" "}
+              <time dateTime={taskProgressAt}>{formatTime(taskProgressAt)}</time>。
+            </li>
+          </>
         )}
       </ul>
     </details>

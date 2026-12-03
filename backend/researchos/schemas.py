@@ -627,6 +627,12 @@ class OverviewTotals(BaseModel):
     noted_papers: int
 
 
+class OverviewMilestoneProgress(BaseModel):
+    accepted: int
+    planned: int
+    overdue: int
+
+
 class OverviewProjectProgress(BaseModel):
     completed_tasks: int
     eligible_tasks: int
@@ -634,6 +640,7 @@ class OverviewProjectProgress(BaseModel):
     waiting_tasks: int
     overdue_tasks: int
     empty_reason: Literal["no_tasks", "all_cancelled"] | None
+    milestones: OverviewMilestoneProgress
 
 
 class ReadingCoverage(BaseModel):

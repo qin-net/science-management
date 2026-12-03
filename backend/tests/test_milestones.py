@@ -3,7 +3,7 @@
 import threading
 
 from tests.conftest import add_member, sign_up
-from tests.test_overview import archive, overview
+from tests.test_overview import archive, card, day, overview, task
 
 
 def endpoint(project_id: str, suffix: str = "") -> str:
@@ -86,6 +86,41 @@ def test_other_projects_and_workspaces_cannot_resolve_milestone_history(owner):
     stranger = sign_up()
     assert stranger.client.get(endpoint(project, "/" + item["id"])).status_code == 404
     assert all(event["milestone_id"] is None for event in overview(stranger)["recent_events"])
+
+
+def test_overview_counts_only_current_unarchived_milestones(owner):
+    project = owner.new_project()["id"]
+    viewer = add_member(owner, "viewer")
+
+    def progress(account=viewer):
+        return card(overview(account), project)["progress"]
+
+    assert progress()["milestones"] == {"accepted": 0, "planned": 0, "overdue": 0}
+    task(owner, project)
+
+    def create(title, due_date):
+        response = owner.client.post(
+            endpoint(project), json={"title": title, "criteria": "Verified", "due_date": due_date}
+        )
+        assert response.status_code == 201, response.text
+        return endpoint(project, "/" + response.json()["id"])
+
+    overdue = create("Past target", day(-1))
+    today = create("Today", day(0))
+    create("No target", None)
+    assert transition(owner, today, 1, "archive").status_code == 200
+    assert transition(owner, overdue, 1, "accept", verification="Recorded").status_code == 200
+
+    state = progress()
+    assert state["milestones"] == {"accepted": 1, "planned": 1, "overdue": 0}
+    assert state["completed_tasks"] == 0 and state["eligible_tasks"] == 1
+    assert transition(owner, overdue, 2, "reopen").status_code == 200
+    assert transition(owner, today, 2, "restore").status_code == 200
+    assert progress()["milestones"] == {"accepted": 0, "planned": 3, "overdue": 1}
+    assert overview(sign_up())["projects"] == []
+
+    archive(owner, project)
+    assert progress() is None
 
 
 def test_competing_updates_write_only_one_revision(owner):
