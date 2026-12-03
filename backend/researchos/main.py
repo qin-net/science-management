@@ -26,6 +26,7 @@ from researchos.api import (
     delivery_archives,
     digital_twin,
     experiment_artifacts,
+    experiment_consistency,
     experiment_data,
     experiment_design,
     experiment_inputs,
@@ -236,6 +237,11 @@ def create_app() -> FastAPI:
     app.include_router(radar.home_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
     app.include_router(
         project_memory.workspace_router,
+        prefix="/api/v1",
+        dependencies=[Depends(csrf_guard)],
+    )
+    app.include_router(
+        experiment_consistency.router,
         prefix="/api/v1",
         dependencies=[Depends(csrf_guard)],
     )

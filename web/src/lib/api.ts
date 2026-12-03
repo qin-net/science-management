@@ -256,6 +256,7 @@ const MESSAGES: Record<string, string> = {
   submission_reject_reason_required: "驳回审稿意见时请填写原因",
   submission_reject_reason_not_allowed: "只有被驳回的意见才能填写原因",
   submission_status_transition: "只有待提交的检查可以标记为已提交或撤回",
+  experiment_consistency_too_large: "稿件版本太长，一次无法完整检查；请分段或减少内容后再试",
 };
 
 export function describeCode(code: string | null, fallback?: string | null): string {

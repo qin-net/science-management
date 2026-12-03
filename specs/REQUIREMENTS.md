@@ -107,7 +107,7 @@
 | WRITE-07 | 学术表达润色/中英翻译 | P1 | 进行中 | specs/writing-polish 已实现选区润色/中英翻译、术语与引用标记校验、客户端替换；远端验收待补 |
 | WRITE-08 | 引用真实性检查 | P1 | 进行中 | specs/024：校验键及项目内原文版本、标注出处失效；未做 DOI 或论断语义验证 |
 | WRITE-09 | 结构、逻辑、创新论证、全文一致性 | P2 | 进行中 | specs/write-quality-report.md：七条确定性规则、可选模型逻辑/创新审查、原文引文逐条校验与丢弃计数、稳定 ID 和位置；不输出分数或录用概率。本地静态检查通过，远端验收待补。 |
-| WRITE-10 | 实验数据一致性 | P2 | 进行中 | BRAIN-13 首切片已核对稿件中的已登记指标、样本量与图表引用（specs/brain-conflict-checks.md）；排序关系、全表一致性与人工确认待补，远端验收待补 |
+| WRITE-10 | 实验数据一致性 | P2 | 进行中 | specs/write-experiment-consistency.md：按稿件版本核对比较运算符数字断言、GFM 表格单元格与排序、跨章节数字及图表编号；可选模型只给逐字证据的定性矛盾并被逐条校验，不输出分数。BRAIN-13 首切片已核对已登记指标、样本量与图表引用（specs/brain-conflict-checks.md）；确认状态仅存浏览器，本地静态检查通过，远端验收待补 |
 | WRITE-11 | 图表/格式规范检查 | P1 | 进行中 | specs/manuscript-format-check.md：确定性规则、只读项目级接口和写作面板；远端 pytest/Chromium 验收待执行 |
 | WRITE-12 | 模拟审稿委员会 | P2 | 进行中 | specs/047 已实现五角色结构化评审、锚点校验与确定性聚合、前端评审面板和 pytest/Playwright 用例；远端验收待补 |
 | WRITE-13 | 论文质量报告与修改建议 | P2 | 未做 |  |

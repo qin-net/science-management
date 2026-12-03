@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { ExperimentConsistencyPanel } from "@/components/ExperimentConsistencyPanel";
 import { ManuscriptLatex } from "@/components/ManuscriptLatex";
 import { ManuscriptRichDoc } from "@/components/ManuscriptRichDoc";
 import { MockReview } from "@/components/MockReview";
@@ -596,6 +597,12 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
           latestVersion={latest.version_no}
           versions={[...new Set([latest.version_no, ...items.data.versions.map((item) => item.version_no)])]}
           canWrite={canWrite}
+        />
+        <ExperimentConsistencyPanel
+          key={`consistency-${latest.version_no}`}
+          projectId={projectId}
+          manuscriptId={latest.manuscript_id}
+          version={latest.version_no}
         />
       </>}
       <ManuscriptLatex projectId={projectId} questionId={questionId}

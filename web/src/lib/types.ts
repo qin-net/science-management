@@ -3579,3 +3579,145 @@ export type MethodAnimation = {
   usage: { input_tokens: number | null; output_tokens: number | null };
   cached: boolean;
 };
+
+
+export type ExperimentConsistencyLocation = {
+  section: "outline" | "draft";
+  canonical_section: string;
+  path: string[];
+  paragraph: number;
+  char_start: number;
+  char_end: number;
+  sentence: string;
+};
+
+export type ExperimentConsistencyClaim = {
+  kind: "metric" | "sample_size";
+  metric_name: string;
+  metric_unit: string | null;
+  operator: string;
+  value: number;
+  value_end: number | null;
+  precision: number;
+  left_label: string | null;
+  right_label: string | null;
+};
+
+export type ExperimentConsistencyRecorded = {
+  run_id: string;
+  run_title: string;
+  method: string;
+  dataset: string;
+  metric_name: string;
+  metric_unit: string;
+  value: number;
+  outcome: string;
+  seed: number;
+};
+
+export type ExperimentConsistencyTableCell = {
+  index: number;
+  number: number | null;
+  caption: string | null;
+  row: number;
+  column: number;
+  row_label: string;
+  column_label: string;
+  cell_value: number | null;
+};
+
+export type ExperimentConsistencyEvidence = {
+  section: string;
+  section_title: string;
+  quote: string;
+  offset_start: number;
+  offset_end: number;
+  note: string | null;
+};
+
+export type ExperimentConsistencyFinding = {
+  id: string;
+  source: "rule" | "model";
+  category: "numeric" | "table" | "cross_section" | "numbering" | "model";
+  type: string;
+  status: string;
+  severity: "high" | "warning" | "info";
+  message: string;
+  why_uncertain: string;
+  location: ExperimentConsistencyLocation | null;
+  claim: ExperimentConsistencyClaim | null;
+  recorded: ExperimentConsistencyRecorded[];
+  table: ExperimentConsistencyTableCell | null;
+  evidence: ExperimentConsistencyEvidence[];
+  source_ids: string[];
+  reasons: string[];
+  suggested_fix: string | null;
+  confirmation_status: "pending";
+  ai_assisted: boolean;
+};
+
+export type ExperimentConsistencyReport = {
+  manuscript_id: string;
+  question_id: string;
+  version_id: string | null;
+  version_no: number | null;
+  available: boolean;
+  reason: string | null;
+  generated_at: string;
+  ai_assisted: boolean;
+  model: string | null;
+  usage: { input_tokens: number | null; output_tokens: number | null } | null;
+  findings: ExperimentConsistencyFinding[];
+  counts: {
+    total: number;
+    numeric: number;
+    table: number;
+    cross_section: number;
+    numbering: number;
+    model: number;
+    by_status: Record<string, number>;
+    by_type: Record<string, number>;
+    by_severity: Record<string, number>;
+  };
+  bounds: {
+    max_findings: number;
+    max_claims: number;
+    max_runs: number;
+    max_tables: number;
+  };
+  coverage: {
+    rule: string;
+    label: string;
+    status: "ran" | "not_checkable";
+    findings: number;
+    note: string | null;
+  }[];
+  tables: {
+    index: number;
+    number: number | null;
+    caption: string | null;
+    section: string;
+    paragraph: number;
+    rows: number;
+    columns: number;
+    cells_checked: number;
+    mismatches: number;
+  }[];
+  total_findings: number;
+  truncated: boolean;
+  empty_reasons: string[];
+  claims_extracted: number;
+  runs_considered: number;
+  dropped_model_findings: number;
+  confirmation: {
+    mode: "client_local";
+    server_persisted: false;
+    triage_states: ("pending" | "confirmed" | "ignored")[];
+    note: string;
+  };
+};
+
+export type ExperimentConsistencyRequest = {
+  version: number | null;
+  include_model: boolean;
+};
