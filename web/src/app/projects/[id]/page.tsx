@@ -21,6 +21,7 @@ import { ExperimentRuns } from "@/components/ExperimentRuns";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
 import { IdeaGalaxy } from "@/components/IdeaGalaxy";
+import { MeetingIntelligence } from "@/components/MeetingIntelligence";
 import { Meetings } from "@/components/Meetings";
 import { ProjectAnalytics } from "@/components/ProjectAnalytics";
 import { ProjectMaterials } from "@/components/ProjectMaterials";
@@ -538,6 +539,11 @@ export default function ProjectPage() {
                 <Meetings
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
+                />
+                <MeetingIntelligence
+                  projectId={project.data.id}
+                  workspaceId={project.data.workspace_id}
+                  canWrite={canWrite}
                 />
                 <Submissions
                   projectId={project.data.id}

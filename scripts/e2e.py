@@ -690,6 +690,83 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         )
     elif mode == "repro_empty":
         model.default = message_reply(text=json.dumps({"items": [], "missing": []}))
+    elif mode == "meeting_extract":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "advisor_suggestions": [
+                        {
+                            "text": "先固定数据划分，再补一组消融实验",
+                            "quote": "先固定数据划分，再补消融实验",
+                        },
+                        {"text": "记录中不存在的建议", "quote": "这句话不在组会记录里"},
+                    ],
+                    "experiment_tasks": [
+                        {
+                            "text": "整理数据集 v2",
+                            "quote": "小王在下周五前整理数据集 v2",
+                            "owner": "小王",
+                            "due": "下周五",
+                        }
+                    ],
+                    "research_decisions": [
+                        {"text": "采用随机种子 42", "quote": "我们采用随机种子 42"}
+                    ],
+                    "open_questions": [
+                        {"text": "是否加入外部对照", "quote": "是否需要加入外部对照"}
+                    ],
+                }
+            )
+        )
+    elif mode == "meeting_extract_empty":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "advisor_suggestions": [],
+                    "experiment_tasks": [],
+                    "research_decisions": [],
+                    "open_questions": [],
+                }
+            )
+        )
+    elif mode == "meeting_diagnose":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "findings": [
+                        {
+                            "dimension": "missing_comparison",
+                            "severity": "high",
+                            "rationale": "回答只报告了自建数据上的结果，没有公开基准对照。",
+                            "quote": "没有与公开基准比较",
+                            "suggestion": "在公开基准上复现一次，并报告同一数据划分。",
+                            "experiment_ids": [],
+                            "dataset_ids": [],
+                        },
+                        {
+                            "dimension": "completeness",
+                            "severity": "medium",
+                            "rationale": "回答没有说明数据规模和划分方式。",
+                            "quote": "只在自建数据集上",
+                            "suggestion": "",
+                            "experiment_ids": [],
+                            "dataset_ids": [],
+                        },
+                        {
+                            "dimension": "weak_argument",
+                            "severity": "low",
+                            "rationale": "这句话不在问答文本里。",
+                            "quote": "回答里没有这句话",
+                            "suggestion": "",
+                            "experiment_ids": [],
+                            "dataset_ids": [],
+                        },
+                    ]
+                }
+            )
+        )
+    elif mode == "meeting_diagnose_empty":
+        model.default = message_reply(text=json.dumps({"findings": []}))
     elif mode in ("mock_review", "mock_review_bad"):
         if mode == "mock_review_bad":
             model.default = message_reply(text="{not json")

@@ -47,6 +47,7 @@
 | [writing-polish.md](./writing-polish.md) | P1：稿件选区的学术润色与中英翻译（WRITE-07） |
 | [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报 |
 | [026-p1-meeting-pptx.md](./026-p1-meeting-pptx.md) | P1.5：离线组会 PPTX |
+| [meeting-intelligence.md](./meeting-intelligence.md) | P2/P3：组会记录提议抽取与回答 rubric 诊断（MEET-10、MEET-13） |
 | [027-p1-delivery-bundle.md](./027-p1-delivery-bundle.md) | P1.6：可核对的组会成果包 |
 | [028-p1-literature-radar.md](./028-p1-literature-radar.md) | P1.6：文献 Radar 手动快照 |
 | [029-p1-delivery-archive.md](./029-p1-delivery-archive.md) | P1.6：版本化组会成果包归档 |
