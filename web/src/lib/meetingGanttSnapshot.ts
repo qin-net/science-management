@@ -65,3 +65,5 @@ export function buildMeetingGanttSnapshot(input: SnapshotInput) {
     omittedTaskCount: Math.max(0, input.totalTaskCount - input.tasks.length),
   };
 }
+
+export type MeetingGanttSnapshot = ReturnType<typeof buildMeetingGanttSnapshot>;

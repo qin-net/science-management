@@ -90,6 +90,31 @@ test("S025 previews real project activity and opens and downloads an immutable r
   expect(indexedFile.suggestedFilename()).toBe(fileFromServer.suggestedFilename());
   expect(await readFile((await indexedFile.path())!)).toEqual(await readFile((await fileFromServer.path())!));
 
+  for (const data of [
+    { title: "Calibration across window", start_date: "1970-01-01", due_date: saved.period.end },
+    { title: "Deadline only control", due_date: saved.period.end },
+    { title: "Outside validation", start_date: "1970-01-01" },
+  ]) {
+    expect((await page.request.post(`/api/v1${project}/tasks`, { data })).status()).toBe(201);
+  }
+  await report.getByRole("checkbox", { name: "在 PPTX 中附带导出时的任务排期" }).check();
+  const scheduledPresentation = page.waitForEvent("download");
+  await report.getByRole("button", { name: "导出组会 PPTX" }).click();
+  const scheduledPptx = await scheduledPresentation;
+  expect(scheduledPptx.suggestedFilename()).toMatch(/-v1-schedule\.pptx$/);
+  execFileSync(process.env.E2E_PYTHON ?? "python3", [
+    path.resolve(process.cwd(), "../scripts/check_meeting_pptx.py"),
+    (await scheduledPptx.path())!, "--schedule",
+  ]);
+  const repeatedArchive = page.waitForEvent("download");
+  await report.getByRole("link", { name: "下载已归档成果包" }).click();
+  const repeated = await repeatedArchive;
+  expect(await readFile((await repeated.path())!)).toEqual(await readFile((await fileFromServer.path())!));
+
+  await page.route("**/tasks?limit=200", (route) => route.fulfill({ status: 503 }));
+  await report.getByRole("button", { name: "导出组会 PPTX" }).click();
+  await expect(report.getByRole("alert")).toContainText("无法读取项目任务");
+
   await page.route("**/weekly-report/file?*version=1", (route) => route.fulfill({ status: 503 }));
   await checkBundle(true);
   await expect(report.getByRole("alert")).toContainText("已下载不完整的成果包");

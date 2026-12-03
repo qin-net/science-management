@@ -9,7 +9,7 @@ NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main",
       "p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
 
 
-def check(path: str) -> None:
+def check(path: str, schedule: bool = False) -> None:
     with ZipFile(path) as deck:
         slides = [ET.fromstring(deck.read(name)) for name in deck.namelist()
                   if re.fullmatch(r"ppt/slides/slide\d+\.xml", name)]
@@ -24,7 +24,32 @@ def check(path: str) -> None:
     assert "创建任务：1" in text
     note_text = "\n".join(node.text or "" for slide in notes for node in slide.findall(".//a:t", NS))
     assert re.search(r"[0-9a-f-]{36} · 创建任务", note_text), note_text
+    chart = [slide for slide in slides if any(
+        node.text and node.text.startswith("任务排期快照") for node in slide.findall(".//a:t", NS)
+    )]
+    if schedule:
+        assert len(chart) == 1
+        chart_text = "\n".join(node.text or "" for node in chart[0].findall(".//a:t", NS))
+        assert "Calibration across window" in chart_text and "起点裁切" in chart_text
+        assert "Deadline only control" in chart_text
+        assert "区间内 2 项 · 未排期 1 项 · 区间外 1 项" in chart_text
+        assert "未安排日期" in text and "Run control experiment" in text
+        assert "Outside validation" not in text and "Outside validation" not in note_text
+        assert "排期快照 · 采集于" in note_text
+        assert "Calibration across window · 待办 · 开始 1970-01-01 · 期限" in note_text
+        bars = []
+        for shape in chart[0].findall(".//p:sp/p:spPr", NS):
+            color = shape.find("./a:solidFill/a:srgbClr", NS)
+            if color is not None and color.attrib.get("val") == "5D7189":
+                geometry = shape.find("./a:prstGeom", NS)
+                bounds = shape.find("./a:xfrm/a:ext", NS)
+                assert geometry is not None and geometry.attrib["prst"] == "rect"
+                assert bounds is not None
+                bars.append(int(bounds.attrib["cx"]))
+        assert len(bars) == 2 and max(bars) > min(bars) > 0, bars
+    else:
+        assert not chart, "the unchanged plain or archived deck must not include the live schedule"
 
 
 if __name__ == "__main__":
-    check(sys.argv[1])
+    check(sys.argv[1], "--schedule" in sys.argv[2:])

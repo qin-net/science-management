@@ -5,6 +5,7 @@ import { type FormEvent, useState } from "react";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
 import type { MeetingReport } from "@/lib/meetingPptx";
+import type { TasksPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
 type Zone = "UTC" | "Asia/Shanghai";
@@ -26,6 +27,7 @@ const LABEL: Record<string, string> = {
   "meeting.created": "登记组会", "meeting.updated": "更新组会",
 };
 const label = (kind: string) => LABEL[kind] ?? kind;
+const GANTT_TASK_LIMIT = 200;
 
 function dates(): Period {
   const now = new Date();
@@ -61,6 +63,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
 }) {
   const [exporting, setExporting] = useState<"deck" | "bundle" | "archive" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [includeSchedule, setIncludeSchedule] = useState(false);
 
   const archiveUrl = versionUrl.replace("/weekly-report?", "/weekly-report/archive?");
   const archive = useResource(async () => {
@@ -79,7 +82,27 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
       const saved = await api<Report>(versionUrl);
       if (kind === "deck") {
         const { downloadMeetingPptx } = await import("@/lib/meetingPptx");
-        await downloadMeetingPptx(saved, label);
+        if (!includeSchedule) {
+          await downloadMeetingPptx(saved, label);
+          return;
+        }
+        const page = await api<TasksPage>(`/projects/${projectId}/tasks?limit=${GANTT_TASK_LIMIT}`, {
+          cache: "no-store",
+        }).catch(() => null);
+        if (!page || !Array.isArray(page.items) || !Number.isInteger(page.total) || page.total < page.items.length) {
+          setExportError("无法读取项目任务。请重试，或取消附带排期后单独导出周报。");
+          return;
+        }
+        const { buildMeetingGanttSnapshot } = await import("@/lib/meetingGanttSnapshot");
+        const snapshot = buildMeetingGanttSnapshot({
+          reportId: saved.id,
+          reportVersion: saved.version,
+          generatedAt: new Date().toISOString(),
+          window: { start: saved.period.start, due: saved.period.end },
+          tasks: page.items,
+          totalTaskCount: page.total,
+        });
+        await downloadMeetingPptx(saved, label, snapshot);
       } else {
         const { buildDeliveryBundle, downloadDeliveryBundle } = await import("@/lib/deliveryBundle");
         const result = await buildDeliveryBundle({
@@ -119,6 +142,11 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
       <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{report.sections[key] || "未填写"}</p>
     </div>)}
     <a href={`/api/v1${fileUrl}`}>下载周报第 {report.version} 版</a>
+    <label className="row">
+      <input type="checkbox" checked={includeSchedule} disabled={exporting !== null}
+        onChange={(event) => setIncludeSchedule(event.target.checked)} />
+      在 PPTX 中附带导出时的任务排期
+    </label>
     <button type="button" disabled={exporting !== null} onClick={() => void exportReport("deck")}>
       {exporting === "deck" ? "正在导出组会 PPTX" : "导出组会 PPTX"}
     </button>
