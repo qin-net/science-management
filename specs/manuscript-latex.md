@@ -19,7 +19,7 @@
 非目标：
 
 - 不安装 TeX Live，不调用本地 `xelatex`/`pdflatex`，不联网，不执行用户源码。
-- 不做 Monaco、实时协作、Overleaf 嵌入或完整 PDF 排版预览。
+- 不做实时协作、Overleaf 嵌入或完整 PDF 排版预览；Monaco 只作为本地编辑与诊断标记层，不执行 TeX。
 - 不新增模型调用，不生成参考文献键，不收录未在项目里存在的文献。
 - 不支持任意模板上传或任意参数。
 
@@ -36,10 +36,10 @@
 
 ### 2.2 页面（写作工作区内的 LaTeX 面板）
 
-- 源文件编辑：可访问的 textarea，UTF-8，最多 200,000 字符，显示当前字符数。
+- 源文件编辑：Monaco 编辑器（`@monaco-editor/react` + `monaco-editor`，本地打包 worker，不使用 CDN），语言 id 为 `latex`，UTF-8，最多 200,000 字符，显示当前字符数。Monaco 0.58 未内置 LaTeX 语法，因此注册自定义 Monarch 分词器提供命令、注释、数学与括号高亮，仅用于着色。
 - 保存：显示“保存 LaTeX 新版本”，成功后刷新版本列表并提示旧版本不变；只读成员和归档项目禁用保存。
 - 历史：选择已保存版本查看其源码、模板和保存时间；返回当前编辑后不改变最新版本。
-- 检查：按钮运行离线 lint，问题列表显示严重级别、行号、列号和消息。空结果明确显示“未发现问题”。
+- 检查：按钮运行离线 lint，问题列表显示严重级别、行号、列号和消息。空结果明确显示“未发现问题”。同一批诊断同时映射为 Monaco marker（1 起始行列、`error`/`warning` 严重级别），点击列表中的问题可定位到源码对应行/列。marker 的字段契约与 `POST /lint` 的诊断完全一致，不新增后端字段。
 - 编译：按钮请求编译状态，显示“编译器不可用”和原因；同时显示同一份源码的 lint 问题。任何情况下都不显示 PDF。
 - BibTeX 补全：按钮来自项目已保存文献的引用键，点击把 `\cite{key}` 插入光标处；没有带键文献时显示空状态。
 - 公式补全：固定目录中的按钮，点击插入片段。
@@ -88,7 +88,7 @@
 5. `undefined_reference`：`\ref`/`\eqref`/`\autoref` 等目标没有对应 `\label`。
 6. `undefined_citation`：`\cite` 等键不在项目已保存的 `papers.citation_key` 集合中。
 
-行号和列号从 1 开始。注释内容不产生诊断。同一输入在相同项目引用键下始终得到相同结果。
+行号和列号从 1 开始。注释内容不产生诊断。同一输入在相同项目引用键下始终得到相同结果。前端把同一诊断数组映射为 Monaco marker；接口契约与 marker 的行列、严重级别一一对应，后端语义不因编辑器更换而改变。
 
 ### 3.4 编译接缝
 
@@ -112,7 +112,7 @@ Given 一个含已保存稿件草稿的项目：
 2. When 以 `expected_version=1` 修改源码，Then 生成第 2 版，`GET /versions/1` 仍返回第 1 版源码。
 3. When viewer 保存，Then 403；When 非成员读取，Then 404；When 归档项目保存，Then 409 `project_archived`，读取仍成功。
 4. When `source` 超过 200,000 字符或含 NUL，Then 422。
-5. When lint 输入第 3 行缺右花括号、第 5 行引用不存在键、第 6 行引用不存在 label、第 7 行未知命令，Then 分别返回带 `line=3/5/6/7` 的诊断；项目内存在键不误报；同一输入两次结果完全相同。
+5. When lint 输入第 3 行缺右花括号、第 5 行引用不存在键、第 6 行引用不存在 label、第 7 行未知命令，Then 分别返回带 `line=3/5/6/7` 的诊断；项目内存在键不误报；同一输入两次结果完全相同；同一诊断映射为 Monaco marker，点击问题可定位到对应行列。
 6. When 请求编译，Then 200、`status=compiler_unavailable`、`available=false`、无 PDF 字段、响应体不是 PDF。
 7. When 读取补全，Then 引用键恰好来自项目已保存文献；编辑引用键后补全随之变化；重复键编辑返回 409。
 8. When 预览 `article-zh`，Then 前导含 `\documentclass[12pt,a4paper]{ctexart}`；未知模板/参数/值返回 422。
@@ -121,6 +121,7 @@ Given 一个含已保存稿件草稿的项目：
 
 ## 5. 技术决策与风险
 
+- **Monaco 编辑引擎**：按开发文档 §写作复用表，源码编辑使用 `@monaco-editor/react` + `monaco-editor`。编辑器通过 `ssr: false` 动态导入，Monaco 与 worker 都不进入服务端 bundle；`@monaco-editor/loader` 配置为本地安装的 Monaco，worker 由应用打包提供，避免 CDN 与外部资源路径。Monaco 0.58 不内置 LaTeX 语法，注册 `latex` 语言 id 与自定义 Monarch 分词器；lint 诊断映射为 marker，接口与版本语义保持不变。
 - **不执行 TeX**：避免任意代码执行和本机依赖。代价是当前不能产出真实 PDF；接口如实报告不可用，WRITE-15 的固定导出路径不受影响。
 - **独立 LaTeX 版本表**：不把源码塞进现有草稿 `content`，避免改动既有稿件版本语义；LaTeX 版本必须先有草稿，便于“稿件”归属一致。
 - **固定白名单**：可能把用户自定义宏误报为警告；文档中声明自定义命令可消除。命令诊断是 warning，不阻止保存。
@@ -140,6 +141,6 @@ Given 一个含已保存稿件草稿的项目：
 
 ## 7. 验收证据
 
-- 迁移 `0047_manuscript_latex.py`、模型、`latex_manuscript.py`、`api/manuscript_latex.py`、`ManuscriptLatex.tsx`、`tests/test_manuscript_latex.py`、`e2e/manuscript-latex.spec.ts` 已加入。
+- 迁移 `0047_manuscript_latex.py`、模型、`latex_manuscript.py`、`api/manuscript_latex.py`、`ManuscriptLatex.tsx`、`LatexSourceEditor.tsx`（Monaco 编辑器，客户端动态导入）、`lib/monaco.worker.ts`（本地 worker 入口）、`tests/test_manuscript_latex.py`、`e2e/manuscript-latex.spec.ts` 已加入。
 - 本地静态检查（本切片执行）：`compileall`、`check_requirements.py`、`tsc --noEmit` 结果见提交说明与最终交接。
 - 未运行：后端 pytest 与 Playwright（按任务约束交给远端/验收窗口）。远端 PostgreSQL 与 Chromium 验收待补，因此需求状态为“进行中”。

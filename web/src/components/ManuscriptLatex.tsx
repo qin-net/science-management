@@ -1,10 +1,25 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 import { useResource } from "@/lib/useResource";
+
+// Monaco touches `window` and web workers, so it is loaded only in the browser. The dynamic
+// chunk keeps the editor and its local worker out of the server bundle and the initial page.
+const LatexSourceEditor = dynamic(() => import("./LatexSourceEditor"), {
+  ssr: false,
+  loading: () => <p className="muted small" data-testid="latex-editor-loading">
+    正在加载 Monaco 编辑器…
+  </p>,
+});
+
+type EditorHandle = {
+  insertText: (text: string) => void;
+  reveal: (line: number, column: number) => void;
+};
 
 type Diagnostic = {
   rule: string;
@@ -77,6 +92,7 @@ type SwitchResult = {
 };
 const MAX_SOURCE = 200_000;
 const LIMIT = 10;
+const EMPTY_DIAGNOSTICS: Diagnostic[] = [];
 
 const PARAMETER_LABEL: Record<string, string> = {
   fontsize: "字号",
@@ -84,22 +100,42 @@ const PARAMETER_LABEL: Record<string, string> = {
   mode: "模式",
 };
 
-function Diagnostics({ items, truncated }: { items: Diagnostic[]; truncated: boolean }) {
+function Diagnostics({ items, truncated, onReveal }: {
+  items: Diagnostic[];
+  truncated: boolean;
+  onReveal?: (item: Diagnostic) => void;
+}) {
   if (!items.length) {
     return <p className="muted small" data-testid="latex-diagnostics-empty">未发现问题。</p>;
   }
   return <div>
     <ul aria-label="LaTeX 检查问题" data-testid="latex-diagnostics">
-      {items.map((item, index) => <li
-        key={`${item.rule}:${item.line}:${item.column}:${index}`}
-        data-testid="latex-diagnostic"
-        data-rule={item.rule}
-        data-severity={item.severity}
-        data-line={item.line}
-      >
-        <strong>{item.severity === "error" ? "错误" : "警告"}</strong>
-        {" · "}第 {item.line} 行第 {item.column} 列 · {item.message}
-      </li>)}
+      {items.map((item, index) => {
+        const body = <>
+          <strong>{item.severity === "error" ? "错误" : "警告"}</strong>
+          {" · "}第 {item.line} 行第 {item.column} 列 · {item.message}
+        </>;
+        return <li
+          key={`${item.rule}:${item.line}:${item.column}:${index}`}
+          data-testid="latex-diagnostic"
+          data-rule={item.rule}
+          data-severity={item.severity}
+          data-line={item.line}
+          title={onReveal ? "点击在编辑器中定位" : undefined}
+          role={onReveal ? "button" : undefined}
+          tabIndex={onReveal ? 0 : undefined}
+          style={onReveal ? { cursor: "pointer" } : undefined}
+          onClick={onReveal ? () => onReveal(item) : undefined}
+          onKeyDown={onReveal ? (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onReveal(item);
+            }
+          } : undefined}
+        >
+          {body}
+        </li>;
+      })}
     </ul>
     {truncated && <p className="muted small">只显示前 {items.length} 条问题。</p>}
   </div>;
@@ -153,8 +189,14 @@ export function ManuscriptLatex({ projectId, questionId, canWrite, hasDraft, onS
   const [busy, setBusy] = useState<"save" | "lint" | "compile" | "preview" | "switch" | null>(null);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const sourceRef = useRef<HTMLTextAreaElement | null>(null);
+  // Monaco owns the visible editing surface. The visually hidden textarea mirrors its value
+  // for the legacy e2e contract and as a plain-text fallback while the editor chunk loads.
+  const sourceMirrorRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorApi = useRef<EditorHandle | null>(null);
   const loadedLatest = useRef<string | null>(null);
+  const handleEditorReady = useCallback((handle: EditorHandle | null) => {
+    editorApi.current = handle;
+  }, []);
 
   useEffect(() => {
     const latest = listing.data?.latest;
@@ -179,17 +221,37 @@ export function ManuscriptLatex({ projectId, questionId, canWrite, hasDraft, onS
     }
   }, [templates, templateId, targetTemplate]);
 
+  function handleSourceChange(next: string) {
+    // Keep the backend's 200,000-character contract even though Monaco has no maxLength.
+    setSource(next.length > MAX_SOURCE ? next.slice(0, MAX_SOURCE) : next);
+    setNotice(null);
+    setPreview(null);
+    setLint(null);
+    setCompiled(null);
+  }
+
   function insert(text: string) {
-    const element = sourceRef.current;
+    const api = editorApi.current;
+    if (api) {
+      // Real insertion at the Monaco cursor; the editor emits the change back to this panel.
+      api.insertText(text);
+      setNotice(null);
+      return;
+    }
+    // The editor chunk has not mounted yet (or failed to load); keep the palette usable.
+    const element = sourceMirrorRef.current;
     const start = element?.selectionStart ?? source.length;
     const end = element?.selectionEnd ?? source.length;
-    setSource(source.slice(0, start) + text + source.slice(end));
-    setNotice(null);
+    handleSourceChange(source.slice(0, start) + text + source.slice(end));
     window.requestAnimationFrame(() => {
       element?.focus();
       const position = start + text.length;
       element?.setSelectionRange(position, position);
     });
+  }
+
+  function revealDiagnostic(item: Diagnostic) {
+    editorApi.current?.reveal(item.line, item.column);
   }
 
   function chooseTemplate(id: string) {
@@ -338,23 +400,49 @@ export function ManuscriptLatex({ projectId, questionId, canWrite, hasDraft, onS
         {history !== "" && <button type="button" onClick={() => setHistory("")}>返回当前编辑</button>}
       </div>}
       {history !== "" ? <History base={base} number={history} /> : <div className="stack">
-        <label>LaTeX 源文件
+        <span id="latex-source-label">
+          <strong>LaTeX 源文件</strong>
+          <span className="muted small">（Monaco 编辑器，带 LaTeX 语法高亮与内联检查标记）</span>
+        </span>
+        <div style={{ position: "relative" }}>
+          {/* Value mirror for the existing e2e contract and a plain-text fallback before the
+              client-only Monaco chunk mounts. It is never the visible editor. */}
           <textarea
-            ref={sourceRef}
-            aria-label="LaTeX 源文件"
+            ref={sourceMirrorRef}
+            aria-hidden="true"
+            tabIndex={-1}
             data-testid="latex-source"
             maxLength={MAX_SOURCE}
-            rows={14}
             value={source}
-            onChange={(event) => {
-              setSource(event.target.value);
-              setNotice(null);
-              setPreview(null);
-              setLint(null);
-              setCompiled(null);
+            onChange={(event) => handleSourceChange(event.target.value)}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              width: 1,
+              height: 1,
+              padding: 0,
+              margin: 0,
+              border: 0,
+              opacity: 0,
+              overflow: "hidden",
+              resize: "none",
+              pointerEvents: "none",
             }}
           />
-        </label>
+          <div
+            data-testid="latex-monaco-editor"
+            aria-labelledby="latex-source-label"
+            style={{ border: "1px solid #d0d7de", borderRadius: 6, overflow: "hidden" }}
+          >
+            <LatexSourceEditor
+              value={source}
+              onChange={handleSourceChange}
+              diagnostics={lint?.diagnostics ?? EMPTY_DIAGNOSTICS}
+              onReady={handleEditorReady}
+            />
+          </div>
+        </div>
         <p className="muted small">字符数 {source.length} / {MAX_SOURCE}</p>
 
         <fieldset className="stack" data-testid="latex-template-panel">
@@ -436,7 +524,8 @@ export function ManuscriptLatex({ projectId, questionId, canWrite, hasDraft, onS
 
         {lint && <section className="stack" aria-label="LaTeX 检查结果">
           <strong>检查结果 · {lint.total} 条</strong>
-          <Diagnostics items={lint.diagnostics} truncated={lint.truncated} />
+          <Diagnostics items={lint.diagnostics} truncated={lint.truncated}
+            onReveal={revealDiagnostic} />
         </section>}
         {compiled && <section className="stack" aria-label="LaTeX 编译状态"
           data-testid="latex-compile-state">
@@ -446,7 +535,8 @@ export function ManuscriptLatex({ projectId, questionId, canWrite, hasDraft, onS
             {compiled.configured ? "（服务器已记录沙箱编译器名称）" : "（未配置沙箱编译器）"}
           </p>
           <p className="muted small">{compiled.reason}</p>
-          <Diagnostics items={compiled.diagnostics} truncated={compiled.truncated} />
+          <Diagnostics items={compiled.diagnostics} truncated={compiled.truncated}
+            onReveal={revealDiagnostic} />
         </section>}
 
         <fieldset className="stack" data-testid="latex-completion-palette">
