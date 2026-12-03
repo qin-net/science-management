@@ -4259,3 +4259,96 @@ class ResponseLetterOut(BaseModel):
     pending: int
     items: list[ResponseLetterItemOut]
     markdown: str
+from researchos.models import NOTIFICATION_EVENT_TYPES, NoteBodyFormat
+
+
+class NotificationOut(BaseModel):
+    id: uuid.UUID
+    channel: Literal["inapp", "email"]
+    event_type: str
+    event_id: uuid.UUID | None
+    object_type: str
+    object_id: uuid.UUID | None
+    object_version: int
+    workspace_id: uuid.UUID | None
+    project_id: uuid.UUID | None
+    title: str
+    body: str
+    status: Literal["pending", "sent", "failed", "suppressed", "read"]
+    created_at: datetime
+    sent_at: datetime | None
+    retry_at: datetime | None
+    read_at: datetime | None
+    content_available: bool
+
+
+class NotificationsPage(BaseModel):
+    items: list[NotificationOut]
+    unread_count: int
+    offset: int
+    limit: int
+    has_more: bool
+
+
+class NotificationReadAllOut(BaseModel):
+    updated: int
+
+
+def _notification_zone(value: str) -> str:
+    value = value.strip()
+    try:
+        if value in {"localtime", "posixrules"} or value.startswith(("posix/", "right/")):
+            raise ValueError("not an IANA time zone")
+        ZoneInfo(value)
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        raise ValueError("choose a valid IANA time zone") from error
+    return value
+
+
+class NotificationPreferencesIn(Strict):
+    inapp_enabled: bool = True
+    email_enabled: bool = False
+    quiet_start_minute: int | None = Field(default=None, ge=0, le=1439)
+    quiet_end_minute: int | None = Field(default=None, ge=0, le=1439)
+    timezone: str = Field(default="UTC", min_length=1, max_length=128)
+    event_opt_outs: list[str] = Field(
+        default_factory=list, max_length=len(NOTIFICATION_EVENT_TYPES)
+    )
+    unsubscribed: bool = False
+
+    @field_validator("timezone")
+    @classmethod
+    def _valid_zone(cls, value: str) -> str:
+        return _notification_zone(value)
+
+    @field_validator("event_opt_outs")
+    @classmethod
+    def _known_events(cls, value: list[str]) -> list[str]:
+        unknown = sorted(set(value) - set(NOTIFICATION_EVENT_TYPES))
+        if unknown:
+            raise ValueError(f"unknown notification event type: {unknown[0]}")
+        if len(set(value)) != len(value):
+            raise ValueError("notification event opt-outs must be unique")
+        return value
+
+    @model_validator(mode="after")
+    def _quiet_pair(self) -> "NotificationPreferencesIn":
+        if (self.quiet_start_minute is None) != (self.quiet_end_minute is None):
+            raise ValueError("quiet hours need both a start and an end")
+        if (
+            self.quiet_start_minute is not None
+            and self.quiet_start_minute == self.quiet_end_minute
+        ):
+            raise ValueError("quiet hours start and end must differ")
+        return self
+
+
+class NotificationPreferencesOut(BaseModel):
+    inapp_enabled: bool
+    email_enabled: bool
+    quiet_start_minute: int | None
+    quiet_end_minute: int | None
+    timezone: str
+    event_opt_outs: list[str]
+    unsubscribed: bool
+    updated_at: datetime | None

@@ -293,6 +293,7 @@ function TaskCard({
 
   return (
     <li
+      id={`task-${task.id}`}
       className="list-item task"
       data-testid="task"
       data-status={task.status}

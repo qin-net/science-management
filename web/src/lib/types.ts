@@ -3270,3 +3270,54 @@ export type ResponseLetter = {
   items: ResponseLetterItem[];
   markdown: string;
 };
+
+export type NotificationChannel = "inapp" | "email";
+export type NotificationStatus = "pending" | "sent" | "failed" | "suppressed" | "read";
+export type NotificationEventType =
+  | "meeting_reminder"
+  | "task_assignment"
+  | "task_deadline"
+  | "task_overdue"
+  | "experiment_completed"
+  | "experiment_failed"
+  | "advisor_feedback"
+  | "daily_report";
+
+export type NotificationItem = {
+  id: string;
+  channel: NotificationChannel;
+  event_type: NotificationEventType;
+  event_id: string | null;
+  object_type: string;
+  object_id: string | null;
+  object_version: number;
+  workspace_id: string | null;
+  project_id: string | null;
+  title: string;
+  body: string;
+  status: NotificationStatus;
+  created_at: string;
+  sent_at: string | null;
+  retry_at: string | null;
+  read_at: string | null;
+  content_available: boolean;
+};
+
+export type NotificationsPage = {
+  items: NotificationItem[];
+  unread_count: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+};
+
+export type NotificationPreferences = {
+  inapp_enabled: boolean;
+  email_enabled: boolean;
+  quiet_start_minute: number | null;
+  quiet_end_minute: number | null;
+  timezone: string;
+  event_opt_outs: NotificationEventType[];
+  unsubscribed: boolean;
+  updated_at: string | null;
+};

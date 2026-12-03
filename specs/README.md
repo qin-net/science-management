@@ -121,6 +121,7 @@
 | [team-roles-shared-views.md](./team-roles-shared-views.md) | P2 科研角色/细粒度能力/外部有效期（TEAM-02）与共享文献授权视图（TEAM-03） |
 | [team-hub.md](./team-hub.md) | P2 团队协作中心、团队日报与合作推荐（TEAM-04、TEAM-05、TEAM-06） |
 | [brain-experiment-memory.md](./brain-experiment-memory.md) | P2 实验记忆：复用项目记忆行、关联真实实验运行/版本、长期复查提醒与证据链接（BRAIN-09） |
+| [notifications.md](./notifications.md) | P1 通知中心：PostgreSQL Outbox、站内/可选邮件渠道、去重、权限复核与免打扰（AUDIT-08） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词

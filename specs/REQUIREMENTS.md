@@ -210,7 +210,7 @@
 | AUDIT-05 | 第 10.1、12.4 节：组会安排、Schedule Meetings | P1–P2 | 未做 |  |
 | AUDIT-06 | 第 12.4 节：Run Tests | P2 | 未做 |  |
 | AUDIT-07 | 第 12.4 节：Update Projects | P1 | 未做 |  |
-| AUDIT-08 | 第 12.4 节，第 1137 行：Send Notifications | P1 | 未做 |  |
+| AUDIT-08 | 第 12.4 节，第 1137 行：Send Notifications | P1 | 进行中 | 已实现通知 Outbox、in-app/fake email 渠道、去重与重试、投递前权限复核、渠道/事件/免打扰/退订偏好、期限撤销、铃铛与偏好 UI（specs/notifications.md）；本地静态检查通过，远端验收待补 |
 | AUDIT-09 | 第 19 节，第 1712 行：Agent 执行优化与评测 | P2–P3 | 未做 |  |
 | AUDIT-10 | 第 1 节科研生命周期：论文发表 | P2 | 未做 |  |
 | AUDIT-11 | 第 19 节：用户系统 | P0 | 进行中 | 注册、登录、退出已有；账号恢复、停用、OIDC 未做，见 D-003 |

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, StrictStr
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
-from researchos import model
+from researchos import model, notifications
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError
@@ -423,6 +423,11 @@ def daily_report(
         model.finish(db, call, result=None, failure=failure)
         raise failure.error from None
     model.finish(db, call, result=result)
+    if workspace is not None:
+        notifications.daily_report_ready(
+            db, workspace=workspace, day=day, actor_id=user.id
+        )
+        db.commit()
     return DailyReportOut(
         status="completed",
         generated_at=utcnow(),

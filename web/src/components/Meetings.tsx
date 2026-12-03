@@ -206,7 +206,12 @@ function MeetingRow({
   }
 
   return (
-    <li className="list-item" data-testid="meeting" data-past={meeting.past}>
+    <li
+      id={`meeting-${meeting.id}`}
+      className="list-item"
+      data-testid="meeting"
+      data-past={meeting.past}
+    >
       {editing ? (
         <form className="stack" onSubmit={(event) => void save(event)}>
           <FieldInputs value={draft} onChange={setDraft} disabled={busy} />

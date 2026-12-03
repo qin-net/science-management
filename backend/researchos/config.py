@@ -55,6 +55,21 @@ class Settings(BaseSettings):
     worker_lease_seconds: int = Field(default=60, ge=5)
     worker_stale_seconds: int = Field(default=30, ge=5)
 
+    # Notification outbox (AUDIT-08). Email is optional and is never sent unless SMTP is
+    # configured; tests inject a fake adapter instead.
+    notification_batch_size: int = Field(default=50, ge=1, le=500)
+    notification_max_attempts: int = Field(default=5, ge=1, le=50)
+    notification_retry_base_seconds: float = Field(default=30.0, ge=0)
+    notification_scan_seconds: float = Field(default=60.0, ge=0)
+    notification_meeting_lead_seconds: int = Field(default=3600, ge=0)
+    notification_task_due_days: int = Field(default=1, ge=0, le=30)
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from: str = ""
+    smtp_starttls: bool = True
+
     # Literature search (specs/002). Base URLs exist so tests and e2e can point at a local
     # upstream; production keeps the defaults.
     openalex_api_key: str = ""

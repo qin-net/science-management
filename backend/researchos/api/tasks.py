@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.orm import Session
 
-from researchos import events, task_dependencies
+from researchos import events, notifications, task_dependencies
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.models import (
@@ -279,6 +279,7 @@ def create_task(
     db.flush()
     if payload.dependency_ids:
         task_dependencies.replace(db, task, payload.dependency_ids)
+    notifications.task_assignment(db, task=task, actor_id=user.id)
     events.record(
         db,
         event_type="task.created",
@@ -365,6 +366,20 @@ def update_task(
     elif task.status != "done":
         task.completed_at = None
     task.version += 1
+    revoked: set[str] = set()
+    if {"due_date", "assignee_id"}.intersection(changed):
+        revoked.update(("task_deadline", "task_overdue"))
+    if "assignee_id" in changed:
+        revoked.add("task_assignment")
+    if task.status in ("done", "cancelled") and previous_status != task.status:
+        revoked.update(("task_assignment", "task_deadline", "task_overdue"))
+    if revoked:
+        # Older revisions may still be queued after a title-only edit, so cancel by trigger.
+        notifications.revoke_pending_events(
+            db, object_type="task", object_id=task.id, event_types=revoked
+        )
+    if "assignee_id" in changed:
+        notifications.task_assignment(db, task=task, actor_id=user.id)
     body = _event_payload(task) | {"changed": changed}
     if previous_status != task.status:
         body |= {"from": previous_status, "to": task.status}

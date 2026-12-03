@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from researchos import events
+from researchos import events, notifications
 from researchos.calendar_export import CalendarEvent, render_calendar
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -273,6 +273,13 @@ def update_meeting(
             meeting.starts_at, zone, meeting.repeat_weeks, meeting.repeat_until,
         )
         reconcile_occurrences(db, meeting, slots, datetime.now(UTC))
+        # A moved series invalidates reminders queued for the old schedule.
+        notifications.revoke_pending_events(
+            db,
+            object_type="meeting",
+            object_id=meeting.id,
+            event_types=("meeting_reminder",),
+        )
     meeting.version += 1
     _event(db, "updated", project, meeting, user, {"changed": changed})
     db.commit()
@@ -292,6 +299,9 @@ def cancel_meeting(
     meeting = _load(db, project_id, meeting_id, lock=True)
     _expected(meeting, payload.expected_version)
     if meeting.cancelled_at is None:
+        notifications.revoke_all_pending(
+            db, object_type="meeting", object_id=meeting.id
+        )
         meeting.cancelled_at = datetime.now(UTC)
         meeting.version += 1
         _event(db, "cancelled", project, meeting, user)
@@ -344,6 +354,7 @@ def change_occurrence(
                 409, "meeting_occurrence_collision", "another occurrence already uses that time",
             )
         occurrence.starts_at = starts
+    notifications.revoke_all_pending(db, object_type="meeting", object_id=meeting.id)
     meeting.version += 1
     _event(db, "updated", project, meeting, user, {"changed": [f"occurrence_{payload.action}"]})
     db.commit()
@@ -361,6 +372,7 @@ def delete_meeting(
     meeting = _load(db, project_id, meeting_id, lock=True)
     if meeting.created_by != user.id and ROLE_RANK[role] < ROLE_RANK["admin"]:
         raise ApiError(403, "forbidden", "only the creator or an admin can delete a meeting")
+    notifications.revoke_all_pending(db, object_type="meeting", object_id=meeting.id)
     _event(db, "deleted", project, meeting, user)
     db.delete(meeting)
     db.commit()

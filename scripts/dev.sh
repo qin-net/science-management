@@ -23,6 +23,8 @@ pids+=($!)
 pids+=($!)
 (cd "$ROOT/backend" && exec uv run python -m researchos.analysis_worker) &
 pids+=($!)
+(cd "$ROOT/backend" && exec uv run python -m researchos.notification_worker) &
+pids+=($!)
 (cd "$ROOT/web" && exec npm run dev) &
 pids+=($!)
 

@@ -1582,6 +1582,13 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
                 [sys.executable, "-m", "researchos.worker"], cwd=BACKEND, env=env
             )
         )
+        processes.append(
+            subprocess.Popen(
+                [sys.executable, "-m", "researchos.notification_worker"],
+                cwd=BACKEND,
+                env=env,
+            )
+        )
         if not env["PRIVATE_EMBEDDING_MODEL_DIR"]:
             processes.append(subprocess.Popen(
                 [sys.executable, "-m", "researchos.analysis_worker"], cwd=BACKEND, env=env

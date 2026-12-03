@@ -1154,4 +1154,54 @@ button.note-quote.jump {
 .collab-editor .ProseMirror:focus {
   outline: 1px solid var(--cyan);
   border-radius: 6px;
+/* Notification bell and inbox */
+.notification-shell {
+  position: relative;
+}
+
+.notification-bell {
+  position: relative;
+}
+
+.notification-count {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #fff;
+  font-size: 10px;
+  line-height: 17px;
+  text-align: center;
+}
+
+.notification-panel {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(460px, calc(100vw - 32px));
+  max-height: 72vh;
+  overflow: auto;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
+}
+
+.notification-panel fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+.notification-panel legend {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 4px;
+}
+
+.notification-panel .grid-2 {
+  grid-template-columns: 1fr 1fr;
 }

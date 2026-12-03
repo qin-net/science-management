@@ -2782,3 +2782,107 @@ class ReviewComment(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
     updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+class NotificationPreference(Base):
+    """Per-user delivery switches (AUDIT-08, specs/notifications.md).
+
+    Quiet hours are wall-clock minutes in the user's IANA zone; both bounds are null or both
+    are set. Opt-outs are event types, not arbitrary strings, so a typo cannot silently
+    disable something else.
+    """
+
+    __tablename__ = "notification_preferences"
+    __table_args__ = (
+        CheckConstraint(
+            "(quiet_start_minute IS NULL AND quiet_end_minute IS NULL) OR "
+            "(quiet_start_minute IS NOT NULL AND quiet_end_minute IS NOT NULL)",
+            name="ck_notification_quiet_both",
+        ),
+        CheckConstraint(
+            "quiet_start_minute IS NULL OR quiet_start_minute between 0 and 1439",
+            name="ck_notification_quiet_start",
+        ),
+        CheckConstraint(
+            "quiet_end_minute IS NULL OR quiet_end_minute between 0 and 1439",
+            name="ck_notification_quiet_end",
+        ),
+        CheckConstraint(
+            "quiet_start_minute IS NULL OR quiet_start_minute <> quiet_end_minute",
+            name="ck_notification_quiet_order",
+        ),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    inapp_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    email_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    quiet_start_minute: Mapped[int | None] = mapped_column(Integer)
+    quiet_end_minute: Mapped[int | None] = mapped_column(Integer)
+    timezone: Mapped[str] = mapped_column(String(128), default="UTC", server_default="UTC")
+    event_opt_outs: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    unsubscribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class NotificationOutbox(Base):
+    """One row is one (recipient, channel, dedupe key) delivery attempt.
+
+    The worker owns status transitions. ``suppressed`` rows keep their dedupe key but carry
+    no title or body, so a permission loss never leaves restricted content in the notification
+    table. A unique constraint makes repeated events and worker retries idempotent.
+    """
+
+    __tablename__ = "notification_outbox"
+    __table_args__ = (
+        UniqueConstraint("recipient_id", "dedupe_key", name="uq_notification_dedupe"),
+        CheckConstraint("channel in ('inapp','email')", name="ck_notification_channel"),
+        CheckConstraint(
+            "status in ('pending','sent','failed','suppressed','read')",
+            name="ck_notification_status",
+        ),
+        CheckConstraint("attempts >= 0", name="ck_notification_attempts"),
+        CheckConstraint("object_version >= 0", name="ck_notification_object_version"),
+        CheckConstraint("char_length(title) <= 200", name="ck_notification_title_length"),
+        CheckConstraint("char_length(body) <= 1000", name="ck_notification_body_length"),
+        CheckConstraint("char_length(dedupe_key) between 1 and 240", name="ck_notification_key"),
+        Index("ix_notification_outbox_recipient", "recipient_id", "created_at", "id"),
+        Index("ix_notification_outbox_due", "status", "retry_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    recipient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(16))
+    event_type: Mapped[str] = mapped_column(String(32))
+    event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    object_type: Mapped[str] = mapped_column(String(40))
+    object_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    object_version: Mapped[int] = mapped_column(Integer, default=1)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("workspaces.id"))
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id"))
+    dedupe_key: Mapped[str] = mapped_column(String(240))
+    title: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(String(1000), default="")
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = timestamp()
+
+
+NOTIFICATION_EVENT_TYPES = (
+    "meeting_reminder",
+    "task_assignment",
+    "task_deadline",
+    "task_overdue",
+    "experiment_completed",
+    "experiment_failed",
+    "advisor_feedback",
+    "daily_report",
+)
+NOTIFICATION_CHANNELS = ("inapp", "email")
+NOTIFICATION_STATUSES = ("pending", "sent", "failed", "suppressed", "read")

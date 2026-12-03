@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from researchos import notifications
 from researchos.api.experiment_artifacts import artifact_metadata
 from researchos.api.experiment_inputs import InputOut, Kind, scoped_input, view_input
 from researchos.db import get_db
@@ -185,6 +186,7 @@ def record_run(
     )
     db.add(row)
     db.flush()
+    notifications.experiment_outcome(db, run=row, project=project, actor_id=user.id)
     result = _output(db, row)
     db.commit()
     response.headers["Cache-Control"] = PRIVATE
