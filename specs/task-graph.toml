@@ -3,12 +3,12 @@ version = 1
 
 [[node]]
 id = "base.platform"
-title = "可启动底座与工作区、PDF 版本和定位"
+title = "工作区、PDF 版本与已验收的私有 S3 存储"
 status = "baseline"
 kind = "baseline"
 depends_on = []
 requirements = ["READ-01", "READ-02", "AUDIT-11", "TEAM-01"]
-specs = ["000", "001"]
+specs = ["000", "001", "041"]
 
 [[node]]
 id = "base.search"
@@ -21,12 +21,12 @@ specs = ["002", "016", "040"]
 
 [[node]]
 id = "base.notes"
-title = "版本化笔记与文本区间批注"
+title = "版本化笔记、文本区间与 PDF 字符框高亮"
 status = "baseline"
 kind = "baseline"
 depends_on = ["base.platform", "base.search"]
 requirements = ["READ-08"]
-specs = ["003", "011"]
+specs = ["003", "011", "043"]
 
 [[node]]
 id = "base.tasks"
@@ -48,7 +48,7 @@ specs = ["005", "009", "010"]
 
 [[node]]
 id = "base.citations"
-title = "稳定引用键及 BibTeX/RIS"
+title = "稳定引用键、BibTeX/RIS 及格式化引文"
 status = "baseline"
 kind = "baseline"
 depends_on = ["base.platform", "base.search"]
@@ -57,12 +57,12 @@ specs = ["006"]
 
 [[node]]
 id = "base.read-ai"
-title = "带出处问答、贡献、动机、翻译与术语表"
+title = "版本化 PaperQA2 问答、贡献、动机、翻译与术语表"
 status = "baseline"
 kind = "baseline"
 depends_on = ["base.platform", "base.notes"]
-requirements = ["READ-06", "READ-11", "READ-12", "READ-21", "AUDIT-02"]
-specs = ["007", "008", "012", "013", "014"]
+requirements = ["READ-06", "READ-11", "READ-12", "READ-21", "AUDIT-02", "BRAIN-08"]
+specs = ["007", "008", "012", "013", "014", "044", "045"]
 
 [[node]]
 id = "base.personalization"
@@ -164,17 +164,17 @@ requirements = ["PROJ-01"]
 specs = ["039"]
 
 [[node]]
-id = "read.csl-contract"
-title = "冻结 CSL 导出契约"
+id = "read.summary-contract"
+title = "冻结贡献总结的缓存与多篇契约"
 status = "queued"
 kind = "contract"
-depends_on = ["base.citations"]
-requirements = ["READ-10"]
+depends_on = ["base.read-ai"]
+requirements = ["READ-11"]
 priority = 0
-touches = ["specs/read-csl-contract.md"]
+touches = ["specs/read-summary-contract.md"]
 resources = []
 needs = []
-acceptance = "确定首个许可可用的 CSL 样式、元数据与错误映射、接口及中文黄金样例。明确 BibTeX/RIS 回归和 Zotero/EndNote 实测口径。"
+acceptance = "确定版本、提示和模型配置进入缓存键的规则，以及缓存权限、多篇证据归属、长文预算、错误样例和回归标准。"
 verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
 
 [[node]]
@@ -192,17 +192,17 @@ acceptance = "定义候选模型对照、离线样例、选工具与证据质量
 verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
 
 [[node]]
-id = "read.annotation-contract"
-title = "冻结 PDF 区间高亮契约"
+id = "home.metrics-contract"
+title = "冻结驾驶舱进度与阅读覆盖口径"
 status = "queued"
 kind = "contract"
-depends_on = ["base.notes"]
-requirements = ["READ-08"]
+depends_on = ["base.home", "base.notes"]
+requirements = ["HOME-01", "HOME-06"]
 priority = 0
-touches = ["specs/pdf-annotation-contract.md"]
+touches = ["specs/home-metrics-contract.md"]
 resources = []
 needs = []
-acceptance = "指定 Unicode 字符偏移到 PDF 页坐标的映射、换版失效和不可靠坐标的降级。用中英文、跨行及代理对样例界定验收。"
+acceptance = "确定进度分母、无任务、归档、逾期和数据缺失口径；阅读覆盖采用可追溯事件，定义已解析、阅读和笔记三种不同统计。"
 verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
 
 [[node]]
@@ -221,17 +221,12 @@ verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
 
 [[node]]
 id = "proj.dependencies-contract"
-title = "冻结任务依赖与里程碑契约"
-status = "queued"
-kind = "contract"
+title = "已有任务前置关系与里程碑实施契约"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.tasks", "base.personalization"]
 requirements = ["PROJ-04", "HOME-03", "HOME-07"]
-priority = 1
-touches = ["specs/task-dependencies-contract.md"]
-resources = []
-needs = []
-acceptance = "定义项目内任务边、环检测、并发更新、删除或归档规则和只读可视化；明确本切片是否保存 AI 草案关系。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["046"]
 
 [[node]]
 id = "writing.claim-contract"
@@ -290,46 +285,28 @@ acceptance = "对候选集成 SHA 记录 check.sh 与 Chromium 同轮结果，�
 verify = [{ cwd = ".", argv = ["bash", "scripts/check.sh"] }, { cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "task-timeline.spec.ts"] }]
 
 [[node]]
-id = "read.csl-backend"
-title = "实现 CSL 引用文本导出"
+id = "radar.schedule-contract"
+title = "冻结雷达定时订阅与通知契约"
 status = "queued"
-kind = "impl"
-depends_on = ["read.csl-contract"]
-requirements = ["READ-10"]
-priority = 0
-touches = ["backend/researchos/citations.py", "backend/researchos/api/papers.py", "backend/tests/test_citations.py", "backend/pyproject.toml", "backend/uv.lock"]
-resources = ["pytest:shared-postgres"]
-needs = []
-acceptance = "新增黄金样例通过，权限、子集导出、原有格式及稳定引用键回归通过。"
-verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_citations.py"] }]
-
-[[node]]
-id = "read.csl-ui"
-title = "为格式化引用增加导出入口"
-status = "queued"
-kind = "impl"
-depends_on = ["read.csl-contract"]
-requirements = ["READ-10"]
-priority = 0
-touches = ["web/src/components/ExportCitations.tsx"]
+kind = "contract"
+depends_on = ["base.radar"]
+requirements = ["HOME-08", "EXTRA-03"]
+priority = 1
+touches = ["specs/radar-schedule-contract.md"]
 resources = []
 needs = []
-acceptance = "前端按已冻结格式契约编写，UI 复用下载逻辑，错误可见且原入口保留。"
-verify = [{ cwd = "web", argv = ["npm", "run", "typecheck"] }]
+acceptance = "定义既有追踪范围的调度时区、幂等键、部分失败和订阅撤销，验证快照基线和用户选择的通知范围。"
+verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
 
 [[node]]
-id = "read.csl-e2e"
-title = "验收真实引用下载"
-status = "queued"
-kind = "test"
-depends_on = ["read.csl-backend", "read.csl-ui"]
+id = "read.citation-interop"
+title = "验收 EndNote 桌面导入与 LaTeX 编译"
+status = "draft"
+kind = "scope"
+depends_on = ["base.citations"]
 requirements = ["READ-10"]
 priority = 0
-touches = ["web/e2e/export.spec.ts"]
-resources = ["port:3100", "port:8100", "port:8101"]
-needs = []
-acceptance = "Chromium 核对实际输出，记录桌面导入实测环境和结果或缺口。"
-verify = [{ cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "export.spec.ts"] }]
+acceptance = "准备有许可的桌面验收和 TeX 工具链，记录同一份带 Unicode 条目的实际导入与编译结果。"
 
 [[node]]
 id = "analysis.eval-fixtures"
@@ -374,16 +351,6 @@ acceptance = "记录任务用例与迁移漂移检查。全量和浏览器证据
 verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_task_schedule.py", "tests/test_tasks.py", "tests/test_foundation.py::test_models_and_migrations_do_not_drift"] }]
 
 [[node]]
-id = "platform.storage"
-title = "对象存储部署验收与故障恢复"
-status = "draft"
-kind = "scope"
-depends_on = ["base.platform"]
-requirements = ["READ-01"]
-priority = 0
-acceptance = "先核对未取回的远程 S3 切片和可用对象存储，再冻结授权、校验、恢复与损坏场景。"
-
-[[node]]
 id = "platform.accounts"
 title = "账号恢复、停用与权限撤销"
 status = "draft"
@@ -395,13 +362,13 @@ acceptance = "确定回收边界和会话失效，覆盖密码恢复/停用滥�
 
 [[node]]
 id = "read.annotation-render"
-title = "接入页级精细高亮"
+title = "扩展跨块选区、OCR 字符框和富文本笔记"
 status = "draft"
 kind = "scope"
-depends_on = ["read.annotation-contract"]
+depends_on = ["base.notes"]
 requirements = ["READ-08"]
 priority = 0
-acceptance = "按坐标契约拆文本映射、阅读器绘制和浏览器验证。"
+acceptance = "沿用规格 043 的同块坐标契约，分别冻结跨块选择、OCR 精度和富文本笔记的兼容与验收。"
 
 [[node]]
 id = "read.structure-verify"
@@ -418,27 +385,27 @@ id = "read.summary-cache"
 title = "带版本与失效规则的贡献总结"
 status = "draft"
 kind = "scope"
-depends_on = ["base.read-ai"]
+depends_on = ["read.summary-contract"]
 requirements = ["READ-11"]
 priority = 0
 acceptance = "拆缓存键与权限/额度验证、多篇入口与对照测试。"
 
 [[node]]
 id = "read.conversations"
-title = "多轮和多篇的带证据问答"
+title = "阅读助手的持续上下文与页面建议"
 status = "draft"
 kind = "scope"
 depends_on = ["base.read-ai", "base.evidence"]
-requirements = ["READ-21", "AUDIT-02"]
+requirements = ["AUDIT-02"]
 priority = 0
-acceptance = "拆会话数据、检索与证据、阅读器交互；保留版本溯源。"
+acceptance = "现有多轮、多篇和可定位证据以规格 007、044、045 为准；其余助手能力需先界定上下文和页面建议。"
 
 [[node]]
 id = "home.metrics"
 title = "按可解释口径补齐驾驶舱"
 status = "draft"
 kind = "scope"
-depends_on = ["base.home", "base.notes"]
+depends_on = ["home.metrics-contract"]
 requirements = ["HOME-01", "HOME-06"]
 priority = 0
 acceptance = "先定义进度、风险、阅读与覆盖的真实数据口径，再拆聚合、展示和回归。"
@@ -461,7 +428,7 @@ kind = "scope"
 depends_on = ["proj.dependencies-contract"]
 requirements = ["PROJ-04", "HOME-03", "HOME-07"]
 priority = 1
-acceptance = "按同一契约拆依赖/环检测 API、里程碑面板、首页投影和集成验证。"
+acceptance = "串行会话在做图视图、里程碑和首页投影。等待该分支最终 SHA 和验收，避免重领。"
 
 [[node]]
 id = "proj.progress"
@@ -618,7 +585,7 @@ id = "radar.schedule"
 title = "可订阅雷达和新来源"
 status = "draft"
 kind = "scope"
-depends_on = ["base.radar"]
+depends_on = ["radar.schedule-contract"]
 requirements = ["HOME-08", "EXTRA-03"]
 priority = 1
 acceptance = "拆调度、通知和来源适配；部分失败保留最近完整基线。"

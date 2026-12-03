@@ -20,7 +20,7 @@
 python scripts/spec_graph.py --check
 python scripts/spec_graph.py --slots 2
 python scripts/spec_graph.py --layers
-python scripts/spec_graph.py --node read.csl-contract
+python scripts/spec_graph.py --node read.summary-contract
 ```
 
 `--check` 核对开发文档功能 ID、需求映射和仓库中存在的编号规格，校验节点结构、前置引用和环，检查未完成需求是否有后续节点。默认 dry-run 按阶段、可解锁的后续节点数和 ID 排序，列出选中的互不冲突节点，以及前置未完成、缺环境、写集或资源冲突、并发额度排队的原因。`--done`、`--running`、`--capability` 是排期场景输入。原型可在无数据库、无工作分支的目录运行。
@@ -29,33 +29,32 @@ python scripts/spec_graph.py --node read.csl-contract
 
 ## 现在可发的任务
 
-以下 8 个契约各写一份独立规格，可以同时认领。前两项分占 P0 与 P1 各一个工作会话。后续空出一个会话就能补入下一项。
+以开发机已有提交 `3f341dc` 为基线。私有 S3、格式化引文、PDF 同块字符框高亮和 PaperQA2 已有实现和验收记录。任务依赖前置数据及里程碑契约也已存在，图视图与里程碑仍由原会话验收。以下 8 个新契约各有独立规格文件。
 
 | 节点 | 交付 | 文件白名单 |
 | --- | --- | --- |
-| `read.csl-contract` | CSL 格式化文本、样式、错误和样例 | `specs/read-csl-contract.md` |
+| `read.summary-contract` | 贡献总结缓存、长文和多篇证据契约 | `specs/read-summary-contract.md` |
 | `analysis.eval-contract` | 文献 Agent 的离线评测、模型对照、预算和外发边界 | `specs/analysis-eval-contract.md` |
-| `read.annotation-contract` | PDF 字符区间和坐标映射、换版和降级 | `specs/pdf-annotation-contract.md` |
+| `home.metrics-contract` | 驾驶舱进度、逾期和阅读覆盖收口 | `specs/home-metrics-contract.md` |
 | `read.structure-contract` | Docling 对照样本、结构提取和验收 | `specs/pdf-structure-contract.md` |
-| `proj.dependencies-contract` | 项目任务依赖、环检测和里程碑 | `specs/task-dependencies-contract.md` |
 | `writing.claim-contract` | 论文论断、矩阵单元格与原文版本映射 | `specs/claim-evidence-contract.md` |
 | `delivery.gantt-contract` | 组会甘特图的日期快照与成果物 | `specs/meeting-gantt-contract.md` |
+| `radar.schedule-contract` | 雷达定时订阅、通知与失败策略 | `specs/radar-schedule-contract.md` |
 | `lab.runner-contract` | 固定实验复跑的输入、隔离、预算和验收 | `specs/lab-runner-contract.md` |
+
+临时服务器只有约 400 MiB 可用内存，1 GiB 交换空间已用约 956 MiB。工作分支可在服务器准备，但并行编辑会话在各自客户端运行。服务器单通道验收须在资源缓解后进行。
 
 具备独立 Linux 或 CI 执行环境可加 `042.verify`。具备专用测试 PostgreSQL 可加 `proj.timeline-regression` 或 `eng.pytest-isolation`。三项在同一排他域中都占用 pytest 测试实例，图默认每次选择一项。042 已在当前 Git 历史实现，复验结果须对应候选 SHA。分配独立实例或独立 CI 容器后，由协调会话按实际资源隔离边界更新图。
 
 ```mermaid
 flowchart LR
-    A["CSL 导出契约"] --> B["CSL 后端"]
-    A --> C["CSL 前端"]
-    B --> D["真实下载验收"]
-    C --> D
+    A["贡献总结契约"] --> B["缓存、多篇与长文切片"]
     E["文献 Agent 评测契约"] --> F["离线评测样例"]
     F --> G["文献、方案和周报回归"]
-    B -.-|"共享 PostgreSQL 时互斥"| F
+    H["驾驶舱统计契约"] --> I["统计 API、展示与用例"]
 ```
 
-两份首发契约合并后，`read.csl-backend` 与 `read.csl-ui` 的写集独立。前者和 `analysis.eval-fixtures` 共用 pytest 资源，排在两个时间窗口。两条线都需要浏览器验收时，当前 `scripts/e2e.py` 的 3100、8100、8101 端口分属 Web、API 和控制服务，同机按单通道排队。
+评测样例和其他需要 pytest 的节点若使用共享实例，要安排不同时间窗口。需要浏览器验收时，当前 `scripts/e2e.py` 的 3100、8100、8101 端口分属 Web、API 和控制服务，同机按单通道排队。
 
 ## 直接操作
 
@@ -63,14 +62,14 @@ flowchart LR
 
    ```powershell
    python scripts/spec_graph.py --slots 20
-   python scripts/spec_graph.py --slots 2 --only read.csl-contract --only analysis.eval-contract
-   python scripts/spec_graph.py --node read.csl-contract
+   python scripts/spec_graph.py --slots 2 --only read.summary-contract --only analysis.eval-contract
+   python scripts/spec_graph.py --node read.summary-contract
    python scripts/spec_graph.py --node analysis.eval-contract
-   git worktree add -b work/read-csl-contract data/worktrees/read-csl-contract HEAD
+   git worktree add -b work/read-summary-contract data/worktrees/read-summary-contract HEAD
    git worktree add -b work/analysis-eval-contract data/worktrees/analysis-eval-contract HEAD
    ```
 
-2. **开两个工作会话。** 在各自 worktree 中打开会话，将下列模板中的节点、原始规格和文件替换为对应信息。CSL 用 [006 §8](006-p0-citation-export.md#8-read-10-稳定且可编辑的-bibtex-引用键) 和 `specs/read-csl-contract.md`。文献 Agent 用 [037](037-p1-literature-agent-two-tools.md)、[交接清单](HANDOFF-037.md) 和 `specs/analysis-eval-contract.md`。
+2. **开两个工作会话。** 在各自 worktree 中打开会话，将下列模板中的节点、原始规格和文件替换为对应信息。贡献总结用 [008](008-p0-paper-summary.md)、[045](045-p0-paperqa-adapter.md) 和 `specs/read-summary-contract.md`。文献 Agent 用 [037](037-p1-literature-agent-two-tools.md)、[交接清单](HANDOFF-037.md) 和 `specs/analysis-eval-contract.md`。
 
    > 认领节点 `<ID>`。根据给出的原规格和 `python scripts/spec_graph.py --node <ID>` 简报完成任务。只写简报中的文件白名单。按 acceptance 和 verify 完成验收，交回 commit SHA、修改文件、命令与实际结果、耗时及未验证项。遇到缺失契约或越界需求，反馈协调会话。
 
@@ -81,7 +80,7 @@ flowchart LR
 5. **按实际状态重算。** 首发两项合并后可以运行以下命令。工作仍在运行时传 `--running <ID>`，它在 dry-run 中继续占用写集、资源和槽位。
 
    ```powershell
-   python scripts/spec_graph.py --slots 20 --done read.csl-contract --done analysis.eval-contract
+   python scripts/spec_graph.py --slots 20 --done read.summary-contract --done analysis.eval-contract
    python scripts/spec_graph.py --slots 3 --capability linux-ci
    ```
 
@@ -97,9 +96,8 @@ flowchart LR
 | 前端页与共享类型 | 861 行热点是论文阅读器页面，项目页是 563 行。优先按实际冲突抽相关 panel，统一处理共享类型和样式的改动。 |
 | 固定端口及假上游 | 同机一个浏览器验收通道。若排队成为主要耗时，再参数化三端口、构建目录、fixture、测试库和控制服务。 |
 
-## 本轮验收记录
+## 排期验证
 
-- `python scripts/spec_graph.py --check` 和 `python scripts/check_requirements.py` 通过。对应 152 个功能 ID、42 份编号规格、88 个节点、9 层。18 个节点引用历史证据，16 个节点有验收命令，54 个节点待进一步冻结与拆分。
-- 基线 dry-run 派得出 8 个互不冲突的契约。模拟两份首发契约验收后，CSL 前后端一起就绪。把 CSL 后端标为运行，文献评测样例显示共享 PostgreSQL 冲突。释放该运行锁后，评测样例可派。
-- 注入环、未知前置、目录穿越、漏规格、大小写写集冲突、共享库冲突和缺能力的 10 个检查场景通过。
-- 本轮运行调度原型和需求检查。042 远程或 CI 复验按原规格留在队列中。
+- 使用 `python scripts/spec_graph.py --check` 与 `python scripts/check_requirements.py` 复核全部功能和新入库的 041、043、044、045、046。
+- 使用 `--slots 20` 验证 8 个可并行契约。模拟 `analysis.eval-contract` 验收后，`analysis.eval-fixtures` 进入候选。共享测试库占用时继续显示等待原因。
+- 原会话未提交的图视图与里程碑由其工作区继续保管，最终验收待其交回。042 远程或 CI 复验随可用环境派发。
