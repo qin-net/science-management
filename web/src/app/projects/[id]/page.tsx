@@ -9,6 +9,7 @@ import { AskPanel } from "@/components/AskPanel";
 import { Decisions } from "@/components/Decisions";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
+import { LiteratureComparison } from "@/components/LiteratureComparison";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
 import { MultiRoundSearch } from "@/components/MultiRoundSearch";
@@ -605,6 +606,7 @@ export default function ProjectPage() {
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />
+            <LiteratureComparison key={`comparison:${project.data.id}`} projectId={project.data.id} />
           </>
         )}
       </main>
