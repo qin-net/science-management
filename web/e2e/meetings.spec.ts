@@ -186,6 +186,30 @@ test("V4: edit and delete survive a reload; a viewer only reads; a finished meet
   await expect(page.getByTestId("meeting")).toHaveCount(1);
 });
 
+test("HOME-10: the project calendar downloads as an iCalendar file", async ({ page, browser }) => {
+  await signUp(page);
+  const url = await createProject(page, "Calendar export");
+  const projectId = new URL(url).pathname.split("/").pop()!;
+  await addMeeting(page, "日历导出测试", await localAfter(page, 120), "Room A");
+  await expect(page.getByTestId("export-calendar")).toBeVisible();
+
+  const response = await page.request.get(
+    `/api/v1/projects/${projectId}/meetings/calendar.ics`,
+  );
+  expect(response.ok()).toBeTruthy();
+  expect(response.headers()["content-type"]).toContain("text/calendar");
+  const text = await response.text();
+  expect(text.startsWith("BEGIN:VCALENDAR")).toBeTruthy();
+  expect(text).toContain("SUMMARY:日历导出测试");
+  expect(text).toContain("LOCATION:Room A");
+
+  // The export is read-only, so a viewer sees the same link.
+  const { context, page: viewer } = await viewerOf(browser, page, url);
+  await viewer.goto(url);
+  await expect(viewer.getByTestId("export-calendar")).toBeVisible();
+  await context.close();
+});
+
 test("V5: an archived project's panel is read-only and its meetings leave the countdown", async ({ page }) => {
   await signUp(page);
   const url = await createProject(page, "Frozen");

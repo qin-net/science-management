@@ -334,7 +334,17 @@ export function Meetings({ projectId, canWrite }: { projectId: string; canWrite:
 
   return (
     <section className="panel" id="project-meetings" data-testid="meetings-panel">
-      <h2>组会</h2>
+      <div className="row-between">
+        <h2>组会</h2>
+        {/* Read-only, so it stays for viewers and archived projects. */}
+        <a
+          data-testid="export-calendar"
+          href={`/api/v1/projects/${projectId}/meetings/calendar.ics`}
+          download="meetings.ics"
+        >
+          导出日历 (.ics)
+        </a>
+      </div>
       <datalist id="meeting-timezones">
         {["Asia/Shanghai", "Asia/Tokyo", "Europe/London", "Europe/Berlin", "America/New_York",
           "America/Los_Angeles", "Australia/Sydney", "UTC"].map((zone) => <option key={zone} value={zone} />)}

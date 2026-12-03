@@ -3,11 +3,12 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from researchos import events
+from researchos.calendar_export import CalendarEvent, render_calendar
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.meeting_occurrences import (
@@ -143,6 +144,66 @@ def list_meetings(
         )
     )
     return MeetingsPage(items=_render(db, rows, user, project, role), total=len(rows))
+
+
+@router.get("/meetings/calendar.ics")
+def export_calendar(
+    project_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Future meetings as RFC 5545 text (specs/meeting-calendar-export.md). Read-only."""
+    project, _ = require_project(db, user, project_id, "viewer")
+    now = datetime.now(UTC)
+    events: list[CalendarEvent] = []
+    singles = db.scalars(
+        select(Meeting).where(
+            Meeting.project_id == project.id,
+            Meeting.cancelled_at.is_(None),
+            Meeting.repeat_weeks.is_(None),
+            Meeting.starts_at >= now,
+        )
+    )
+    events.extend(
+        CalendarEvent(
+            uid=meeting.id,
+            title=meeting.title,
+            location=meeting.location,
+            starts_at=meeting.starts_at,
+            duration_minutes=meeting.duration_minutes,
+        )
+        for meeting in singles
+    )
+    rows = db.execute(
+        select(Meeting, MeetingOccurrence)
+        .join(MeetingOccurrence, MeetingOccurrence.meeting_id == Meeting.id)
+        .where(
+            Meeting.project_id == project.id,
+            Meeting.cancelled_at.is_(None),
+            Meeting.repeat_weeks.is_not(None),
+            MeetingOccurrence.state == "scheduled",
+            MeetingOccurrence.starts_at >= now,
+        )
+    ).all()
+    events.extend(
+        CalendarEvent(
+            uid=occurrence.id,
+            title=meeting.title,
+            location=meeting.location,
+            starts_at=occurrence.starts_at,
+            duration_minutes=meeting.duration_minutes,
+        )
+        for meeting, occurrence in rows
+    )
+    return Response(
+        content=render_calendar(events, now).encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": 'attachment; filename="meetings.ics"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/meetings", response_model=MeetingOut, status_code=201)
