@@ -87,6 +87,15 @@ class Settings(BaseSettings):
     private_embedding_model_dir: str = ""
     paperqa_enabled: bool = False
 
+    # Notebook execution seam (specs/lab-notebook-runner.md). The runner bridge fronts
+    # JupyterHub or a container runner. An empty URL means execution is explicitly
+    # unavailable; JupyterHub's own login URL is not an execution contract.
+    notebook_runner_url: str = ""
+    notebook_runner_token: SecretStr = SecretStr("")
+    notebook_runner_name: str = "container-runner"
+    notebook_runner_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    jupyterhub_url: str = ""
+
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.
     anthropic_api_key: str = ""

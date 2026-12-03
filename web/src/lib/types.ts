@@ -2619,3 +2619,104 @@ export type BrainGraphResponse = {
     truncated: boolean;
   } | null;
 };
+
+export type NotebookCellType = "code" | "markdown";
+
+export type NotebookCell = {
+  id: string;
+  index: number;
+  type: NotebookCellType;
+  content: string;
+};
+
+export type NotebookSummary = {
+  id: string;
+  name: string;
+  description: string;
+  current_version: number;
+  cell_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type NotebookDetail = {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  current_version: number;
+  version_id: string;
+  cells: NotebookCell[];
+  created_at: string;
+  updated_at: string;
+  created_by: string;
+};
+
+export type NotebookVersionSummary = {
+  version_no: number;
+  version_id: string;
+  created_at: string;
+  created_by: string;
+  cell_count: number;
+};
+
+export type NotebookVersionDetail = {
+  version_no: number;
+  version_id: string;
+  notebook_id: string;
+  created_at: string;
+  created_by: string;
+  cells: NotebookCell[];
+};
+
+export type NotebookExecutionStatus = "unavailable" | "running" | "succeeded" | "failed";
+
+export type NotebookExecution = {
+  id: string;
+  notebook_id: string;
+  version_id: string;
+  version_no: number;
+  cell_id: string;
+  status: NotebookExecutionStatus;
+  runner_name: string | null;
+  runner_job_id: string | null;
+  output: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  duration_ms: number | null;
+  requested_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+export type GpuResourceStatus = "active" | "disabled";
+
+export type GpuResource = {
+  id: string;
+  name: string;
+  gpu_model: string;
+  memory_gb: number;
+  total_count: number;
+  status: GpuResourceStatus;
+  active_grants: number;
+  queued_requests: number;
+  available: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type GpuAllocationStatus = "queued" | "granted" | "denied" | "cancelled" | "expired";
+
+export type GpuAllocation = {
+  id: string;
+  resource_id: string;
+  resource_name: string;
+  gpu_count: number;
+  duration_minutes: number;
+  purpose: string;
+  status: GpuAllocationStatus;
+  reason: string | null;
+  created_at: string;
+  granted_at: string | null;
+  expires_at: string | null;
+};

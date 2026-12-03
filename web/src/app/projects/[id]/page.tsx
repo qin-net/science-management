@@ -14,6 +14,7 @@ import { Decisions } from "@/components/Decisions";
 import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
 import { ExperimentMemoryPanel } from "@/components/ExperimentMemory";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
+import { LabNotebook } from "@/components/LabNotebook";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
 import { LiteratureComparison } from "@/components/LiteratureComparison";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
@@ -639,6 +640,11 @@ export default function ProjectPage() {
             />
             <ExperimentRuns
               key={`experiment:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <LabNotebook
+              key={`lab-notebook:${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />

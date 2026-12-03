@@ -87,6 +87,7 @@
 | [read-formula-detect.md](./read-formula-detect.md) | P1：当前解析版本的公式识别、定位与聚焦 AI 解释（READ-03） |
 | [auto-survey.md](./auto-survey.md) | P1 基于选定已解析文献的自动综述与证据核对（LIT-13） |
 | [047-p1-lab-opportunity.md](./047-p1-lab-opportunity.md) | P1：研究方向、空白与候选问题、机会报告（LAB-01/02/03） |
+| [lab-notebook-runner.md](./lab-notebook-runner.md) | P2：Notebook、外部 Runner 接缝与 GPU 资源记录（LAB-08/09/11） |
 | [research-time-machine.md](./research-time-machine.md) | P2：研究时间机器，只读事件回看与版本快照（EXTRA-02） |
 | [read-citations.md](./read-citations.md) | P1：参考文献条目、正文引文识别与确定性匹配，可选 GROBID（READ-05） |
 | [project-outcomes.md](./project-outcomes.md) | P2：论文发表与成果登记、状态历史与 DOI/链接（WRITE-16） |

@@ -1729,3 +1729,149 @@ class SharedLiteratureItem(Base):
     )
     added_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
+
+
+class Notebook(Base):
+    __tablename__ = "notebooks"
+    __table_args__ = (
+        UniqueConstraint("project_id", "name", name="uq_notebook_name"),
+        CheckConstraint("char_length(name) between 1 and 200", name="ck_notebook_name_length"),
+        CheckConstraint(
+            "char_length(description) <= 2000", name="ck_notebook_description_length"
+        ),
+        CheckConstraint("current_version >= 1", name="ck_notebook_version"),
+        Index("ix_notebooks_project_created", "project_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    current_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp()
+
+
+class NotebookVersion(Base):
+    __tablename__ = "notebook_versions"
+    __table_args__ = (
+        UniqueConstraint("notebook_id", "version_no", name="uq_notebook_version_no"),
+        CheckConstraint("version_no >= 1", name="ck_notebook_version_no"),
+        CheckConstraint("jsonb_array_length(cells) <= 100", name="ck_notebook_cell_count"),
+        Index("ix_notebook_versions_notebook", "notebook_id", "version_no"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    notebook_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("notebooks.id", ondelete="CASCADE")
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    cells: Mapped[list] = mapped_column(JSONB)
+
+
+class NotebookExecution(Base):
+    __tablename__ = "notebook_executions"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('unavailable','running','succeeded','failed')",
+            name="ck_notebook_execution_status",
+        ),
+        CheckConstraint("char_length(code) <= 20000", name="ck_notebook_execution_code"),
+        CheckConstraint(
+            "char_length(error_message) <= 500", name="ck_notebook_execution_message"
+        ),
+        CheckConstraint("version_no >= 1", name="ck_notebook_execution_version"),
+        Index(
+            "ix_notebook_executions_notebook_time",
+            "notebook_id",
+            "requested_at",
+            "id",
+        ),
+        Index("ix_notebook_executions_project_time", "project_id", "requested_at", "id"),
+        Index("ix_notebook_executions_version", "version_id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    notebook_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("notebooks.id", ondelete="CASCADE")
+    )
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("notebook_versions.id", ondelete="CASCADE")
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    cell_id: Mapped[str] = mapped_column(String(64))
+    code: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))
+    runner_name: Mapped[str | None] = mapped_column(String(64))
+    runner_job_id: Mapped[str | None] = mapped_column(String(200))
+    output: Mapped[str | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    requested_at: Mapped[datetime] = timestamp()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GpuResource(Base):
+    __tablename__ = "gpu_resources"
+    __table_args__ = (
+        UniqueConstraint("project_id", "name", name="uq_gpu_resource_name"),
+        CheckConstraint("char_length(name) between 1 and 100", name="ck_gpu_resource_name"),
+        CheckConstraint(
+            "char_length(gpu_model) between 1 and 100", name="ck_gpu_resource_model"
+        ),
+        CheckConstraint("memory_gb between 1 and 1024", name="ck_gpu_resource_memory"),
+        CheckConstraint("total_count between 1 and 64", name="ck_gpu_resource_total"),
+        CheckConstraint("status in ('active','disabled')", name="ck_gpu_resource_status"),
+        Index("ix_gpu_resources_project_created", "project_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    gpu_model: Mapped[str] = mapped_column(String(100))
+    memory_gb: Mapped[int] = mapped_column(Integer)
+    total_count: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp()
+
+
+class GpuAllocation(Base):
+    __tablename__ = "gpu_allocations"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('queued','granted','denied','cancelled','expired')",
+            name="ck_gpu_allocation_status",
+        ),
+        CheckConstraint("gpu_count between 1 and 64", name="ck_gpu_allocation_count"),
+        CheckConstraint(
+            "duration_minutes between 1 and 1440", name="ck_gpu_allocation_duration"
+        ),
+        CheckConstraint("char_length(purpose) <= 200", name="ck_gpu_allocation_purpose"),
+        CheckConstraint("char_length(reason) <= 500", name="ck_gpu_allocation_reason"),
+        Index("ix_gpu_allocations_project_time", "project_id", "created_at", "id"),
+        Index("ix_gpu_allocations_resource_status", "resource_id", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    resource_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("gpu_resources.id", ondelete="CASCADE")
+    )
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    gpu_count: Mapped[int] = mapped_column(Integer)
+    duration_minutes: Mapped[int] = mapped_column(Integer)
+    purpose: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = timestamp()
+    granted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

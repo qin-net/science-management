@@ -37,6 +37,7 @@ from researchos.api import (
     idea_galaxy,
     limitations,
     lab,
+    lab_notebook,
     literature,
     literature_comparison,
     literature_matrix,
@@ -200,8 +201,13 @@ def create_app() -> FastAPI:
         idea_galaxy,
         time_machine,
         shared_literature,
+        lab_notebook,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
+        if module is lab_notebook:
+            app.include_router(
+                module.gpu_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)]
+            )
     app.include_router(
         manuscripts.project_router, prefix="/api/v1", dependencies=[Depends(csrf_guard)]
     )
