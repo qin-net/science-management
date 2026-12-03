@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+paperqa = ["paper-qa==2026.8.12"]
 semantic = [
     "numpy>=2.5.5",
     "onnxruntime>=1.32.0",

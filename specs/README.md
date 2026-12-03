@@ -51,6 +51,7 @@
 | [042-p1-task-timeline.md](./042-p1-task-timeline.md) | P1：任务时间轴、甘特图与日历（PROJ-03） |
 | [043-p0-pdf-annotation-geometry.md](./043-p0-pdf-annotation-geometry.md) | P0 PDF 画布选区批注（READ-08） |
 | [044-p0-private-paper-retrieval.md](./044-p0-private-paper-retrieval.md) | P0 私有全文与长文问答（READ-21、BRAIN-08） |
+| [045-p0-paperqa-adapter.md](./045-p0-paperqa-adapter.md) | P0 PaperQA2 文献问答与版本化引用（READ-21） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词

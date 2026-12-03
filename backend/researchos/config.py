@@ -65,6 +65,7 @@ class Settings(BaseSettings):
 
     # Local full-text index (specs/044). Empty disables private embedding.
     private_embedding_model_dir: str = ""
+    paperqa_enabled: bool = False
 
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.

@@ -534,6 +534,7 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
         "MODEL_NAME": "claude-sonnet-5-5",
         "MODEL_MAX_OUTPUT_TOKENS": "4096",
         "PRIVATE_EMBEDDING_MODEL_DIR": os.environ.get("E2E_PRIVATE_MODEL_DIR", ""),
+        "PAPERQA_ENABLED": os.environ.get("E2E_PAPERQA_ENABLED", "false"),
         "MODEL_CONTEXT_CHARS": os.environ.get("E2E_MODEL_CONTEXT_CHARS", "120000"),
         "MODEL_USER_PER_MINUTE": "1000",
         "MODEL_USER_PER_DAY": "1000",

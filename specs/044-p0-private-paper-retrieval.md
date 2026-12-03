@@ -29,7 +29,7 @@
 
 - PostgreSQL 使用 pgvector 原生精确余弦距离。索引编排是独立 Worker，使用事务级锁串行构建，失败采用退避。编码前只读源文，编码结果在受限临时文件中分批暂存，准备就绪后在一个事务内发布。每个解析最多 200 万字符、8 千片段。超限的版本保留明确的索引状态。大规模库的延迟与索引策略仍待评估。
 - 复用 ONNX Runtime 和 multilingual-e5-small，私有索引与查询在部署环境计算。公开文献另有独立的 BGE-M3 配置。索引和只读查询不调用文本模型，不触发外部元数据检索。
-- 开发文档指定 PaperQA2。其 `Docs.retrieve_texts` 和 `VectorStore` 可接已授权的 pgvector 候选。正式引入前用固定 wheel 验证禁用默认云模型、外部元数据请求和自动日志，并严格回查 Evidence。当前采用数据库原生候选与 Spec 007 的文本回答链路，PaperQA2 适配和独立验收保留在需求表。已核对 [PyPI 2026.8.12](https://pypi.org/project/paper-qa/2026.8.12/) wheel 的 SHA-256 和源码接口。尚未执行库的检索流程。
+- 开发文档指定 PaperQA2。其 `Docs.retrieve_texts` 和 `VectorStore` 可接已授权的 pgvector 候选。[Spec 045](045-p0-paperqa-adapter.md) 记录固定发行版的运行适配与独立验收。数据库授权范围、原文候选和证据回查继续由本规格约定。
 
 ## 6. 实施次序与完成定义
 

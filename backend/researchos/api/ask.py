@@ -9,12 +9,12 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from researchos import knowledge, model
+from researchos import knowledge, model, paperqa_adapter
 from researchos.api.papers import _load_version
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
-from researchos.models import Paper, PaperBlock, PaperVersion, Project, User
+from researchos.models import ModelCall, Paper, PaperBlock, PaperVersion, Project, User
 from researchos.pdf_geometry import range_box
 from researchos.schemas import (
     AnswerSegmentOut,
@@ -363,25 +363,47 @@ def run_cited_question(
             retrieval_query=(question if not history else f"{question}\n{history[-1].question}")
             if kind == "ask" else None,
         )
-    prompt = build_prompt(sources, question, history)
     lookup = {source.number: source for source in sources}
-
     model.require_configured(settings)
-    call = model.charge(
-        db,
-        settings,
-        user_id=user.id,
-        workspace_id=project.workspace_id,
-        project_id=project.id,
-        kind=kind,
-    )
+    call: ModelCall | None = None
+
+    def ask_model(prompt: str) -> model.ModelResult[model.RawAnswer]:
+        nonlocal call
+        call = model.charge(
+            db,
+            settings,
+            user_id=user.id,
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            kind=kind,
+        )
+        return model.ask(settings, prompt)
+
+    def prompt_for(numbers: list[int]) -> str:
+        return build_prompt([lookup[number] for number in numbers], question, history)
+
     try:
-        result = model.ask(settings, prompt)
+        if settings.paperqa_enabled:
+            passages = [
+                paperqa_adapter.Passage(
+                    source.number,
+                    str(source.block.paper_version_id),
+                    source.block.page_no,
+                    source.text,
+                )
+                for source in sources
+            ]
+            result, used = paperqa_adapter.answer(passages, question, prompt_for, ask_model)
+            lookup = {number: lookup[number] for number in used}
+        else:
+            result = ask_model(build_prompt(sources, question, history))
         retrieved = selection is None and any(source.span for source in sources)
         out = _present(result, lookup, unavailable, retrieved)
     except model.ModelFailure as failure:
-        model.finish(db, call, result=None, failure=failure)
+        if call is not None:
+            model.finish(db, call, result=None, failure=failure)
         raise failure.error from None
+    assert call is not None
     model.finish(db, call, result=result)
     return out
 

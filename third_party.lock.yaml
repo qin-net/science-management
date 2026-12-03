@@ -38,13 +38,20 @@ docling:
     - Docling environment setup is not scripted
 
 paper-qa:
-  status: candidate
-  version: "2026.8.12"            # PyPI, released 2026-08-12
-  license: Apache-2.0             # LICENSE file on main
+  status: optional-cited-answer
+  version: "2026.8.12"
+  license: Apache-2.0
   requires_python: ">=3.11"
   wheel_sha256: 4cdf007207dea58edf1c1f3507ca33e1e7737fd8d7a17cb1736a8a089463918c
-  verified: [official wheel hash, retrieval interface in wheel]
-  not_verified: [install, answer quality, citation mapping to page and block ids, cost]
+  packages:
+    fhlmi: "1.11.0"
+    litellm: "1.84.1"
+  verified:
+    - official wheels and locked installation
+    - offline SDK citation input and configured gateway
+    - synthetic late-page retrieval, selected follow-up, no evidence and per-call ledger
+  not_verified: [broad answer quality benchmark, peak load, agentic metadata workflows]
+  evidence: specs/045-p0-paperqa-adapter.md
 
 paperagent:
   repo: songhahaha66/PaperAgent
