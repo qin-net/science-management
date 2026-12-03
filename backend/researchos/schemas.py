@@ -2972,3 +2972,58 @@ class BilingualOut(BaseModel):
 
 class BilingualTranslateRequest(Strict):
     language: Literal["zh", "en"] = "zh"
+
+
+class CopilotTurn(Strict):
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(max_length=4000)
+
+
+class CopilotRequest(Strict):
+    question: str = Field(min_length=1, max_length=2000)
+    project_id: uuid.UUID | None = None
+    history: list[CopilotTurn] = Field(default_factory=list, max_length=8)
+
+
+class CopilotEvidenceOut(BaseModel):
+    kind: Literal["project", "paper", "task", "note", "meeting", "event"]
+    id: uuid.UUID
+    title: str
+    detail: str
+    project_id: uuid.UUID | None
+    project_name: str | None
+    route: str
+    occurred_at: datetime | None
+
+
+class CopilotSegmentOut(BaseModel):
+    text: str
+    supported: bool
+    evidence: list[CopilotEvidenceOut]
+
+
+class CopilotScopeOut(BaseModel):
+    workspace_id: uuid.UUID
+    workspace_name: str
+    project_id: uuid.UUID | None
+    project_name: str | None
+
+
+class CopilotToolOut(BaseModel):
+    name: Literal["projects", "papers", "tasks", "notes", "meetings", "events"]
+    count: int
+    truncated: bool
+
+
+class CopilotOut(BaseModel):
+    status: Literal["completed", "empty"]
+    reason: Literal["no_context"] | None
+    answerable: bool
+    segments: list[CopilotSegmentOut]
+    dropped_citations: int
+    scope: CopilotScopeOut
+    tools: list[CopilotToolOut]
+    truncated: bool
+    generated_at: datetime
+    model: str | None
+    usage: AskUsageOut | None

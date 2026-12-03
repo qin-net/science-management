@@ -791,6 +791,26 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                 ensure_ascii=False,
             )
         )
+
+    elif mode == "copilot":
+        def copilot_reply(body: dict) -> ModelReply:
+            # Cite one real workspace source plus one invented source, so the browser can prove
+            # the server keeps only evidence it actually sent.
+            content = body["messages"][0]["content"]
+            ids = re.findall(r'<source id="([^"]+)"', content)
+            payload = {
+                "answerable": True,
+                "segments": [
+                    {"text": "根据当前工作区的记录，这里有一项真实内容。", "source_ids": ids[:1]},
+                    {
+                        "text": "这条内容引用了不存在的来源。",
+                        "source_ids": ["00000000-0000-0000-0000-000000000000"],
+                    },
+                ],
+            }
+            return message_reply(text=json.dumps(payload))
+
+        model.responder = copilot_reply
     elif mode in ("repro", "repro_hostile"):
         mark = HOSTILE if mode == "repro_hostile" else ""
         model.default = message_reply(

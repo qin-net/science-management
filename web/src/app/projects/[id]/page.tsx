@@ -36,6 +36,7 @@ import { Submissions } from "@/components/Submissions";
 import { SurveyPanel } from "@/components/SurveyPanel";
 import { TeamRolesPanel } from "@/components/TeamRolesPanel";
 import { WeeklyReport } from "@/components/WeeklyReport";
+import { WorkspaceCopilot } from "@/components/WorkspaceCopilot";
 import { Tasks } from "@/components/Tasks";
 import { Milestones } from "@/components/Milestones";
 import {
@@ -513,6 +514,11 @@ export default function ProjectPage() {
                 <span className="badge cancelled">已归档，只读</span>
               )}
             </div>
+            <WorkspaceCopilot
+              key={`copilot:${project.data.id}`}
+              workspaceId={project.data.workspace_id}
+              project={{ id: project.data.id, name: project.data.name }}
+            />
             <ProjectMaterials key={project.data.id} projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"} refresh={notesRefresh} />
             <BrainGraphPanel key={`brain-graph:${project.data.id}`} projectId={project.data.id} />

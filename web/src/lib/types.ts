@@ -2182,3 +2182,46 @@ export type BilingualResult = {
   model: string | null;
   usage: { input_tokens: number | null; output_tokens: number | null } | null;
 };
+
+
+export type CopilotEvidence = {
+  kind: "project" | "paper" | "task" | "note" | "meeting" | "event";
+  id: string;
+  title: string;
+  detail: string;
+  project_id: string | null;
+  project_name: string | null;
+  route: string;
+  occurred_at: string | null;
+};
+
+export type CopilotSegment = {
+  text: string;
+  supported: boolean;
+  evidence: CopilotEvidence[];
+};
+
+export type CopilotTool = {
+  name: "projects" | "papers" | "tasks" | "notes" | "meetings" | "events";
+  count: number;
+  truncated: boolean;
+};
+
+export type CopilotAnswer = {
+  status: "completed" | "empty";
+  reason: "no_context" | null;
+  answerable: boolean;
+  segments: CopilotSegment[];
+  dropped_citations: number;
+  scope: {
+    workspace_id: string;
+    workspace_name: string;
+    project_id: string | null;
+    project_name: string | null;
+  };
+  tools: CopilotTool[];
+  truncated: boolean;
+  generated_at: string;
+  model: string | null;
+  usage: { input_tokens: number | null; output_tokens: number | null } | null;
+};

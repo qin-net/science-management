@@ -128,6 +128,9 @@ const MESSAGES: Record<string, string> = {
   document_too_large: "这个 PDF 版本的解析文本过大，无法在限定范围内识别参考文献与引文",
   retrieval_unavailable: "本地论文检索暂不可用",
   no_retrievable_text: "当前范围内没有适合本次问题的原文片段，请缩小范围或选一段原文提问",
+  copilot_empty_question: "请先输入问题",
+  copilot_history_too_long: "追问历史太长，请开始新对话",
+  copilot_context_too_large: "工作区内容或问题太长，无法一次发送，请缩小到单个项目或开始新对话",
   survey_evidence_invalid: "模型返回的综述里有无法核对的原文证据，已拒绝这份结果，请重试",
   nothing_to_plan:
     "项目还没有目标、背景、任务或文献，模型无从提出任务，请先补充项目信息或选几篇文献",
