@@ -364,6 +364,18 @@ def echo_glossary(body: dict) -> ModelReply:
     return message_reply(text=json.dumps({"translations": [{"n": 1, "text": words}]}))
 
 
+def echo_all_translations(body: dict, hostile: bool = False) -> ModelReply:
+    """Translate every numbered block the server sent, so the whole-document view fills up."""
+    content = body["messages"][0]["content"]
+    root = ET.fromstring(f"<root>{content}</root>")
+    mark = HOSTILE if hostile else ""
+    items = [
+        {"n": int(block.get("n", "1")), "text": f"{mark}译文：{block.text or ''}"}
+        for block in root.iter("block")
+    ]
+    return message_reply(text=json.dumps({"translations": items}))
+
+
 def echo_suggestion(body: dict) -> ModelReply:
     """Return the selected passage with a visible mark, keeping every citation marker."""
     content = body["messages"][0]["content"]
@@ -551,6 +563,10 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         model.default = ModelReply(500, {"type": "error"})
     elif mode == "busy":
         model.default = ModelReply(529, {"type": "error"})
+    elif mode in ("translate_all", "translate_all_hostile"):
+        model.responder = lambda body: echo_all_translations(
+            body, hostile=mode == "translate_all_hostile"
+        )
     elif mode in ("translate", "translate_hostile"):
         # Every request in the browser tests translates one block, so block 1 is the only one.
         words = f"{HOSTILE}译文" if mode == "translate_hostile" else "标记文本（译文）"

@@ -2141,3 +2141,44 @@ export type ExperimentData = {
   cached: boolean;
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
+
+
+export type BilingualBlockState = "current" | "stale" | "untranslated" | "no_text";
+
+export type BilingualBlock = {
+  block_id: string;
+  seq: number;
+  page_no: number;
+  kind: string;
+  source: string;
+  translation: string | null;
+  state: BilingualBlockState;
+  stale: boolean;
+  model: string | null;
+  created_at: string | null;
+};
+
+export type BilingualProgress = {
+  blocks: number;
+  translatable: number;
+  current: number;
+  stale: number;
+  untranslated: number;
+  no_text: number;
+};
+
+export type BilingualResult = {
+  version_id: string;
+  parse_job_id: string | null;
+  language: GlossaryLanguage;
+  parsed: boolean;
+  items: BilingualBlock[];
+  total: number;
+  offset: number;
+  limit: number;
+  progress: BilingualProgress;
+  complete: boolean;
+  missing: string[];
+  model: string | null;
+  usage: { input_tokens: number | null; output_tokens: number | null } | null;
+};

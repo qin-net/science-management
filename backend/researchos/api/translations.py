@@ -16,7 +16,16 @@ from researchos.api.papers import _load_paper, _load_version
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError
-from researchos.models import BlockTranslation, GlossaryTerm, PaperBlock, PaperVersion, User, utcnow
+from researchos.models import (
+    BlockTranslation,
+    GlossaryTerm,
+    Paper,
+    PaperBlock,
+    PaperVersion,
+    Project,
+    User,
+    utcnow,
+)
 from researchos.schemas import AskUsageOut, TranslateRequest, TranslationOut, TranslationsOut
 from researchos.security import (
     current_user,
@@ -201,48 +210,20 @@ def _usable(result: model.ModelResult[RawTranslations], sent: list[PaperBlock]) 
     return usable
 
 
-@router.get("/papers/{paper_id}/versions/{version_id}/translations", response_model=TranslationsOut)
-def list_translations(
-    project_id: uuid.UUID,
-    paper_id: uuid.UUID,
-    version_id: uuid.UUID,
-    language: Literal["zh", "en"] = Query(default="zh"),
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+def translate_blocks(
+    db: Session,
+    project: Project,
+    paper: Paper,
+    blocks: list[PaperBlock],
+    language: str,
+    user: User,
+    settings: Settings,
 ) -> TranslationsOut:
-    require_project(db, user, project_id)
-    version = _load_version(db, project_id, paper_id, version_id)
-    blocks = _current_blocks(db, version)
-    known = _known(db, paper_id, language, {block.content_hash for block in blocks})
-    terms = _terms(db, project_id, language)
-    return TranslationsOut(
-        items=_items(blocks, known, terms), remaining=[], missing=[], model=None, usage=None
-    )
+    """Translate whichever of `blocks` are not current, within one call's budget.
 
-
-@router.post(
-    "/papers/{paper_id}/versions/{version_id}/translations", response_model=TranslationsOut
-)
-def translate(
-    project_id: uuid.UUID,
-    paper_id: uuid.UUID,
-    version_id: uuid.UUID,
-    body: TranslateRequest,
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> TranslationsOut:
-    # Archived projects may translate: a translation is a reading aid, not project content.
-    project, _ = require_capability_project(db, user, project_id, "run")
-    paper = _load_paper(db, project_id, paper_id)
-    version = _load_version(db, project_id, paper_id, version_id)
-    ids = list(dict.fromkeys(body.block_ids))
-    blocks = _current_blocks(db, version, ids)
-    if len(blocks) != len(ids):
-        raise ApiError(
-            422, "invalid_blocks", "some blocks are not part of this version's current parse"
-        )
-    language = body.language
+    Shared by the page-level endpoint (specs/012) and the version-level bilingual view
+    (specs/read-bilingual). Callers still own the permission and block-selection checks.
+    """
     known = _known(db, paper.id, language, {block.content_hash for block in blocks})
     terms = _terms(db, project.id, language)
 
@@ -325,3 +306,48 @@ def translate(
         model=result.model,
         usage=AskUsageOut(input_tokens=result.input_tokens, output_tokens=result.output_tokens),
     )
+
+
+@router.get("/papers/{paper_id}/versions/{version_id}/translations", response_model=TranslationsOut)
+def list_translations(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    language: Literal["zh", "en"] = Query(default="zh"),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> TranslationsOut:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    blocks = _current_blocks(db, version)
+    known = _known(db, paper_id, language, {block.content_hash for block in blocks})
+    terms = _terms(db, project_id, language)
+    return TranslationsOut(
+        items=_items(blocks, known, terms), remaining=[], missing=[], model=None, usage=None
+    )
+
+
+@router.post(
+    "/papers/{paper_id}/versions/{version_id}/translations", response_model=TranslationsOut
+)
+def translate(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    body: TranslateRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TranslationsOut:
+    # Archived projects may translate: a translation is a reading aid, not project content.
+    # Archived projects may translate: a translation is a reading aid, not project content.
+    project, _ = require_capability_project(db, user, project_id, "run")
+    paper = _load_paper(db, project_id, paper_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    ids = list(dict.fromkeys(body.block_ids))
+    blocks = _current_blocks(db, version, ids)
+    if len(blocks) != len(ids):
+        raise ApiError(
+            422, "invalid_blocks", "some blocks are not part of this version's current parse"
+        )
+    return translate_blocks(db, project, paper, blocks, body.language, user, settings)

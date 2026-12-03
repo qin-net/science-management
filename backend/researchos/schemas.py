@@ -2816,3 +2816,56 @@ class ExperimentDataOut(BaseModel):
     generated_at: datetime
     cached: bool
     usage: AskUsageOut
+
+
+class BilingualBlockOut(BaseModel):
+    """One parsed block and its translation in the version-level bilingual payload
+    (specs/read-bilingual). `source` is always the parsed text; `translation` is never invented."""
+
+    block_id: uuid.UUID
+    seq: int
+    page_no: int
+    kind: str
+    source: str
+    translation: str | None
+    state: Literal["current", "stale", "untranslated", "no_text"]
+    stale: bool
+    model: str | None
+    created_at: datetime | None
+
+
+class BilingualProgressOut(BaseModel):
+    """Counts over the whole version, regardless of the page of blocks being returned."""
+
+    blocks: int
+    translatable: int
+    current: int
+    stale: int
+    untranslated: int
+    no_text: int
+
+
+class BilingualOut(BaseModel):
+    """A window of the current parse, aligned block by block with its translation.
+
+    `complete` is true only when every translatable block has a current translation. `missing`
+    names blocks that were sent to the model in this call but came back without usable text.
+    `model` and `usage` are null when no call was made."""
+
+    version_id: uuid.UUID
+    parse_job_id: uuid.UUID | None
+    language: Literal["zh", "en"]
+    parsed: bool
+    items: list[BilingualBlockOut]
+    total: int
+    offset: int
+    limit: int
+    progress: BilingualProgressOut
+    complete: bool
+    missing: list[uuid.UUID]
+    model: str | None
+    usage: AskUsageOut | None
+
+
+class BilingualTranslateRequest(Strict):
+    language: Literal["zh", "en"] = "zh"

@@ -4,6 +4,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AskPanel } from "@/components/AskPanel";
+import { BilingualView } from "@/components/BilingualView";
 import { CitationNetworkPanel } from "@/components/CitationNetworkPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
 import { LimitationsPanel } from "@/components/LimitationsPanel";
@@ -630,6 +631,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
   const workspaces = useResource(() => api<Workspace[]>("/workspaces"), "workspaces");
   const [chosenVersion, setChosenVersion] = useState<Version | null>(null);
   const [page, setPage] = useState(1);
+  const [bilingual, setBilingual] = useState(false);
   const [outline, setOutline] = useState<ReaderOutline | null>(null);
   const [selected, setSelected] = useState<Block | null>(null);
   const [range, setRange] = useState<BlockSelection[] | null>(null);
@@ -821,6 +823,23 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
       ) : (
         <div className="reader">
           <aside className="reader-pane left">
+            <div className="row" data-testid="reader-mode">
+              <button
+                type="button"
+                aria-pressed={!bilingual}
+                onClick={() => setBilingual(false)}
+              >
+                PDF 阅读
+              </button>
+              <button
+                type="button"
+                data-testid="bilingual-toggle"
+                aria-pressed={bilingual}
+                onClick={() => setBilingual(true)}
+              >
+                全文双语
+              </button>
+            </div>
             <PaperReadingMark
               key={version.id}
               base={`${base}/versions/${version.id}`}
@@ -872,25 +891,35 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
             />
           </aside>
           <main className="reader-pane center">
-            <PdfView
-              key={version.id}
-              url={pdfUrl}
-              onOutline={setOutline}
-              page={page}
-              highlight={selected}
-              annotationBoxes={annotationBoxes}
-              pendingBoxes={pendingBoxes}
-              geometry={blocks.data?.parsed ? pageGeometry : []}
-              onSelectRange={selectPdfRange}
-              onSelectionStart={() => {
-                setRange(null);
-                setSelected(null);
-              }}
-              onPageChange={(next) => {
-                setRange(null);
-                setPage(next);
-              }}
-            />
+            {bilingual ? (
+              <BilingualView
+                key={`bilingual-${version.id}:${version.current_parse_job_id}:${language}`}
+                base={`${base}/versions/${version.id}`}
+                language={language}
+                canTranslate={role === "member" || role === "admin" || role === "owner"}
+                onLanguage={setLanguage}
+              />
+            ) : (
+              <PdfView
+                key={version.id}
+                url={pdfUrl}
+                onOutline={setOutline}
+                page={page}
+                highlight={selected}
+                annotationBoxes={annotationBoxes}
+                pendingBoxes={pendingBoxes}
+                geometry={blocks.data?.parsed ? pageGeometry : []}
+                onSelectRange={selectPdfRange}
+                onSelectionStart={() => {
+                  setRange(null);
+                  setSelected(null);
+                }}
+                onPageChange={(next) => {
+                  setRange(null);
+                  setPage(next);
+                }}
+              />
+            )}
           </main>
           <aside className="reader-pane right">
             <div className="row-between">

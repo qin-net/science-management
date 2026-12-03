@@ -88,6 +88,7 @@
 | [read-citations.md](./read-citations.md) | P1：参考文献条目、正文引文识别与确定性匹配，可选 GROBID（READ-05） |
 | [project-outcomes.md](./project-outcomes.md) | P2：论文发表与成果登记、状态历史与 DOI/链接（WRITE-16） |
 | [reading-speech.md](./reading-speech.md) | P1：PDF 阅读器文本块语音朗读（READ-09） |
+| [read-bilingual.md](./read-bilingual.md) | P1：按解析块对齐的全文双语对照与缺失译文生成（READ-07） |
 | [reading-mindmap.md](./reading-mindmap.md) | P1：按章节或页码生成的文献结构思维导图（READ-16） |
 | [limitations-analysis.md](./limitations-analysis.md) | P1：单篇文献的局限与潜在方向，作者陈述与 AI 推断分组（READ-15） |
 | [read-experiment-data.md](./read-experiment-data.md) | P1：单篇文献的实验数据抽取，表格/数值逐字校验与图中估读标注（READ-14） |
