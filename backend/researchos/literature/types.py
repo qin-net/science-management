@@ -2,7 +2,8 @@
 
 from dataclasses import asdict, dataclass, field
 
-SOURCES = ("arxiv", "openalex", "crossref")
+DEFAULT_SOURCES = ("arxiv", "openalex", "crossref")
+SOURCES = (*DEFAULT_SOURCES, "pubmed")
 
 
 @dataclass

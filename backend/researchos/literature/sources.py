@@ -1,4 +1,4 @@
-"""Request building and bounded HTTP for the three sources. No database access here."""
+"""Request building and bounded HTTP for literature sources. No database access here."""
 
 import re
 import time
@@ -16,6 +16,7 @@ from researchos.literature.types import BadResponse, Record
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 CONNECT_TIMEOUT = 3.0
+PUBMED_SPACING = 0.4
 OPENALEX_SELECT = (
     "id,doi,title,publication_year,authorships,cited_by_count,primary_location,"
     "best_oa_location,locations,open_access,abstract_inverted_index"
@@ -39,6 +40,7 @@ class HttpResult:
     status: int
     body: bytes
     headers: httpx.Headers
+    parsed: tuple[list[Record], int | None] | None = None
 
 
 @dataclass
@@ -118,6 +120,24 @@ def build_search(
         elif year_to is not None:
             params["filter"] = f"publication_year:<{year_to + 1}"
         return Request(f"{settings.openalex_base_url}/works", params, headers)
+    if source == "pubmed":
+        params = {
+            "db": "pubmed",
+            "term": query,
+            "retmax": limit,
+            "retmode": "json",
+            "sort": "relevance",
+            "tool": "researchos",
+        }
+        if year_from is not None or year_to is not None:
+            params.update({
+                "datetype": "pdat",
+                "mindate": f"{year_from or 1500}/01/01",
+                "maxdate": f"{year_to or datetime.now(UTC).year + 1}/12/31",
+            })
+        if settings.contact_email:
+            params["email"] = settings.contact_email
+        return Request(f"{settings.pubmed_base_url.rstrip('/')}/esearch.fcgi", params, headers)
     params = {"query.bibliographic": query, "select": CROSSREF_SELECT, "rows": limit}
     filters = []
     if year_from is not None:
@@ -156,7 +176,7 @@ def build_lookup(settings: Settings, source: str, identifier: str) -> Request:
 
 def fetch(request: Request, timeout: float) -> HttpResult:
     """One GET with a hard overall deadline and a body cap. Redirects are not followed: the
-    three hosts are fixed, and a redirect would be a way to reach another one."""
+    hosts are fixed, and a redirect would be a way to reach another one."""
     deadline = time.monotonic() + timeout
     limits = httpx.Timeout(timeout, connect=min(CONNECT_TIMEOUT, timeout))
     try:
@@ -185,6 +205,36 @@ def fetch(request: Request, timeout: float) -> HttpResult:
         raise FetchUnavailable("invalid url") from exc
 
 
+def fetch_pubmed_search(request: Request, timeout: float) -> HttpResult:
+    """Fetch ESearch and one batch of ESummary over the same gateway lock and time budget."""
+    deadline = time.monotonic() + timeout
+    search = fetch(request, timeout)
+    if not 200 <= search.status < 300:
+        return search
+    ids, total = parsers.parse_pubmed_ids(search.body, int(request.params["retmax"]))
+    if not ids:
+        search.parsed = ([], total)
+        return search
+
+    remaining = deadline - time.monotonic() - PUBMED_SPACING
+    if remaining <= 0:
+        raise FetchTimeout()
+    time.sleep(PUBMED_SPACING)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise FetchTimeout()
+    params = {"db": "pubmed", "id": ",".join(ids), "retmode": "json", "tool": "researchos"}
+    if "email" in request.params:
+        params["email"] = str(request.params["email"])
+    summary = fetch(
+        Request(f"{request.url.rsplit('/', 1)[0]}/esummary.fcgi", params, request.headers),
+        remaining,
+    )
+    if 200 <= summary.status < 300:
+        summary.parsed = (parsers.parse_pubmed_summaries(summary.body, ids), total)
+    return summary
+
+
 def retry_after_seconds(headers: httpx.Headers, default: float) -> float:
     raw = headers.get("retry-after", "").strip()
     if raw.isdigit():
@@ -205,6 +255,8 @@ def parse_search(source: str, body: bytes) -> tuple[list[Record], int | None]:
         return parsers.parse_arxiv(body)
     if source == "openalex":
         return parsers.parse_openalex_search(body)
+    if source == "pubmed":
+        raise BadResponse("PubMed results require matching document summaries")
     return parsers.parse_crossref_search(body)
 
 

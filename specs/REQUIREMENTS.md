@@ -29,7 +29,7 @@
 | LIT-02 | OpenAlex 检索 | P0 | 完成 | `specs/002` 第 7 节。带 key 路径与真实 429 形态未在线验证，见 7.3；额度见 D-009 |
 | LIT-03 | Crossref 检索与 DOI | P0 | 完成 | `specs/002` 第 7 节：检索、DOI 导入、DOI 核验。polite pool 未验证，见 7.3 |
 | LIT-04 | Semantic Scholar | P1 | 未做 |  |
-| LIT-05 | PubMed | P1 | 未做 |  |
+| LIT-05 | PubMed | P1 | 进行中 | 可选 PubMed 检索和来源报告已实现，验收见 [PubMed 接入规格](./pubmed-source.md)。 |
 | LIT-06 | DBLP | P1 | 未做 |  |
 | LIT-07 | IEEE/ACM | P2 | 未做 |  |
 | LIT-08 | 自然语言检索 | P0 | 完成 | `specs/016` 第 7 节：一句话描述解析成主题、领域、年份与中英文关键词，原描述与解析存为检索记录；点关键词走三源检索；真实模型实测一次。限制：领域不过滤、不跨关键词合并（D-029） |

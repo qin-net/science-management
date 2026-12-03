@@ -1,6 +1,6 @@
 """One guarded call to one source: cache, cross-process pacing, cooldown, quota, retry.
 
-Pacing state lives in PostgreSQL so that several API processes share it. arXiv and Crossref
+Pacing state lives in PostgreSQL so that several API processes share it. arXiv, Crossref and PubMed
 are serialized with a session-level advisory lock held for the whole request; the lock is
 tied to the connection, so a crashed process releases it. Everything here runs on a dedicated
 autocommit connection, so no transaction is open during the network call.
@@ -23,8 +23,8 @@ from researchos.literature.types import BadResponse, Record, SourceOutcome
 
 log = logging.getLogger("researchos.literature")
 
-LOCK_KEYS = {"arxiv": 740_001, "crossref": 740_002}
-NAMES = {"arxiv": "arXiv", "openalex": "OpenAlex", "crossref": "Crossref"}
+LOCK_KEYS = {"arxiv": 740_001, "crossref": 740_002, "pubmed": 740_003}
+NAMES = {"arxiv": "arXiv", "openalex": "OpenAlex", "crossref": "Crossref", "pubmed": "PubMed"}
 OPENALEX_SPACING = 0.2
 DEFAULT_COOLDOWN = 60.0
 DEFAULT_CROSSREF_INTERVAL = 1.0
@@ -146,6 +146,8 @@ def _interval(settings: Settings, source: str, learned: float | None) -> float:
         return settings.arxiv_min_interval_seconds
     if source == "crossref":
         return learned or DEFAULT_CROSSREF_INTERVAL
+    if source == "pubmed":
+        return http.PUBMED_SPACING
     return OPENALEX_SPACING
 
 
@@ -276,11 +278,14 @@ def _execute(
     attempts = 0
     result = None
     failure = ""
-    max_attempts = 2 if retry else 1
+    # PubMed's ESearch followed by ESummary is one bounded operation, without a chain retry.
+    pubmed = source == "pubmed" and op == "search"
+    fetch = http.fetch_pubmed_search if pubmed else http.fetch
+    max_attempts = 2 if retry and not pubmed else 1
     while attempts < max_attempts:
         attempts += 1
         try:
-            result = http.fetch(request, timeout)
+            result = fetch(request, timeout)
             failure = ""
         except http.FetchTimeout:
             result, failure = None, "timeout"
@@ -325,7 +330,7 @@ def _execute(
         _finish(conn, source, interval, extra_state)
         return SourceOutcome(source, "bad_response", message=f"{name} 返回了 HTTP {status}")
     try:
-        records, total = parse(result.body)
+        records, total = result.parsed if result.parsed is not None else parse(result.body)
     except BadResponse as exc:
         _finish(conn, source, interval, extra_state)
         return SourceOutcome(source, "bad_response", message=f"{name} 的响应不可用：{exc}")

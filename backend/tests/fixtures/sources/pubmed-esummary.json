@@ -1,0 +1,25 @@
+{
+  "header": {"type": "esummary", "version": "0.3"},
+  "result": {
+    "uids": ["90000001", "90000002", "90000003"],
+    "90000001": {
+      "uid": "90000001",
+      "title": "Synthetic secondary PubMed record",
+      "pubdate": "Unspecified",
+      "authors": [],
+      "articleids": [{"idtype": "pubmed", "value": "90000001"}]
+    },
+    "90000002": {
+      "uid": "90000002",
+      "title": "Synthetic PubMed lead",
+      "pubdate": "2020 Jan 31",
+      "fulljournalname": "Synthetic Medical Journal",
+      "authors": [{"name": "Example AB", "authtype": "Author"}],
+      "articleids": [
+        {"idtype": "pubmed", "value": "90000002"},
+        {"idtype": "doi", "value": "10.1038/nature14539"}
+      ]
+    },
+    "90000003": {"uid": "90000003", "title": "Unrequested record"}
+  }
+}

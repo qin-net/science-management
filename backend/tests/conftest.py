@@ -71,6 +71,7 @@ os.environ.update(
     ARXIV_BASE_URL=f"{UPSTREAM.url}/arxiv",
     OPENALEX_BASE_URL=f"{UPSTREAM.url}/openalex",
     CROSSREF_BASE_URL=f"{UPSTREAM.url}/crossref",
+    PUBMED_BASE_URL=f"{UPSTREAM.url}/pubmed",
     OPENALEX_API_KEY="",
     CONTACT_EMAIL="",
     SEARCH_SOURCE_TIMEOUT_SECONDS="2",

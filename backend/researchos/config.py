@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     arxiv_base_url: str = "https://export.arxiv.org"
     openalex_base_url: str = "https://api.openalex.org"
     crossref_base_url: str = "https://api.crossref.org"
+    pubmed_base_url: str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
     search_source_timeout_seconds: float = Field(default=10.0, gt=0)
     search_max_wait_seconds: float = Field(default=8.0, ge=0)
     search_embedding_model_dir: str = ""

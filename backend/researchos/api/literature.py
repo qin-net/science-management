@@ -15,7 +15,7 @@ from researchos.db import get_db
 from researchos.errors import ApiError
 from researchos.literature import service
 from researchos.literature.ids import arxiv_id_from_doi
-from researchos.literature.types import SOURCES, Record
+from researchos.literature.types import DEFAULT_SOURCES, SOURCES, Record
 from researchos.models import Paper, User
 from researchos.schemas import ImportIn, PaperOut, PublicSearchIn, SearchIn
 from researchos.security import current_user, require_writable_project
@@ -35,7 +35,7 @@ def _validated(payload: SearchIn) -> dict:
         raise _invalid("query must be 1 to 300 characters", "query")
     if _CONTROL.search(query):
         raise _invalid("query must not contain control characters", "query")
-    sources = list(SOURCES) if payload.sources is None else payload.sources
+    sources = list(DEFAULT_SOURCES) if payload.sources is None else payload.sources
     if not sources or len(set(sources)) != len(sources) or not set(sources) <= set(SOURCES):
         raise _invalid("sources must be a non-empty list of distinct known sources", "sources")
     ceiling = datetime.now(UTC).year + 1

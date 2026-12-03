@@ -1,9 +1,9 @@
-"""A local stand-in for arXiv, OpenAlex and Crossref, reached over real sockets.
+"""Local literature source stand-ins reached over real sockets.
 
 By default it replays the responses recorded on 2026-10-31 (tests/fixtures/sources). A test
 installs a handler to make one source slow, rate limited, truncated and so on. Every request is
-logged with its raw request line and the times it started and finished. The three sources share
-one server and are told apart by a path prefix: /arxiv, /openalex, /crossref.
+logged with its raw request line and the times it started and finished. A path prefix selects
+the source. The PubMed fixtures are synthetic.
 """
 
 import threading
@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sources"
-SOURCES = ("arxiv", "openalex", "crossref")
+SOURCES = ("arxiv", "openalex", "crossref", "pubmed")
 
 ARXIV_HEAD = (
     '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom" '
@@ -90,6 +90,14 @@ def default_crossref(seen: Seen) -> Reply:
     return Reply(404, "Resource not found.", {"Content-Type": "text/plain"})
 
 
+def default_pubmed(seen: Seen) -> Reply:
+    if seen.path == "/pubmed/esearch.fcgi":
+        return Reply(body=_fixture("pubmed-esearch.json"))
+    if seen.path == "/pubmed/esummary.fcgi":
+        return Reply(body=_fixture("pubmed-esummary.json"))
+    return _json_404("not found")
+
+
 Handler = Callable[[Seen], Reply]
 
 
@@ -99,6 +107,7 @@ class FakeUpstream:
             "arxiv": default_arxiv,
             "openalex": default_openalex,
             "crossref": default_crossref,
+            "pubmed": default_pubmed,
         }
         self.seen: dict[str, list[Seen]] = {name: [] for name in SOURCES}
         self.lock = threading.Lock()

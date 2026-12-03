@@ -244,3 +244,77 @@ def _crossref_item(item: dict) -> Record:
         citations=_int(item.get("is-referenced-by-count")),
         landing_url=safe_url(item.get("URL")),
     )
+
+
+# --- PubMed ------------------------------------------------------------------------
+
+
+def parse_pubmed_ids(body: bytes, limit: int) -> tuple[list[str], int]:
+    data = _json(body, "PubMed ESearch").get("esearchresult")
+    if not isinstance(data, dict) or data.get("error"):
+        raise BadResponse("PubMed ESearch did not return search results")
+    ids, count = data.get("idlist"), data.get("count")
+    if (
+        not isinstance(ids, list)
+        or len(ids) > limit
+        or not all(isinstance(uid, str) and re.fullmatch(r"[1-9][0-9]{0,9}", uid) for uid in ids)
+        or not isinstance(count, str)
+        or not re.fullmatch(r"[0-9]{1,10}", count)
+    ):
+        raise BadResponse("PubMed ESearch returned invalid PMIDs or result count")
+    total = int(count)
+    unique_ids = list(dict.fromkeys(ids))
+    if not len(unique_ids) <= total <= 2_147_483_647 or (total > 0 and not unique_ids):
+        raise BadResponse("PubMed ESearch returned an inconsistent result count")
+    return unique_ids, total
+
+
+def parse_pubmed_summaries(body: bytes, ids: list[str]) -> list[Record]:
+    data = _json(body, "PubMed ESummary").get("result")
+    if not isinstance(data, dict) or not isinstance(data.get("uids"), list):
+        raise BadResponse("PubMed ESummary did not return document summaries")
+    listed_ids = {uid for uid in data["uids"] if isinstance(uid, str)}
+    records = []
+    for uid in ids:
+        item = data.get(uid) if uid in listed_ids else None
+        if isinstance(item, dict) and item.get("uid") == uid and not item.get("error"):
+            records.append(_pubmed_item(uid, item))
+    if ids and not records:
+        raise BadResponse("PubMed ESummary returned no summaries for the requested PMIDs")
+    return records
+
+
+def _pubmed_item(uid: str, item: dict) -> Record:
+    authors = item.get("authors")
+    article_ids = item.get("articleids")
+    names = [
+        name
+        for author in (authors if isinstance(authors, list) else [])
+        if isinstance(author, dict) and (name := plain(author.get("name"), 500))
+    ]
+    doi = next(
+        (
+            value
+            for identifier in (article_ids if isinstance(article_ids, list) else [])
+            if isinstance(identifier, dict)
+            and identifier.get("idtype") == "doi"
+            and (value := normalize_doi(plain(identifier.get("value"), 256)))
+        ),
+        None,
+    )
+    year = None
+    for field in ("pubdate", "epubdate"):
+        if match := re.match(r"([0-9]{4})\b", plain(item.get(field), 100) or ""):
+            year = _year(int(match.group(1)))
+            if year is not None:
+                break
+    return Record(
+        source="pubmed",
+        title=plain(item.get("title"), 2000),
+        authors=names,
+        year=year,
+        venue=plain(item.get("fulljournalname"), 1000) or plain(item.get("source"), 1000),
+        doi=doi,
+        arxiv_id=arxiv_id_from_doi(doi),
+        landing_url=f"https://pubmed.ncbi.nlm.nih.gov/{uid}/",
+    )

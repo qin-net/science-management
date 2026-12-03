@@ -97,6 +97,27 @@ test("J1: all three sources are listed with status and time, results are merged 
   expect((await control(page, "/seen?source=openalex")).count).toBe(openalexRequests);
 });
 
+test("PubMed is independently selectable and returns a link to the original record", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  const sourcePicker = page.getByRole("group", { name: "检索来源" });
+  const pubmed = sourcePicker.getByRole("checkbox", { name: "PubMed" });
+  await expect(pubmed).not.toBeChecked();
+  await expect(sourcePicker.getByRole("checkbox", { name: "Crossref" })).toBeChecked();
+  await pubmed.check();
+  for (const source of ["arXiv", "OpenAlex", "Crossref"]) {
+    await sourcePicker.getByRole("checkbox", { name: source }).uncheck();
+  }
+  await expect(sourcePicker.getByRole("link", { name: "NCBI 使用声明" })).toBeVisible();
+  await search(page, "public health outcomes");
+  await expect(status(page, "pubmed")).toHaveAttribute("data-status", "ok");
+  await expect(status(page, "crossref")).toHaveCount(0);
+  const result = page.getByTestId("search-result").filter({ hasText: "Synthetic PubMed lead" });
+  await expect(result).toContainText("来源：PubMed");
+  await expect(result.locator('a[href="https://pubmed.ncbi.nlm.nih.gov/90000002/"]')).toBeVisible();
+  expect((await control(page, "/seen?source=pubmed")).count).toBe(2);
+});
+
 test("J2: failing sources say why while the working source still shows results", async ({
   page,
 }) => {

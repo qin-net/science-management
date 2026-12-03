@@ -19,7 +19,10 @@ const SOURCE_NAMES: Record<SourceName, string> = {
   arxiv: "arXiv",
   openalex: "OpenAlex",
   crossref: "Crossref",
+  pubmed: "PubMed",
 };
+const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as SourceName[];
+const DEFAULT_SOURCES: SourceName[] = ["arxiv", "openalex", "crossref"];
 
 const STATUS_LABELS: Record<SourceStatus, string> = {
   ok: "正常",
@@ -273,6 +276,7 @@ export function LiteratureSearch({
   const [yearFrom, setYearFrom] = useState("");
   const [yearTo, setYearTo] = useState("");
   const [remoteSemantic, setRemoteSemantic] = useState(false);
+  const [sources, setSources] = useState<SourceName[]>(DEFAULT_SOURCES);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -292,7 +296,8 @@ export function LiteratureSearch({
   }
 
   async function runSearch(words: string, from: string, to: string, useRemote = false) {
-    const body: Record<string, unknown> = { query: words.trim() };
+    if (!sources.length) return;
+    const body: Record<string, unknown> = { query: words.trim(), sources };
     if (useRemote) body.remote_semantic = true;
     for (const [field, value] of [["year_from", from], ["year_to", to]]) {
       if (value.trim()) {
@@ -304,7 +309,7 @@ export function LiteratureSearch({
     setResponse(null);
     setImported({});
     setFilters(EMPTY_FILTERS);
-    setAsked(Object.values(SOURCE_NAMES));
+    setAsked(sources.map((source) => SOURCE_NAMES[source]));
     try {
       setResponse(await sendJson<SearchResponse>(`/projects/${projectId}/papers/search`, "POST", body));
     } catch (failure) {
@@ -345,7 +350,7 @@ export function LiteratureSearch({
   return (
     <section className="panel" data-testid="literature-search">
       <h2>检索文献</h2>
-      <SearchPlans projectId={projectId} busy={searching} onSearch={searchFor} />
+      <SearchPlans projectId={projectId} busy={searching || !sources.length} onSearch={searchFor} />
       <form className="stack" onSubmit={(event) => void submit(event)}>
         <label>
           关键词
@@ -381,10 +386,26 @@ export function LiteratureSearch({
               onChange={(event) => setYearTo(event.target.value)}
             />
           </label>
-          <button className="primary" disabled={searching}>
+          <button className="primary" disabled={searching || !sources.length}>
             {searching ? "检索中…" : "检索"}
           </button>
         </div>
+        <fieldset className="search-filters row">
+          <legend>检索来源</legend>
+          {SOURCE_OPTIONS.map((name) => (
+            <label className="row" key={name}>
+              <input type="checkbox" checked={sources.includes(name)} disabled={searching}
+                onChange={(event) => {
+                  const selected = event.target.checked;
+                  setSources((old) => selected ? [...old, name] : old.filter((item) => item !== name));
+                }} />{SOURCE_NAMES[name]}
+            </label>
+          ))}
+          {sources.includes("pubmed") && (
+            <a href="https://www.ncbi.nlm.nih.gov/About/disclaimer.html" target="_blank"
+              rel="noreferrer" className="small">NCBI 使用声明</a>
+          )}
+        </fieldset>
         <div className="stack">
           <label className="row small">
             <input

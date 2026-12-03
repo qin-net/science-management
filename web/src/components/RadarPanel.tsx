@@ -7,8 +7,9 @@ import { api, ApiFailure, sendJson } from "@/lib/api";
 import type { SourceName, SourceReport } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
-const SOURCES = { arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex" };
+const SOURCES = { arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex", pubmed: "PubMed" };
 const NAMES = Object.keys(SOURCES) as SourceName[];
+const DEFAULT_SOURCES: SourceName[] = ["arxiv", "crossref", "openalex"];
 
 type Paper = {
   title: string | null;
@@ -45,7 +46,7 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
   const watches = useResource(() => api<Watch[]>(`${url}/watches`), `${url}/watches`);
   const [limit, setLimit] = useState(20);
   const [query, setQuery] = useState("");
-  const [sources, setSources] = useState(NAMES);
+  const [sources, setSources] = useState(DEFAULT_SOURCES);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -100,7 +101,12 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
         <input type="checkbox" checked={sources.includes(name)} onChange={(e) => {
           setSources((old) => e.target.checked ? [...old, name] : old.filter((item) => item !== name));
         }} /> {SOURCES[name]}
-      </label>)}</fieldset>
+      </label>)}
+        {sources.includes("pubmed") && (
+          <a href="https://www.ncbi.nlm.nih.gov/About/disclaimer.html" target="_blank"
+            rel="noreferrer" className="small">NCBI 使用声明</a>
+        )}
+      </fieldset>
       <div className="row">
         <label>起始年份<input type="number" min={1500} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label>结束年份<input type="number" min={1500} value={to} onChange={(e) => setTo(e.target.value)} /></label>
