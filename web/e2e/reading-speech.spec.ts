@@ -242,9 +242,9 @@ test("READ-09 S5: switching the PDF version and leaving the route stop playback"
   await installFakeSpeech(page);
   await signUp(page);
   await createProject(page);
-  await uploadAndOpen(page, "multipage.pdf");
+  await uploadAndOpen(page, "outline.pdf");
 
-  // Uploading a new version starts v2; then switching back to v1 invalidates the reading context.
+  // Uploading a different file starts v2; re-uploading the same bytes would hit dedupe instead.
   await page.getByLabel("上传新版本").setInputFiles(fixture("multipage.pdf"));
   await expect(page.getByRole("button", { name: /v2.*当前/ })).toBeDisabled();
   await expect(page.getByTestId("block").first()).toBeVisible();
