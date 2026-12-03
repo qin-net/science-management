@@ -1,6 +1,7 @@
 import PptxGenJS from "pptxgenjs";
 import type { MeetingExperimentSnapshot } from "./meetingExperiments";
 import type { MeetingGanttArchiveSnapshot, MeetingGanttSnapshot } from "./meetingGanttSnapshot";
+import type { MeetingProjectDiagrams } from "./meetingProjectDiagrams";
 import { DEFAULT_MEETING_THEME, MEETING_THEMES, type MeetingThemeId } from "./meetingThemes";
 import { addDays, daysBetween, shortDate } from "./taskDates";
 import { STATUS_LABELS } from "./taskLabels";
@@ -218,13 +219,106 @@ function experimentSlides(
   }
 }
 
+function projectDiagramSlides(
+  pptx: PptxGenJS, slide: AddSlide, data: MeetingProjectDiagrams, theme: (typeof MEETING_THEMES)[MeetingThemeId],
+) {
+  const rows = 6;
+  const rowY = (index: number) => 1.86 + index * 0.73;
+  const line = { color: theme.gantt.border, width: 1 };
+  const accent = theme.gantt.bars?.doing ?? STATUS_COLORS.doing;
+  const accentLine = { color: accent, width: 1.5 };
+  const text = { fontFace: theme.bodyFont, color: theme.body, lang: "zh-CN", margin: 0, fit: "shrink" as const };
+  const provenance = `项目 ${data.projectId} · 周报 ${data.reportId} · 第 ${data.reportVersion} 版 · ${data.readAt} 读取`;
+  const milestonesSummary = `纳入 ${data.milestones.length}/${data.milestoneTotal} 项非归档里程碑${data.milestones.length < data.milestoneTotal ? " · 按最近更新截取" : ""}`;
+  const tasksSummary = `读取 ${data.taskCount}/${data.taskTotal} 项任务 · 绘制 ${data.edges.length}/${data.edgeCount} 条已读依赖${data.taskCount < data.taskTotal || data.edges.length < data.edgeCount ? " · 范围已截取" : ""}`;
+  function footer(item: ReturnType<AddSlide>, summary: string) {
+    item.addText(summary, { ...text, x: 0.85, y: 6.58, w: 11.6, h: 0.24, color: theme.secondary, fontSize: 10 });
+  }
+
+  if (data.milestones.length === 0) {
+    const item = slide("里程碑路线图", "当前项目没有非归档里程碑。");
+    item.addNotes(`${provenance}\n${milestonesSummary}`);
+  }
+  for (const dated of [true, false]) {
+    const milestones = data.milestones.filter((milestone) => Boolean(milestone.due_date) === dated);
+    for (let offset = 0; offset < milestones.length; offset += rows) {
+      const group = milestones.slice(offset, offset + rows);
+      const item = slide(dated ? "里程碑路线图" : "未设日期的里程碑");
+      const page = `第 ${offset / rows + 1}/${Math.ceil(milestones.length / rows)} 页`;
+      item.addText(dated ? `按目标日期排序 · 间距表示顺序 · ${page}` : page,
+        { ...text, x: 0.85, y: 1.34, w: 11.6, h: 0.23, fontSize: 12, color: theme.secondary });
+      if (dated && group.length > 1) {
+        item.addShape(pptx.ShapeType.line, {
+          x: 2.78, y: rowY(0) + 0.3, w: 0, h: (group.length - 1) * 0.73,
+          line: accentLine, objectName: "Milestone timeline",
+        });
+      }
+      group.forEach((milestone, index) => {
+        const y = rowY(index);
+        const state = milestone.state === "accepted" ? "已验收" : "待验收";
+        if (dated) item.addShape(pptx.ShapeType.ellipse, {
+          x: 2.72, y: y + 0.24, w: 0.12, h: 0.12, fill: { color: accent }, line: accentLine,
+        });
+        item.addShape(pptx.ShapeType.rect, {
+          x: 3.03, y, w: 9.42, h: 0.6, fill: { color: theme.gantt.day }, line,
+        });
+        item.addText(milestone.due_date ?? "日期未设", { ...text, x: 0.85, y, w: 1.72, h: 0.6, fontSize: 13 });
+        item.addText(taskTitle(milestone.title), { ...text, x: 3.23, y, w: 6.8, h: 0.6, fontSize: 16 });
+        item.addText(`${state} · v${milestone.version}`, {
+          ...text, x: 10.03, y, w: 2.22, h: 0.6, fontSize: 12, align: "right",
+        });
+      });
+      footer(item, milestonesSummary);
+      item.addNotes(safeText([provenance, milestonesSummary, ...group.map((milestone) =>
+        `${milestone.id} · 第 ${milestone.version} 版 · ${milestone.updated_at} · ${milestone.title} · ${milestone.due_date ?? "日期未设"} · ${milestone.state}`,
+      )].join("\n")));
+    }
+  }
+
+  if (data.edges.length === 0) {
+    const empty = data.taskTotal === 0 ? "当前项目还没有任务。" : "已读取的任务未记录直接前置依赖。";
+    const item = slide("任务依赖结构", `${empty}\n${tasksSummary}`);
+    item.addNotes(`${provenance}\n${tasksSummary}`);
+  }
+  function nodeSource(node: MeetingProjectDiagrams["edges"][number]["before"]) {
+    return `${node.id} · ${node.version === undefined ? "未纳入该端版本" : `第 ${node.version} 版 · ${node.updated_at}`} · ${node.title} · ${STATUS_LABELS[node.status]}`;
+  }
+  for (let offset = 0; offset < data.edges.length; offset += rows) {
+    const group = data.edges.slice(offset, offset + rows);
+    const item = slide("任务依赖结构");
+    item.addText(`前置任务 → 后续任务 · 第 ${offset / rows + 1}/${Math.ceil(data.edges.length / rows)} 页`,
+      { ...text, x: 0.85, y: 1.34, w: 11.6, h: 0.23, fontSize: 12, color: theme.secondary });
+    group.forEach(({ before, after }, index) => {
+      const y = rowY(index);
+      item.addShape(pptx.ShapeType.line, {
+        x: 5.74, y: y + 0.3, w: 1.84, h: 0, line: { ...accentLine, endArrowType: "triangle" },
+        objectName: "Prerequisite to successor",
+      });
+      for (const [node, x] of [[before, 0.85], [after, 7.58]] as const) {
+        item.addShape(pptx.ShapeType.rect, { x, y, w: 4.87, h: 0.6, fill: { color: theme.gantt.day }, line });
+        item.addText(taskTitle(node.title), { ...text, x: x + 0.17, y: y + 0.04, w: 4.53, h: 0.26, fontSize: 14 });
+        item.addText(`${STATUS_LABELS[node.status]} · ${node.version === undefined ? "未纳入该端版本" : `v${node.version}`}`,
+          { ...text, x: x + 0.17, y: y + 0.34, w: 4.53, h: 0.19, fontSize: 10, color: theme.secondary });
+      }
+    });
+    footer(item, tasksSummary);
+    item.addNotes(safeText([provenance, tasksSummary, ...group.map(({ before, after }) =>
+      `前置 ${nodeSource(before)} → 后续 ${nodeSource(after)}`,
+    )].join("\n")));
+  }
+}
+
 export function buildMeetingPptx(
   report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: Schedule,
   themeId: MeetingThemeId = DEFAULT_MEETING_THEME, experiments?: MeetingExperimentSnapshot,
+  diagrams?: MeetingProjectDiagrams,
 ) {
   if (schedule && (schedule.reportId !== report.id || schedule.reportVersion !== report.version ||
     schedule.window.start !== report.period.start || schedule.window.due !== report.period.end)) {
     throw new Error("The task schedule belongs to a different weekly report version or period.");
+  }
+  if (diagrams && (diagrams.reportId !== report.id || diagrams.reportVersion !== report.version)) {
+    throw new Error("The project diagrams belong to a different weekly report version.");
   }
   const pptx = new PptxGenJS();
   const theme = MEETING_THEMES[themeId];
@@ -256,6 +350,7 @@ export function buildMeetingPptx(
     activity.addNotes(report.sources.map((event) => `${event.id} · ${label(event.event_type)} · ${event.created_at}`).join("\n"));
   }
   if (schedule) addGanttSlides(pptx, slide, schedule, theme);
+  if (diagrams) projectDiagramSlides(pptx, slide, diagrams, theme);
   if (experiments) experimentSlides(pptx, slide, report, experiments, theme);
   for (const [key, heading] of SECTIONS) {
     const chunks = pages(report.sections[key]);
@@ -267,13 +362,15 @@ export function buildMeetingPptx(
 export async function downloadMeetingPptx(
   report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: MeetingGanttSnapshot,
   themeId: MeetingThemeId = DEFAULT_MEETING_THEME, experiments?: MeetingExperimentSnapshot,
+  diagrams?: MeetingProjectDiagrams,
 ) {
-  const deck = buildMeetingPptx(report, label, schedule, themeId, experiments);
+  const deck = buildMeetingPptx(report, label, schedule, themeId, experiments, diagrams);
   const suffix = schedule ? "-schedule" : "";
   const themeSuffix = themeId === DEFAULT_MEETING_THEME ? "" : `-${themeId}`;
   const experimentSuffix = experiments ? "-experiments" : "";
+  const diagramSuffix = diagrams ? "-diagrams" : "";
   await deck.writeFile({
-    fileName: `meeting-${report.period.start}-${report.period.end}-v${report.version}${themeSuffix}${suffix}${experimentSuffix}.pptx`,
+    fileName: `meeting-${report.period.start}-${report.period.end}-v${report.version}${themeSuffix}${suffix}${experimentSuffix}${diagramSuffix}.pptx`,
     compression: true,
   });
 }

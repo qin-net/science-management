@@ -7,6 +7,7 @@ import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
 import { EMPTY_EXPERIMENT_SELECTION, MeetingExperimentError, readMeetingExperiments } from "@/lib/meetingExperiments";
 import type { MeetingReport } from "@/lib/meetingPptx";
+import { buildMeetingProjectDiagrams, listRoadmapMilestones, MEETING_TASK_PAGE_LIMIT } from "@/lib/meetingProjectDiagrams";
 import { DEFAULT_MEETING_THEME, MEETING_THEME_NAMES, type MeetingThemeId } from "@/lib/meetingThemes";
 import type { TasksPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
@@ -30,7 +31,6 @@ const LABEL: Record<string, string> = {
   "meeting.created": "登记组会", "meeting.updated": "更新组会",
 };
 const label = (kind: string) => LABEL[kind] ?? kind;
-const GANTT_TASK_LIMIT = 200;
 
 function dates(): Period {
   const now = new Date();
@@ -67,6 +67,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
   const [exporting, setExporting] = useState<"deck" | "bundle" | "archive" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [includeSchedule, setIncludeSchedule] = useState(false);
+  const [includeDiagrams, setIncludeDiagrams] = useState(false);
   const [includeExperiments, setIncludeExperiments] = useState(false);
   const [experimentSelection, setExperimentSelection] = useState(EMPTY_EXPERIMENT_SELECTION);
   const [theme, setTheme] = useState<MeetingThemeId>(DEFAULT_MEETING_THEME);
@@ -87,30 +88,35 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
     try {
       const saved = await api<Report>(versionUrl);
       if (kind === "deck") {
-        const { downloadMeetingPptx } = await import("@/lib/meetingPptx");
-        const experiments = includeExperiments
-          ? await readMeetingExperiments(projectId, experimentSelection) : undefined;
-        if (!includeSchedule) {
-          await downloadMeetingPptx(saved, label, undefined, theme, experiments);
+        const needsTasks = includeSchedule || includeDiagrams;
+        const [{ downloadMeetingPptx }, experiments, page, milestones] = await Promise.all([
+          import("@/lib/meetingPptx"),
+          includeExperiments ? readMeetingExperiments(projectId, experimentSelection) : undefined,
+          needsTasks ? api<TasksPage>(`/projects/${projectId}/tasks?limit=${MEETING_TASK_PAGE_LIMIT}`, {
+            cache: "no-store",
+          }).catch(() => null) : undefined,
+          includeDiagrams ? listRoadmapMilestones(projectId) : undefined,
+        ]);
+        if (needsTasks && (!page || !Array.isArray(page.items) || !Number.isInteger(page.total) || page.total < page.items.length)) {
+          setExportError("无法读取项目任务。请重试，或取消附带任务图后导出周报。");
           return;
         }
-        const page = await api<TasksPage>(`/projects/${projectId}/tasks?limit=${GANTT_TASK_LIMIT}`, {
-          cache: "no-store",
-        }).catch(() => null);
-        if (!page || !Array.isArray(page.items) || !Number.isInteger(page.total) || page.total < page.items.length) {
-          setExportError("无法读取项目任务。请重试，或取消附带排期后单独导出周报。");
+        if (includeDiagrams && !milestones) {
+          setExportError("无法读取项目里程碑。请重试，或取消附带路线图和任务依赖图后导出周报。");
           return;
         }
-        const { buildMeetingGanttSnapshot } = await import("@/lib/meetingGanttSnapshot");
-        const snapshot = buildMeetingGanttSnapshot({
-          reportId: saved.id,
-          reportVersion: saved.version,
-          generatedAt: new Date().toISOString(),
-          window: { start: saved.period.start, due: saved.period.end },
-          tasks: page.items,
-          totalTaskCount: page.total,
-        });
-        await downloadMeetingPptx(saved, label, snapshot, theme, experiments);
+        const readAt = new Date().toISOString();
+        const diagrams = page && milestones ? buildMeetingProjectDiagrams(projectId, saved, readAt, milestones, page) : undefined;
+        const snapshot = includeSchedule && page
+          ? (await import("@/lib/meetingGanttSnapshot")).buildMeetingGanttSnapshot({
+            reportId: saved.id,
+            reportVersion: saved.version,
+            generatedAt: readAt,
+            window: { start: saved.period.start, due: saved.period.end },
+            tasks: page.items,
+            totalTaskCount: page.total,
+          }) : undefined;
+        await downloadMeetingPptx(saved, label, snapshot, theme, experiments, diagrams);
       } else {
         const { buildDeliveryBundle, downloadDeliveryBundle } = await import("@/lib/deliveryBundle");
         const scheduleFile = includeSchedule
@@ -169,6 +175,11 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
       <input type="checkbox" checked={includeSchedule} disabled={exporting !== null}
         onChange={(event) => setIncludeSchedule(event.target.checked)} />
       在组会 PPTX 和成果包中附带任务排期
+    </label>
+    <label className="row">
+      <input type="checkbox" checked={includeDiagrams} disabled={exporting !== null}
+        onChange={(event) => setIncludeDiagrams(event.target.checked)} />
+      附带里程碑路线图和任务依赖图（仅独立 PPTX）
     </label>
     <label className="row">
       组会 PPTX 风格（仅独立导出）
