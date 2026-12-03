@@ -201,6 +201,55 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         model.default = message_reply(
             text=answer(True, [{"text": f"{HOSTILE}claim", "block_numbers": [1]}])
         )
+    elif mode in ("survey", "survey_bad_evidence"):
+        def survey_reply(body: dict) -> ModelReply:
+            # Use the first block exactly as the server sent it, so the happy path cannot fail
+            # because a quote was transcribed differently by the stub.
+            root = ET.fromstring(f"<root>{body['messages'][0]['content']}</root>")
+            block = next(root.iter("block"))
+            quote = block.text or ""
+            if mode == "survey_bad_evidence":
+                quote = "Text that is not in the paper."
+            evidence = [
+                {
+                    "paper": int(block.get("paper", "1")),
+                    "block": int(block.get("n", "1")),
+                    "quote": quote,
+                    "page": int(block.get("page", "1")),
+                }
+            ]
+            themes = [
+                {
+                    "heading": f"Theme {index}: marker studies",
+                    "text": "The studies use marker text [1] and an invented [999].",
+                    "papers": [1, 999],
+                    "evidence": evidence,
+                }
+                for index in range(1, 5)
+            ]
+            return message_reply(
+                text=json.dumps(
+                    {
+                        "title": "A survey of marker studies",
+                        "introduction": {
+                            "heading": "Introduction",
+                            "text": "Marker text appears across the studies [1].",
+                            "papers": [1],
+                            "evidence": evidence,
+                        },
+                        "sections": themes,
+                        "future_directions": {
+                            "heading": "Gaps and future directions",
+                            "text": "More evidence is needed [1].",
+                            "papers": [1],
+                            "evidence": evidence,
+                        },
+                        "references": [1, 999],
+                    }
+                )
+            )
+
+        model.responder = survey_reply
     elif mode == "unanswerable":
         model.default = message_reply(text=answer(False, []))
     elif mode == "down":

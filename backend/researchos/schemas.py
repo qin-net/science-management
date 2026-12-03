@@ -1131,6 +1131,87 @@ class BatchSummaryOut(BaseModel):
     items: list[PaperSummaryOut | PaperSummaryFailure]
 
 
+class SurveyPaper(Strict):
+    """One explicitly selected paper, optionally pinned to the exact parsed version."""
+
+    paper_id: uuid.UUID
+    version_id: uuid.UUID | None = None
+
+
+class SurveyRequest(Strict):
+    papers: list[SurveyPaper] = Field(default_factory=list, max_length=12)
+    topic: str
+    language: Literal["zh", "en"] = "zh"
+    # How many thematic sections to ask for; title, introduction, gaps and references are fixed.
+    sections: int = Field(default=4, ge=1, le=6)
+
+    @field_validator("topic")
+    @classmethod
+    def _topic_ok(cls, value: str) -> str:
+        value = _plain_text(value, limit=500, field="the topic")
+        if not value:
+            raise ValueError("the topic is empty")
+        return value
+
+    @field_validator("papers")
+    @classmethod
+    def distinct_papers(cls, value: list[SurveyPaper]) -> list[SurveyPaper]:
+        ids = [item.paper_id for item in value]
+        if len(ids) != len(set(ids)):
+            raise ValueError("paper IDs must be distinct")
+        return value
+
+
+class SurveyReferenceOut(BaseModel):
+    paper_id: uuid.UUID
+    paper_title: str | None
+    authors: list[str]
+    year: int | None
+    doi: str | None
+    arxiv_id: str | None
+    version_id: uuid.UUID
+
+
+class SurveyEvidenceOut(BaseModel):
+    paper_id: uuid.UUID
+    paper_title: str | None
+    version_id: uuid.UUID
+    block_id: uuid.UUID
+    seq: int
+    page_no: int
+    quote: str
+    range: tuple[int, int]
+    range_bbox: list[float] | None = None
+
+
+class SurveySectionOut(BaseModel):
+    heading: str
+    text: str
+    references: list[SurveyReferenceOut]
+    evidence: list[SurveyEvidenceOut]
+
+
+class SurveyBodyOut(BaseModel):
+    title: str
+    introduction: SurveySectionOut
+    sections: list[SurveySectionOut]
+    future_directions: SurveySectionOut
+    references: list[SurveyReferenceOut]
+
+
+class SurveyOut(BaseModel):
+    status: Literal["completed", "empty"]
+    empty_reason: Literal["no_papers", "no_parsed_papers", "no_text"] | None = None
+    unavailable: list[UnavailablePaperOut] = Field(default_factory=list)
+    topic: str | None = None
+    survey: SurveyBodyOut | None = None
+    dropped_references: int = 0
+    dropped_citations: int = 0
+    model: str | None = None
+    usage: AskUsageOut | None = None
+    generated_at: datetime | None = None
+
+
 class MotivationOut(BaseModel):
     author_statements: list[AnswerSegmentOut]
     interpretations: list[AnswerSegmentOut]

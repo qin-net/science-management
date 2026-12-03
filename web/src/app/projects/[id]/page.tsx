@@ -19,6 +19,7 @@ import { ProjectMaterials } from "@/components/ProjectMaterials";
 import { RadarPanel } from "@/components/RadarPanel";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
 import { Submissions } from "@/components/Submissions";
+import { SurveyPanel } from "@/components/SurveyPanel";
 import { WeeklyReport } from "@/components/WeeklyReport";
 import { Tasks } from "@/components/Tasks";
 import { Milestones } from "@/components/Milestones";
@@ -249,6 +250,9 @@ function Papers({
         ))}
       </ul>
     </section>
+    {canWrite && papers.data && (
+      <SurveyPanel key={`survey-${project.id}`} projectId={project.id} papers={papers.data.items} />
+    )}
     {canWrite && papers.data?.items.some((paper) => paper.current_version?.current_parse_job_id) && (
       <MultiSummaryPanel
         key={project.id}

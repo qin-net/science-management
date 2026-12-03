@@ -530,6 +530,56 @@ export type Answer = {
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
 
+export type SurveyReference = {
+  paper_id: string;
+  paper_title: string | null;
+  authors: string[];
+  year: number | null;
+  doi: string | null;
+  arxiv_id: string | null;
+  version_id: string;
+};
+
+export type SurveyEvidence = {
+  paper_id: string;
+  paper_title: string | null;
+  version_id: string;
+  block_id: string;
+  seq: number;
+  page_no: number;
+  quote: string;
+  range: [number, number];
+  range_bbox: PdfBox | null;
+};
+
+export type SurveySection = {
+  heading: string;
+  text: string;
+  references: SurveyReference[];
+  evidence: SurveyEvidence[];
+};
+
+export type Survey = {
+  title: string;
+  introduction: SurveySection;
+  sections: SurveySection[];
+  future_directions: SurveySection;
+  references: SurveyReference[];
+};
+
+export type SurveyResult = {
+  status: "completed" | "empty";
+  empty_reason: "no_papers" | "no_parsed_papers" | "no_text" | null;
+  unavailable: { paper_id: string; paper_title: string | null; reason: string }[];
+  topic: string | null;
+  survey: Survey | null;
+  dropped_references: number;
+  dropped_citations: number;
+  model: string | null;
+  usage: { input_tokens: number | null; output_tokens: number | null } | null;
+  generated_at: string | null;
+};
+
 export type Motivation = {
   author_statements: AnswerSegment[];
   interpretations: AnswerSegment[];

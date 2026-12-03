@@ -70,6 +70,7 @@
 | [047-p1-reproducibility-guide.md](./047-p1-reproducibility-guide.md) | P1：单篇文献的复现指南、逐字引用校验与缺失信息清单（READ-17） |
 | [home-next-steps.md](./home-next-steps.md) | HOME-09：首页规则派生的下一步科研建议 |
 | [047-p2-mock-review-committee.md](./047-p2-mock-review-committee.md) | P2 模拟审稿委员会（WRITE-12） |
+| [auto-survey.md](./auto-survey.md) | P1 基于选定已解析文献的自动综述与证据核对（LIT-13） |
 | [reading-speech.md](./reading-speech.md) | P1：PDF 阅读器文本块语音朗读（READ-09） |
 | [reading-mindmap.md](./reading-mindmap.md) | P1：按章节或页码生成的文献结构思维导图（READ-16） |
 | [limitations-analysis.md](./limitations-analysis.md) | P1：单篇文献的局限与潜在方向，作者陈述与 AI 推断分组（READ-15） |
