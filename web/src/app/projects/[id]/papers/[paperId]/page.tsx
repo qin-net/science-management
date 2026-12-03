@@ -16,6 +16,7 @@ import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
 import { MotivationPanel } from "@/components/MotivationPanel";
 import { ExperimentDesignPanel } from "@/components/ExperimentDesignPanel";
+import { FormulaPanel } from "@/components/FormulaPanel";
 import { RelatedResearchPanel } from "@/components/RelatedResearchPanel";
 import { ReproducibilityPanel } from "@/components/ReproducibilityPanel";
 import { SpeechControls } from "@/components/SpeechControls";
@@ -1039,6 +1040,25 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
                 versionNo={version.version_no}
                 canAnalyse={role === "member" || role === "admin" || role === "owner"}
                 available={blocks.loading ? null : Boolean(blocks.data?.items.length)}
+              />
+            )}
+            {version && (
+              <FormulaPanel
+                key={`formula-${version.id}:${version.current_parse_job_id}`}
+                projectId={projectId}
+                paperId={paperId}
+                versionId={version.id}
+                versionNo={version.version_no}
+                canAnalyse={role === "member" || role === "admin" || role === "owner"}
+                available={blocks.loading ? null : Boolean(blocks.data?.items.length)}
+                selection={singleRange ? {
+                  blockId: singleRange.block.id,
+                  pageNo: singleRange.block.page_no,
+                  text: Array.from(singleRange.block.text).slice(
+                    singleRange.start,
+                    singleRange.end,
+                  ).join(""),
+                } : null}
               />
             )}
             <LimitationsPanel

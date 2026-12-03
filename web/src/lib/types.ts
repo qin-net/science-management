@@ -741,6 +741,45 @@ export type ExperimentDesign = {
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
 
+export type FormulaSymbol = {
+  symbol: string;
+  meaning: string | null;
+  shape: string | null;
+  dimension_names: string[];
+  inferred: boolean;
+  evidence: Evidence[];
+};
+
+export type FormulaStatement = {
+  statement: string;
+  evidence: Evidence[];
+};
+
+export type FormulaItem = {
+  text: string;
+  inferred: boolean;
+  evidence: Evidence[];
+};
+
+export type FormulaAnalysis = {
+  version_id: string;
+  parse_job_id: string | null;
+  generated_at: string;
+  focus_block_id: string;
+  focus_page_no: number;
+  focus_excerpt: string | null;
+  symbols: FormulaSymbol[];
+  formulas: FormulaStatement[];
+  steps: FormulaItem[];
+  assumptions: FormulaItem[];
+  not_found: boolean;
+  dropped_items: number;
+  dropped_quotes: number;
+  dropped_citations: number;
+  model: string;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};
+
 export type TaskDraft = {
   title: string;
   description: string;

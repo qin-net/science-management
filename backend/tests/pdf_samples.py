@@ -89,6 +89,25 @@ def experiment_design_pdf() -> bytes:
     return bytes(pdf.output())
 
 
+def formula_pdf() -> bytes:
+    """A formula line, two symbol lines and an assumption, each on its own line."""
+    lines = [
+        "Formula: y = W_q x + b.",
+        "Symbol: W_q, query weight matrix, shape d_model x d_k.",
+        "Symbol: d_k, key dimension.",
+        "Assumption: the batch size is B.",
+    ]
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=12)
+    pdf.add_page()
+    for index, line in enumerate(lines):
+        pdf.text(40, 90 + index * 26, line)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=6)
+    pdf.text(60, 100, uuid.uuid4().hex)
+    return bytes(pdf.output())
+
+
 def outline_pdf() -> bytes:
     reader = PdfReader(io.BytesIO(text_pdf(pages=3)))
     writer = PdfWriter()

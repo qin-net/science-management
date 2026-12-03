@@ -1544,6 +1544,60 @@ class ExperimentDesignOut(BaseModel):
     usage: AskUsageOut
 
 
+class FormulaAnalysisRequest(Strict):
+    """One bounded input: either a block id in the current parse or an excerpt to locate."""
+
+    block_id: uuid.UUID | None = None
+    excerpt: str | None = Field(default=None, max_length=2000)
+    language: Literal["zh", "en"] = "zh"
+
+    @model_validator(mode="after")
+    def one_input(self) -> "FormulaAnalysisRequest":
+        excerpt = (self.excerpt or "").strip()
+        if (self.block_id is None) == (not excerpt):
+            raise ValueError("provide exactly one of block_id or excerpt")
+        return self
+
+
+class FormulaSymbolOut(BaseModel):
+    symbol: str
+    meaning: str | None
+    shape: str | None
+    dimension_names: list[str]
+    inferred: bool
+    evidence: list[EvidenceOut]
+
+
+class FormulaStatementOut(BaseModel):
+    statement: str
+    evidence: list[EvidenceOut]
+
+
+class FormulaItemOut(BaseModel):
+    text: str
+    inferred: bool
+    evidence: list[EvidenceOut]
+
+
+class FormulaAnalysisOut(BaseModel):
+    version_id: uuid.UUID
+    parse_job_id: uuid.UUID | None
+    generated_at: datetime
+    focus_block_id: uuid.UUID
+    focus_page_no: int
+    focus_excerpt: str | None
+    symbols: list[FormulaSymbolOut]
+    formulas: list[FormulaStatementOut]
+    steps: list[FormulaItemOut]
+    assumptions: list[FormulaItemOut]
+    not_found: bool
+    dropped_items: int
+    dropped_quotes: int
+    dropped_citations: int
+    model: str
+    usage: AskUsageOut
+
+
 class TaskDraftRequest(Strict):
     language: Literal["zh", "en"] = "zh"
     paper_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)

@@ -168,6 +168,104 @@ def experiment_design_reply(body: dict) -> ModelReply:
     return message_reply(text=json.dumps(out))
 
 
+def formula_reply(body: dict) -> ModelReply:
+    """Quote the formula, symbol and assumption lines exactly as the server sent them."""
+    content = body["messages"][0]["content"]
+    empty = {"symbols": [], "formulas": [], "steps": [], "assumptions": []}
+    try:
+        root = ET.fromstring(f"<root>{content}</root>")
+    except ET.ParseError:
+        return message_reply(text=json.dumps(empty))
+    blocks = [
+        (int(element.get("n")), element.text or "")
+        for element in root.iter("block")
+        if element.get("n")
+    ]
+
+    def find(*words: str) -> tuple[int, str] | None:
+        return next(
+            (
+                (number, text)
+                for number, text in blocks
+                if all(word in text.lower() for word in words)
+            ),
+            None,
+        )
+
+    formula = find("formula")
+    weight = find("symbol:", "w_q")
+    key = find("symbol:", "d_k")
+    assumption = find("assumption")
+    if not (formula or weight or key or assumption):
+        return message_reply(text=json.dumps(empty))
+
+    def evidence(found: tuple[int, str] | None) -> list[dict]:
+        return [] if found is None else [{"block_number": found[0], "quote": found[1]}]
+
+    symbols = [
+        {
+            "symbol": "W_q",
+            "meaning": "query weight matrix",
+            "shape": "d_model × d_k",
+            "dimension_names": ["d_model", "d_k"],
+            "inferred": False,
+            "evidence": evidence(weight),
+        },
+        {
+            "symbol": "d_k",
+            "meaning": "key dimension",
+            "shape": "",
+            "dimension_names": [],
+            "inferred": False,
+            "evidence": evidence(key),
+        },
+        {
+            "symbol": "d_in",
+            "meaning": "推测的输入维度",
+            "shape": "d_model",
+            "dimension_names": [],
+            "inferred": True,
+            "evidence": [],
+        },
+    ]
+    symbols = [entry for entry in symbols if entry["inferred"] or entry["evidence"]]
+    payload = {
+        "symbols": symbols,
+        "formulas": [
+            {
+                "statement": "y = W_q x + b",
+                "evidence": evidence(formula),
+            }
+        ]
+        if formula
+        else [],
+        "steps": [
+            {
+                "text": "先用 W_q 做线性变换，再加偏置 b。",
+                "inferred": False,
+                "evidence": evidence(formula),
+            },
+            {
+                "text": "这里可能省略了归一化层。",
+                "inferred": True,
+                "evidence": [],
+            },
+        ]
+        if formula
+        else [],
+        "assumptions": [
+            {
+                "text": assumption[1],
+                "inferred": False,
+                "evidence": evidence(assumption),
+            }
+        ]
+        if assumption
+        else [],
+    }
+    return message_reply(text=json.dumps(payload))
+
+
 def echo_glossary(body: dict) -> ModelReply:
     """Translate block 1 as the glossary targets it was sent, so the browser can see them."""
     content = body["messages"][0]["content"]
@@ -479,6 +577,8 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
         )
     elif mode == "experiment_design":
         model.responder = experiment_design_reply
+    elif mode == "formula":
+        model.responder = formula_reply
     elif mode == "lab":
         model.responder = lab_reply
     elif mode == "motivation_empty":
@@ -733,6 +833,7 @@ def write_fixtures() -> None:
         "unicode-range.pdf": pdf_samples.unicode_annotation_pdf(),
         "figures.pdf": pdf_samples.figure_pdf(),
         "experiment.pdf": pdf_samples.experiment_design_pdf(),
+        "formula.pdf": pdf_samples.formula_pdf(),
         "outline.pdf": pdf_samples.outline_pdf(),
         "rotate-0.pdf": pdf_samples.transformed_pdf(),
         "rotate-90.pdf": pdf_samples.transformed_pdf(rotate=90),
