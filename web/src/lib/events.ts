@@ -32,4 +32,7 @@ export const EVENT_LABELS: Record<string, string> = {
   "decision.create": "记录决策",
   "decision.update": "修改决策",
   "decision.delete": "删除决策",
+  "outcome.created": "登记论文成果",
+  "outcome.updated": "修改论文成果",
+  "outcome.transitioned": "论文成果状态变更",
 };

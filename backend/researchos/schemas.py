@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, date, datetime
 from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -2344,3 +2345,274 @@ class AdvisorTurnOut(BaseModel):
 class AdvisorTurnsOut(BaseModel):
     items: list[AdvisorTurnOut]
     total: int
+
+OutcomeStage = Literal[
+    "draft",
+    "submitted",
+    "under_review",
+    "revision",
+    "accepted",
+    "published",
+    "withdrawn",
+]
+
+
+def _outcome_text(value: str, *, limit: int, field: str) -> str:
+    result = _plain_text(value, limit=limit, field=field)
+    if not result:
+        raise ValueError(f"{field} is empty")
+    return result
+
+
+def _outcome_notes(value: str) -> str:
+    return _plain_text(value, limit=2000, field="the notes")
+
+
+def _outcome_date(value: date | None) -> date | None:
+    if value is not None and not 2000 <= value.year <= 2100:
+        raise ValueError("the year must be between 2000 and 2100")
+    return value
+
+
+def _outcome_url(value: str | None, *, field: str) -> str | None:
+    """Only absolute https URLs without credentials; these are rendered as links."""
+    if value is None:
+        return None
+    result = value.strip()
+    if not result:
+        return None
+    if not 8 <= len(result) <= 500:
+        raise ValueError(f"{field} must be 8 to 500 characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in result):
+        raise ValueError(f"{field} contains control characters")
+    parts = urlsplit(result)
+    if (
+        parts.scheme.lower() != "https"
+        or not parts.netloc
+        or parts.username is not None
+        or parts.password is not None
+    ):
+        raise ValueError(f"{field} must be an https URL")
+    return result
+
+
+def _outcome_reason(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return _plain_text(value, limit=1000, field="the reason") or None
+
+
+class ProjectOutcomeCreate(Strict):
+    title: str
+    venue: str
+    stage: OutcomeStage = "draft"
+    manuscript_version_id: uuid.UUID | None = None
+    submitted_on: date | None = None
+    revised_on: date | None = None
+    accepted_on: date | None = None
+    published_on: date | None = None
+    doi: str | None = None
+    code_url: str | None = None
+    data_url: str | None = None
+    notes: str = ""
+
+    @field_validator("title")
+    @classmethod
+    def _title_ok(cls, value: str) -> str:
+        return _title(value)
+
+    @field_validator("venue")
+    @classmethod
+    def _venue_ok(cls, value: str) -> str:
+        return _outcome_text(value, limit=200, field="the venue")
+
+    @field_validator("stage")
+    @classmethod
+    def _initial_stage_ok(cls, value: str) -> str:
+        if value not in {"draft", "submitted"}:
+            raise ValueError("a new outcome must start as draft or submitted")
+        return value
+
+    @field_validator("submitted_on", "revised_on", "accepted_on", "published_on")
+    @classmethod
+    def _dates_ok(cls, value: date | None) -> date | None:
+        return _outcome_date(value)
+
+    @field_validator("code_url")
+    @classmethod
+    def _code_url_ok(cls, value: str | None) -> str | None:
+        return _outcome_url(value, field="the code URL")
+
+    @field_validator("data_url")
+    @classmethod
+    def _data_url_ok(cls, value: str | None) -> str | None:
+        return _outcome_url(value, field="the data URL")
+
+    @field_validator("notes")
+    @classmethod
+    def _notes_ok(cls, value: str) -> str:
+        return _outcome_notes(value)
+
+
+class ProjectOutcomePatch(Strict):
+    expected_version: int = Field(ge=1)
+    title: str | None = None
+    venue: str | None = None
+    manuscript_version_id: uuid.UUID | None = None
+    submitted_on: date | None = None
+    revised_on: date | None = None
+    accepted_on: date | None = None
+    published_on: date | None = None
+    doi: str | None = None
+    code_url: str | None = None
+    data_url: str | None = None
+    notes: str | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the title cannot be cleared")
+        return _title(value)
+
+    @field_validator("venue")
+    @classmethod
+    def _venue_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the venue cannot be cleared")
+        return _outcome_text(value, limit=200, field="the venue")
+
+    @field_validator("submitted_on", "revised_on", "accepted_on", "published_on")
+    @classmethod
+    def _dates_ok(cls, value: date | None) -> date | None:
+        return _outcome_date(value)
+
+    @field_validator("code_url")
+    @classmethod
+    def _code_url_ok(cls, value: str | None) -> str | None:
+        return _outcome_url(value, field="the code URL")
+
+    @field_validator("data_url")
+    @classmethod
+    def _data_url_ok(cls, value: str | None) -> str | None:
+        return _outcome_url(value, field="the data URL")
+
+    @field_validator("notes")
+    @classmethod
+    def _notes_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the notes cannot be cleared; send an empty string")
+        return _outcome_notes(value)
+
+
+class ProjectOutcomeTransition(Strict):
+    expected_version: int = Field(ge=1)
+    stage: OutcomeStage
+    reason: str | None = None
+    manuscript_version_id: uuid.UUID | None = None
+    submitted_on: date | None = None
+    revised_on: date | None = None
+    accepted_on: date | None = None
+    published_on: date | None = None
+    doi: str | None = None
+    code_url: str | None = None
+    data_url: str | None = None
+    notes: str | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_ok(cls, value: str | None) -> str | None:
+        return _outcome_reason(value)
+
+    @field_validator("submitted_on", "revised_on", "accepted_on", "published_on")
+    @classmethod
+    def _dates_ok(cls, value: date | None) -> date | None:
+        return _outcome_date(value)
+
+    @field_validator("code_url")
+    @classmethod
+    def _code_url_ok(cls, value: str | None) -> str | None:
+        return _outcome_url(value, field="the code URL")
+
+    @field_validator("data_url")
+    @classmethod
+    def _data_url_ok(cls, value: str | None) -> str | None:
+        return _outcome_url(value, field="the data URL")
+
+    @field_validator("notes")
+    @classmethod
+    def _notes_ok(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("the notes cannot be cleared; send an empty string")
+        return _outcome_notes(value)
+
+
+class OutcomeManuscriptOut(BaseModel):
+    manuscript_id: uuid.UUID
+    question_id: uuid.UUID
+    version_no: int
+    title: str
+
+
+class OutcomeHistoryOut(BaseModel):
+    id: uuid.UUID
+    from_stage: str | None
+    to_stage: str
+    actor_id: uuid.UUID
+    actor_name: str
+    reason: str | None
+    created_at: datetime
+
+
+class ProjectOutcomeOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    title: str
+    venue: str
+    stage: str
+    manuscript_version_id: uuid.UUID | None
+    manuscript: OutcomeManuscriptOut | None
+    submitted_on: date | None
+    revised_on: date | None
+    accepted_on: date | None
+    published_on: date | None
+    doi: str | None
+    doi_status: Literal["not_registered", "unverified"]
+    code_url: str | None
+    data_url: str | None
+    notes: str
+    version: int
+    created_by: uuid.UUID
+    updated_by: uuid.UUID
+    editable: bool
+    created_at: datetime
+    updated_at: datetime
+    history: list[OutcomeHistoryOut]
+
+
+class ProjectOutcomesPage(BaseModel):
+    items: list[ProjectOutcomeOut]
+    total: int
+
+
+class ManuscriptVersionOption(BaseModel):
+    id: uuid.UUID
+    manuscript_id: uuid.UUID
+    question_id: uuid.UUID
+    question: str
+    version_no: int
+    title: str
+    created_at: datetime
+
+
+class ManuscriptVersionOptions(BaseModel):
+    items: list[ManuscriptVersionOption]
+    total: int
+
+
+class DoiVerificationOut(BaseModel):
+    doi: str | None
+    status: Literal["not_registered", "unverified", "verified"]
+    source: str | None
+    metadata: dict[str, str] | None
+    message: str

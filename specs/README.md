@@ -84,6 +84,7 @@
 | [047-p1-lab-opportunity.md](./047-p1-lab-opportunity.md) | P1：研究方向、空白与候选问题、机会报告（LAB-01/02/03） |
 | [research-time-machine.md](./research-time-machine.md) | P2：研究时间机器，只读事件回看与版本快照（EXTRA-02） |
 | [read-citations.md](./read-citations.md) | P1：参考文献条目、正文引文识别与确定性匹配，可选 GROBID（READ-05） |
+| [project-outcomes.md](./project-outcomes.md) | P2：论文发表与成果登记、状态历史与 DOI/链接（WRITE-16） |
 | [reading-speech.md](./reading-speech.md) | P1：PDF 阅读器文本块语音朗读（READ-09） |
 | [reading-mindmap.md](./reading-mindmap.md) | P1：按章节或页码生成的文献结构思维导图（READ-16） |
 | [limitations-analysis.md](./limitations-analysis.md) | P1：单篇文献的局限与潜在方向，作者陈述与 AI 推断分组（READ-15） |

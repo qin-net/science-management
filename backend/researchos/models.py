@@ -1505,4 +1505,119 @@ class MeetingAdvisorTurn(Base):
     dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
     model: Mapped[str | None] = mapped_column(String(64))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+
+OUTCOME_STAGES = (
+    "draft",
+    "submitted",
+    "under_review",
+    "revision",
+    "accepted",
+    "published",
+    "withdrawn",
+)
+_OUTCOME_STAGE_SQL = (
+    "stage in ('draft','submitted','under_review','revision',"
+    "'accepted','published','withdrawn')"
+)
+
+
+class ProjectOutcome(Base):
+    """A paper submission/publication record with an append-only status history (WRITE-16)."""
+
+    __tablename__ = "project_outcomes"
+    __table_args__ = (
+        CheckConstraint(_OUTCOME_STAGE_SQL, name="ck_project_outcome_stage"),
+        CheckConstraint(
+            "char_length(title) between 1 and 200", name="ck_project_outcome_title_length"
+        ),
+        CheckConstraint(
+            "char_length(venue) between 1 and 200", name="ck_project_outcome_venue_length"
+        ),
+        CheckConstraint(
+            "char_length(notes) between 0 and 2000", name="ck_project_outcome_notes_length"
+        ),
+        CheckConstraint(
+            "doi is null or (char_length(doi) between 5 and 255"
+            " and doi ~ '^10\\.[0-9]{4,9}/\\S+$')",
+            name="ck_project_outcome_doi",
+        ),
+        CheckConstraint(
+            "code_url is null or (char_length(code_url) between 8 and 500"
+            " and code_url ~ '^https://\\S+$')",
+            name="ck_project_outcome_code_url",
+        ),
+        CheckConstraint(
+            "data_url is null or (char_length(data_url) between 8 and 500"
+            " and data_url ~ '^https://\\S+$')",
+            name="ck_project_outcome_data_url",
+        ),
+        CheckConstraint("version >= 1", name="ck_project_outcome_version"),
+        Index(
+            "ix_project_outcomes_project_updated",
+            "project_id",
+            "updated_at",
+            "id",
+        ),
+        Index("ix_project_outcomes_project_stage", "project_id", "stage"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    title: Mapped[str] = mapped_column(Text)
+    venue: Mapped[str] = mapped_column(Text)
+    stage: Mapped[str] = mapped_column(String(16), default="draft")
+    manuscript_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("manuscript_versions.id")
+    )
+    submitted_on: Mapped[date | None] = mapped_column(Date)
+    revised_on: Mapped[date | None] = mapped_column(Date)
+    accepted_on: Mapped[date | None] = mapped_column(Date)
+    published_on: Mapped[date | None] = mapped_column(Date)
+    doi: Mapped[str | None] = mapped_column(Text)
+    code_url: Mapped[str | None] = mapped_column(Text)
+    data_url: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    updated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ProjectOutcomeHistory(Base):
+    """One immutable status change; rows are only ever inserted (WRITE-16)."""
+
+    __tablename__ = "project_outcome_history"
+    __table_args__ = (
+        CheckConstraint(
+            "from_stage is null or from_stage in ('draft','submitted','under_review',"
+            "'revision','accepted','published','withdrawn')",
+            name="ck_project_outcome_history_from_stage",
+        ),
+        CheckConstraint(
+            "to_stage in ('draft','submitted','under_review','revision',"
+            "'accepted','published','withdrawn')",
+            name="ck_project_outcome_history_to_stage",
+        ),
+        CheckConstraint(
+            "reason is null or char_length(reason) between 1 and 1000",
+            name="ck_project_outcome_history_reason",
+        ),
+        Index(
+            "ix_project_outcome_history_outcome_created",
+            "outcome_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    outcome_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("project_outcomes.id", ondelete="CASCADE")
+    )
+    from_stage: Mapped[str | None] = mapped_column(String(16))
+    to_stage: Mapped[str] = mapped_column(String(16))
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = timestamp()

@@ -113,7 +113,7 @@
 | WRITE-13 | 论文质量报告与修改建议 | P2 | 未做 |  |
 | WRITE-14 | 投稿与审稿回复 | P2 | 未做 |  |
 | WRITE-15 | DOCX/PDF/TEX 导出 | P1 | 进行中 | 远端 API 和 Chromium 实际下载、读回保存版本对应的 DOCX 与 TEX。缺少编译器时 PDF 明确报告不可用；真实 PDF 编译仍需隔离 XeLaTeX 环境。 |
-| WRITE-16 | 论文发表与成果登记 | P2 | 未做 |  |
+| WRITE-16 | 论文发表与成果登记 | P2 | 进行中 | specs/project-outcomes.md：项目级成果、允许/拒绝的状态流转、不可改写历史、最终稿版本校验、DOI/链接校验与默认关闭的 DOI 核验连接器、项目页面板；本地静态检查通过，远端 pytest/Chromium 验收待补 |
 
 ## LAB 科研实验室
 

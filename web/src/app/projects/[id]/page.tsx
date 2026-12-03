@@ -27,6 +27,7 @@ import { Meetings } from "@/components/Meetings";
 import { ProjectAnalytics } from "@/components/ProjectAnalytics";
 import { ProjectMaterials } from "@/components/ProjectMaterials";
 import { ProjectPlanning } from "@/components/ProjectPlanning";
+import { ProjectOutcomes } from "@/components/ProjectOutcomes";
 import { RadarPanel } from "@/components/RadarPanel";
 import { ResearchDna } from "@/components/ResearchDna";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
@@ -547,6 +548,10 @@ export default function ProjectPage() {
                   canWrite={canWrite}
                 />
                 <Submissions
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <ProjectOutcomes
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />

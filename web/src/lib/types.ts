@@ -1750,3 +1750,77 @@ export type AdvisorTurn = {
 };
 
 export type AdvisorTurns = { items: AdvisorTurn[]; total: number };
+
+export type OutcomeStage =
+  | "draft"
+  | "submitted"
+  | "under_review"
+  | "revision"
+  | "accepted"
+  | "published"
+  | "withdrawn";
+
+export type OutcomeHistory = {
+  id: string;
+  from_stage: OutcomeStage | null;
+  to_stage: OutcomeStage;
+  actor_id: string;
+  actor_name: string;
+  reason: string | null;
+  created_at: string;
+};
+
+export type OutcomeManuscript = {
+  manuscript_id: string;
+  question_id: string;
+  version_no: number;
+  title: string;
+};
+
+export type ProjectOutcome = {
+  id: string;
+  project_id: string;
+  title: string;
+  venue: string;
+  stage: OutcomeStage;
+  manuscript_version_id: string | null;
+  manuscript: OutcomeManuscript | null;
+  submitted_on: string | null;
+  revised_on: string | null;
+  accepted_on: string | null;
+  published_on: string | null;
+  doi: string | null;
+  doi_status: "not_registered" | "unverified";
+  code_url: string | null;
+  data_url: string | null;
+  notes: string;
+  version: number;
+  created_by: string;
+  updated_by: string;
+  editable: boolean;
+  created_at: string;
+  updated_at: string;
+  history: OutcomeHistory[];
+};
+
+export type ProjectOutcomesPage = { items: ProjectOutcome[]; total: number };
+
+export type ManuscriptVersionOption = {
+  id: string;
+  manuscript_id: string;
+  question_id: string;
+  question: string;
+  version_no: number;
+  title: string;
+  created_at: string;
+};
+
+export type ManuscriptVersionOptions = { items: ManuscriptVersionOption[]; total: number };
+
+export type DoiVerification = {
+  doi: string | null;
+  status: "not_registered" | "unverified" | "verified";
+  source: string | null;
+  metadata: Record<string, string> | null;
+  message: string;
+};
