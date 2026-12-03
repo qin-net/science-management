@@ -93,6 +93,8 @@ const MESSAGES: Record<string, string> = {
   survey_evidence_invalid: "模型返回的综述里有无法核对的原文证据，已拒绝这份结果，请重试",
   nothing_to_plan:
     "项目还没有目标、背景、任务或文献，模型无从提出任务，请先补充项目信息或选几篇文献",
+  goal_target_not_future: "目标日期必须晚于今天",
+  goal_target_out_of_horizon: "目标日期超出允许范围（最多 365 天）",
   blocked_reason_required: "受阻的任务必须写明原因",
   task_dependency_cycle: "这组前置任务会形成环路，请移除其中一项",
   milestone_state: "当前里程碑状态不支持此操作",

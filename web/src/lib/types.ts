@@ -954,6 +954,112 @@ export type ProjectAnalytics = {
   risks_empty_reason: "no_risks" | null;
 };
 
+export type GoalType = "paper_submission" | "thesis_chapter" | "experiment_campaign";
+
+export type PlanPhase = {
+  id: string;
+  title: string;
+  rationale_zh: string;
+  start_date: string;
+  due_date: string;
+};
+
+export type PlanMilestone = {
+  client_id: string;
+  phase_id: string;
+  title: string;
+  criteria: string;
+  due_date: string;
+  rationale_zh: string;
+};
+
+export type PlanTaskItem = {
+  client_id: string;
+  phase_id: string;
+  title: string;
+  priority: TaskPriority;
+  due_date: string;
+  dependency_client_ids: string[];
+  rationale_zh: string;
+};
+
+export type GoalPlan = {
+  kind: "proposal";
+  project_id: string;
+  project_name: string;
+  goal_type: GoalType;
+  target_date: string;
+  today: string;
+  generated_at: string;
+  horizon_days: number;
+  total_days: number;
+  saturated: boolean;
+  saturation_reason_zh: string | null;
+  disclaimer_zh: string;
+  basis_zh: string;
+  constraints: string[];
+  phases: PlanPhase[];
+  milestones: PlanMilestone[];
+  tasks: PlanTaskItem[];
+};
+
+export type AdjustmentProgress = {
+  completed_tasks: number;
+  eligible_tasks: number;
+  percent: number | null;
+  waiting_tasks: number;
+  overdue_tasks: number;
+  milestones: { accepted: number; planned: number; overdue: number };
+  empty_reason: "no_tasks" | "all_cancelled" | null;
+};
+
+export type AdjustmentEvidence = {
+  object_type: "task" | "milestone" | "submission" | "user";
+  id: string;
+  name: string;
+  due_date: string | null;
+  status: string | null;
+  count: number | null;
+};
+
+export type AdjustmentChange = {
+  object_type: "task" | "milestone";
+  object_id: string;
+  expected_version: number;
+  due_date: string | null;
+  status: "doing" | null;
+  assignee_id: string | null;
+};
+
+export type AdjustmentSuggestion = {
+  id: string;
+  kind:
+    | "overdue_milestone"
+    | "overdue_task"
+    | "critical_path_task"
+    | "slipping_target"
+    | "workload_imbalance";
+  severity: "critical" | "warning" | "info";
+  title_zh: string;
+  rationale_zh: string;
+  evidence: AdjustmentEvidence[];
+  change: AdjustmentChange;
+};
+
+export type ProjectAdjustments = {
+  project_id: string;
+  project_status: "active" | "archived";
+  read_only: boolean;
+  generated_at: string;
+  today: string;
+  basis_zh: string;
+  suggestion_limit: number;
+  evidence_limit: number;
+  progress: AdjustmentProgress;
+  suggestions: AdjustmentSuggestion[];
+  suggestions_empty_reason: "no_suggestions" | null;
+};
+
 export type ProjectMemoryKind = "fact" | "context" | "preference" | "constraint";
 
 export type MemorySourceRef = {

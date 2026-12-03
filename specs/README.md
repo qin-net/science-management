@@ -86,6 +86,7 @@
 | [brain-project-memory-decisions.md](./brain-project-memory-decisions.md) | P1 项目记忆与决策记忆、长期复查提醒（BRAIN-07、BRAIN-10） |
 | [task-dependencies-contract.md](task-dependencies-contract.md) | P1 任务依赖图与里程碑版本实施契约（PROJ-04） |
 | [project-analytics.md](./project-analytics.md) | P1 项目进度统计与确定性风险规则（PROJ-05、PROJ-08 部分） |
+| [project-goal-planning.md](./project-goal-planning.md) | P1–P2 目标分期草案与进度调整建议（PROJ-06、PROJ-07） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词
