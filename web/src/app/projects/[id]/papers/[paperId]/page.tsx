@@ -6,6 +6,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "
 import { AskPanel } from "@/components/AskPanel";
 import { CitationNetworkPanel } from "@/components/CitationNetworkPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
+import { LimitationsPanel } from "@/components/LimitationsPanel";
 import { MindmapPanel } from "@/components/MindmapPanel";
 import { Notes } from "@/components/Notes";
 import { PaperReadingMark } from "@/components/PaperReadingMark";
@@ -1026,6 +1027,23 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
               canAsk={role === "member" || role === "admin" || role === "owner"}
               canWrite={!readOnly}
               onSaved={() => setNotesRefresh((count) => count + 1)}
+            />
+            <LimitationsPanel
+              projectId={projectId}
+              paperId={paperId}
+              canAsk={role === "member" || role === "admin" || role === "owner"}
+              onLocate={(evidence) => {
+                if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                  return false;
+                }
+                const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                if (!target) {
+                  return false;
+                }
+                setRange(null);
+                pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                return true;
+              }}
             />
             <Notes
               refresh={notesRefresh}

@@ -260,6 +260,42 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
             return message_reply(text=json.dumps(payload))
 
         model.responder = analysis_reply
+    elif mode == "limitations":
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "author_stated": [
+                        {
+                            "text": "Authors name a stated limitation.",
+                            "quote": "Marker text",
+                            "block_numbers": [1],
+                        },
+                        {
+                            "text": "Authors said an unfindable quote.",
+                            "quote": "not in this paper",
+                            "block_numbers": [1],
+                        },
+                    ],
+                    "model_inferred": [
+                        {
+                            "text": "A direction grounded in the text.",
+                            "quote": "Marker text",
+                            "block_numbers": [1],
+                        },
+                        {
+                            "text": "A direction without a quote.",
+                            "quote": "",
+                            "block_numbers": [2],
+                        },
+                        {"text": "A direction with no block.", "quote": "", "block_numbers": []},
+                    ],
+                }
+            )
+        )
+    elif mode == "limitations_empty":
+        model.default = message_reply(
+            text=json.dumps({"author_stated": [], "model_inferred": []})
+        )
     elif mode == "motivation_empty":
         model.default = message_reply(
             text=json.dumps({"author_statements": [], "interpretations": []})

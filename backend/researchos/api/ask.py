@@ -246,21 +246,30 @@ def collect_sources(
     selected_version: PaperVersion | None = None,
     history_chars: int = 0,
     retrieval_query: str | None = None,
+    block_ids: set[uuid.UUID] | None = None,
 ) -> tuple[list[Source], list[UnavailablePaperOut]]:
-    """The numbered blocks of the papers, or the refusal when there is nothing fit to send."""
+    """The numbered blocks of the papers, or the refusal when there is nothing fit to send.
+
+    ``block_ids`` narrows the read to an explicit selection of the current parse (specs
+    limitations-analysis). Every requested id must be in that parse, otherwise nothing is sent.
+    """
     papers = _select_papers(db, project_id, paper_ids)
     usable, unavailable = _readable(db, papers, selected_version)
 
     jobs = {version.current_parse_job_id: (paper, version) for paper, version in usable}
-    total = (
-        db.scalar(
-            select(func.coalesce(func.sum(func.char_length(PaperBlock.text)), 0)).where(
-                PaperBlock.parse_job_id.in_(list(jobs))
-            )
-        )
-        or 0
+    total_query = select(func.coalesce(func.sum(func.char_length(PaperBlock.text)), 0)).where(
+        PaperBlock.parse_job_id.in_(list(jobs))
     )
+    if block_ids is not None:
+        total_query = total_query.where(PaperBlock.id.in_(block_ids))
+    total = db.scalar(total_query) or 0
     if total == 0:
+        if block_ids is not None and jobs:
+            raise ApiError(
+                422,
+                "invalid_selection",
+                "the selected blocks are not available in the current parse",
+            )
         # Parsed, but nothing came out of it: say so per paper rather than ask about nothing.
         for paper, _version in usable:
             unavailable.append(
@@ -280,11 +289,16 @@ def collect_sources(
             ), unavailable
     _check_context(total + history_chars, limit)
 
+    blocks_query = select(PaperBlock).where(PaperBlock.parse_job_id.in_(list(jobs)))
+    if block_ids is not None:
+        blocks_query = blocks_query.where(PaperBlock.id.in_(block_ids))
     blocks = db.scalars(
-        select(PaperBlock)
-        .where(PaperBlock.parse_job_id.in_(list(jobs)))
-        .order_by(PaperBlock.paper_version_id, PaperBlock.seq)
+        blocks_query.order_by(PaperBlock.paper_version_id, PaperBlock.seq)
     ).all()
+    if block_ids is not None and len(blocks) != len(block_ids):
+        raise ApiError(
+            422, "invalid_selection", "the selected blocks are not available in the current parse"
+        )
     order = {version.id: position for position, (_p, version) in enumerate(usable)}
     blocks = sorted(blocks, key=lambda b: (order[b.paper_version_id], b.seq))
     by_version = {version.id: paper for paper, version in usable}

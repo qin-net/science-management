@@ -1057,6 +1057,47 @@ class MotivationOut(BaseModel):
     usage: AskUsageOut
 
 
+class LimitationsRequest(Strict):
+    language: Literal["zh", "en"] = "zh"
+    block_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=40)
+    refresh: StrictBool = False
+
+    @field_validator("block_ids")
+    @classmethod
+    def distinct_blocks(cls, value: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+        if value is not None and len(value) != len(set(value)):
+            raise ValueError("block IDs must be distinct")
+        return value
+
+
+class LimitationItemOut(BaseModel):
+    text: str
+    quote: str | None
+    evidence: list[EvidenceOut]
+
+
+class LimitationsOut(BaseModel):
+    paper_id: uuid.UUID
+    version_id: uuid.UUID
+    version_no: int
+    parse_fingerprint: str
+    coverage: str
+    author_stated: list[LimitationItemOut]
+    model_inferred: list[LimitationItemOut]
+    author_stated_not_found: bool
+    model_inferred_not_found: bool
+    dropped_statements: int
+    dropped_inferred: int
+    dropped_citations: int
+    warnings: list[str]
+    prompt_version: int
+    model: str
+    model_config: str
+    generated_at: datetime
+    cached: bool
+    usage: AskUsageOut
+
+
 class TaskDraftRequest(Strict):
     language: Literal["zh", "en"] = "zh"
     paper_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)

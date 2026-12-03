@@ -502,6 +502,34 @@ export type Motivation = {
   usage: { input_tokens: number | null; output_tokens: number | null };
 };
 
+export type LimitationItem = {
+  text: string;
+  quote: string | null;
+  evidence: Evidence[];
+};
+
+export type Limitations = {
+  paper_id: string;
+  version_id: string;
+  version_no: number;
+  parse_fingerprint: string;
+  coverage: string;
+  author_stated: LimitationItem[];
+  model_inferred: LimitationItem[];
+  author_stated_not_found: boolean;
+  model_inferred_not_found: boolean;
+  dropped_statements: number;
+  dropped_inferred: number;
+  dropped_citations: number;
+  warnings: string[];
+  prompt_version: number;
+  model: string;
+  model_config: string;
+  generated_at: string;
+  cached: boolean;
+  usage: { input_tokens: number | null; output_tokens: number | null };
+};
+
 export type TaskDraft = {
   title: string;
   description: string;
