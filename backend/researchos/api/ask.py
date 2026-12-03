@@ -48,7 +48,11 @@ from researchos.schemas import (
     SummaryRequest,
     UnavailablePaperOut,
 )
-from researchos.security import current_user, require_project
+from researchos.security import (
+    current_user,
+    require_capability_project,
+    require_project,
+)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["ask"])
 
@@ -511,7 +515,7 @@ def ask(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AskOut:
-    project, _ = require_project(db, user, project_id, "member")
+    project, _ = require_capability_project(db, user, project_id, "run")
     return run_cited_question(
         db,
         user,
@@ -534,7 +538,7 @@ def ask_version(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AskOut:
-    project, _ = require_project(db, user, project_id, "member")
+    project, _ = require_capability_project(db, user, project_id, "run")
     version = _load_version(db, project_id, paper_id, version_id)
     return run_cited_question(
         db,
@@ -577,7 +581,7 @@ def _summary_key(
 def _require_summary_project(db: Session, user: User, project_id: uuid.UUID) -> Project:
     if not db.scalar(select(User.is_active).where(User.id == user.id)):
         raise ApiError(401, "not_authenticated", "account is not active")
-    return require_project(db, user, project_id, "member")[0]
+    return require_capability_project(db, user, project_id, "run")[0]
 
 
 def _check_summary_source(
@@ -717,7 +721,7 @@ def summarize(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AskOut:
-    project, _ = require_project(db, user, project_id, "member")
+    project, _ = require_capability_project(db, user, project_id, "run")
     item = _summarize_paper(db, user, project, settings, paper_id, body)
     return _summary_response(
         response, item.answer, item.version_id, item.generated_at, hit=item.cached

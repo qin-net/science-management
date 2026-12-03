@@ -178,8 +178,8 @@
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
 | TEAM-01 | 实验室 Workspace 与成员 | P2 | 进行中 | P0 已有 Workspace 与成员表，Keycloak 与实验室视图未做，见 D-003、D-008 |
-| TEAM-02 | 学生/导师/管理员/负责人/外部协作者 | P2 | 未做 |  |
-| TEAM-03 | 方向/共享文献/共享图谱 | P2 | 未做 |  |
+| TEAM-02 | 学生/导师/管理员/负责人/外部协作者 | P2 | 进行中 | specs/team-roles-shared-views：workspace_members 增加科研角色、view/edit/run/share/manage 能力与 UTC 外部有效期；旧角色回填保持原语义，导师可管理学生，过期即时 403。本地 compileall、需求映射与 tsc 通过；远端 pytest/Chromium 验收待补。 |
+| TEAM-03 | 方向/共享文献/共享图谱 | P2 | 进行中 | specs/team-roles-shared-views：工作区共享文献视图只引用现有文献并按 view/share/edit 过滤，视图内搜索不越界；原文、检索、引文/相关研究继承工作区能力与过期检查。本地静态检查通过；远端 PostgreSQL/Chromium 验收待补。 |
 | TEAM-04 | 团队项目/组会/成果/资源/反馈 | P2 | 未做 |  |
 | TEAM-05 | 团队日报 | P2 | 未做 |  |
 | TEAM-06 | 合作对象与研究交集推荐 | P3 | 未做 |  |

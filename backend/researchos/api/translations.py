@@ -18,7 +18,11 @@ from researchos.db import get_db
 from researchos.errors import ApiError
 from researchos.models import BlockTranslation, GlossaryTerm, PaperBlock, PaperVersion, User, utcnow
 from researchos.schemas import AskUsageOut, TranslateRequest, TranslationOut, TranslationsOut
-from researchos.security import current_user, require_project
+from researchos.security import (
+    current_user,
+    require_capability_project,
+    require_project,
+)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["translations"])
 
@@ -229,7 +233,7 @@ def translate(
     settings: Settings = Depends(get_settings),
 ) -> TranslationsOut:
     # Archived projects may translate: a translation is a reading aid, not project content.
-    project, _ = require_project(db, user, project_id, "member")
+    project, _ = require_capability_project(db, user, project_id, "run")
     paper = _load_paper(db, project_id, paper_id)
     version = _load_version(db, project_id, paper_id, version_id)
     ids = list(dict.fromkeys(body.block_ids))

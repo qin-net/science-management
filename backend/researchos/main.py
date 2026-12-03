@@ -60,6 +60,7 @@ from researchos.api import (
     research_pulse,
     research_questions,
     search_plans,
+    shared_literature,
     submissions,
     survey,
     task_drafts,
@@ -178,6 +179,7 @@ def create_app() -> FastAPI:
         agent_executions,
         idea_galaxy,
         time_machine,
+        shared_literature,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
     app.include_router(

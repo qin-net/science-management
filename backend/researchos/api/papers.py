@@ -52,7 +52,13 @@ from researchos.schemas import (
     VersionReadingPatch,
     VersionReadingState,
 )
-from researchos.security import current_user, require_project, require_writable_project
+from researchos.security import (
+    current_user,
+    require_capability_project,
+    require_project,
+    require_run_project,
+    require_writable_project,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -827,7 +833,7 @@ def reparse(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> Job:
-    require_writable_project(db, user, project_id)
+    require_run_project(db, user, project_id)
     _load_paper(db, project_id, paper_id, lock=True)
     version = _load_version(db, project_id, paper_id, version_id)
     job = enqueue_parse(db, version, user, parser)
@@ -846,7 +852,7 @@ def cancel_job(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> Job:
-    require_project(db, user, project_id, "member")
+    require_capability_project(db, user, project_id, "run")
     job = db.scalar(
         select(Job).where(Job.id == job_id, Job.project_id == project_id).with_for_update()
     )

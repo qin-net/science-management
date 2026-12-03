@@ -2,9 +2,59 @@ export type User = { id: string; email: string; display_name: string };
 
 export type Role = "owner" | "admin" | "member" | "viewer";
 
-export type Workspace = { id: string; name: string; role: Role };
+export type ResearchRole = "student" | "advisor" | "admin" | "owner" | "external";
 
-export type Member = { user_id: string; email: string; display_name: string; role: Role };
+export type Capability = "view" | "edit" | "run" | "share" | "manage";
+
+export type Workspace = {
+  id: string;
+  name: string;
+  role: Role;
+  research_role?: ResearchRole;
+  capabilities?: Capability[];
+  expires_at?: string | null;
+};
+
+export type Member = {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: Role;
+  research_role: ResearchRole;
+  capabilities: Capability[];
+  expires_at: string | null;
+};
+
+export type SharedLiteratureList = {
+  id: string;
+  name: string;
+  description: string;
+  version: number;
+  item_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SharedLiteratureItem = {
+  paper_id: string;
+  project_id: string;
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  doi: string | null;
+  arxiv_id: string | null;
+  venue: string | null;
+  citation_key: string | null;
+  added_by: string;
+  added_at: string;
+};
+
+export type SharedLiteraturePage = {
+  items: SharedLiteratureItem[];
+  total: number;
+  offset: number;
+  limit: number;
+};
 
 export type Project = {
   id: string;

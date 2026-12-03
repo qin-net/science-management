@@ -28,7 +28,10 @@ from researchos.schemas import (
     LimitationsOut,
     LimitationsRequest,
 )
-from researchos.security import current_user, require_project
+from researchos.security import (
+    current_user,
+    require_capability_project,
+)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["limitations"])
 logger = logging.getLogger(__name__)
@@ -336,7 +339,7 @@ def analyse(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> LimitationsOut:
-    project, _ = require_project(db, user, project_id, "member")
+    project, _ = require_capability_project(db, user, project_id, "run")
     sources, _unavailable = collect_sources(
         db,
         project.id,

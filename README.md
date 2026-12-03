@@ -10,8 +10,8 @@
 
 | 已实现并有检查 | 未实现或未验证 |
 | --- | --- |
-| 注册、登录、退出；Workspace 与成员角色 | OIDC/Keycloak、账号恢复 |
-| 项目创建、编辑、归档。项目资料入口关联目标、背景、假设、文献、实验和组会，可直接查看稿件及下载归档成果。 | 项目级权限（同 Workspace 成员可见全部项目） |
+| 注册、登录、退出；Workspace 成员角色与科研授权：student/advisor/admin/owner/external，显式 view/edit/run/share/manage 能力，外部协作者 UTC 有效期（[TEAM-02/03 规格](specs/team-roles-shared-views.md)） | OIDC/Keycloak、账号恢复、邀请邮件 |
+| 项目创建、编辑、归档。项目资料入口关联目标、背景、假设、文献、实验和组会，可直接查看稿件及下载归档成果。共享文献视图只引用工作区内已授权文献，搜索不越界。 | 项目级权限（同 Workspace 成员可见全部项目） |
 | PDF 上传、校验、去重、版本、元数据和可选私有 S3（[存储配置](specs/041-p0-s3-paper-storage.md)） | 机构订阅全文下载 |
 | 文献检索融合、DOI/arXiv 去重，按摘要、DOI 和来源被引次数筛选。支持本地 E5 和逐次启用的远端 BGE-M3 重排。[specs/040](specs/040-p0-literature-ranking.md) | 其他来源与多轮检索 |
 | IEEE Xplore 元数据接口与 ACM Digital Library 视图（Crossref 10.1145）：显式选择、独立来源状态、去重保留来源；IEEE key 缺失时报告 `ieee_api_key_missing` 且不发请求。[specs/ieee-acm-sources](specs/ieee-acm-sources.md) | 机构订阅全文下载；不抓取 IEEE/ACM 页面 |
@@ -87,7 +87,7 @@ bash scripts/doctor.sh   # 逐项检查数据库、迁移、存储、Worker 心�
 5. 解析失败的文献仍可阅读 PDF，块区不会出现占位内容。
 6. 在项目页「检索文献」输入关键词。每个来源的状态（正常、超时、被限流、额度用完等）和原因都会列出，某个来源失败不影响其余来源的结果。结果按各来源名次融合排序，不是相关性评分。点「导入」把元数据放进项目，得到一篇「无 PDF」的文献，之后可在文献页上传 PDF。
 
-角色：viewer 只读；member 可上传、编辑、重解析、取消、删除；admin 可管理成员；owner 可管理 owner。非成员访问任何资源返回 404。
+角色：旧角色仍兼容。viewer 只读；member 可上传、编辑、运行、重解析、取消、删除；admin 可管理成员；owner 可管理 owner 并授予 owner。TEAM-02 新增科研角色与细粒度能力：student 默认 view/edit/run；advisor 可管理学生并可分享；admin/owner 有全部能力；external 默认只读且必须设置 UTC 有效期，到期后所有接口返回 403 `membership_expired`。工作区成员仍可见该工作区全部项目；共享文献视图只展示其引用的已授权文献。非成员访问任何资源返回 404，外部过期用户明确返回 403。
 
 ## 检查
 

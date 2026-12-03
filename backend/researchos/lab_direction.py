@@ -29,7 +29,7 @@ from researchos.models import (
     User,
     utcnow,
 )
-from researchos.security import require_project, require_writable_project
+from researchos.security import require_project, require_run_project
 
 MIN_PARSED_PAPERS = 3
 MAX_PAPERS = 40
@@ -927,7 +927,7 @@ def generate(
     project_id: uuid.UUID,
     settings: Settings,
 ) -> ReportOut:
-    project = require_writable_project(db, user, project_id)
+    project = require_run_project(db, user, project_id)
     corpus = load_corpus(db, project_id)
     if not corpus.stats.ready:
         return _empty_report(corpus)

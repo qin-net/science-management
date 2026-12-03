@@ -33,7 +33,10 @@ from researchos.schemas import (
     SurveySectionOut,
     UnavailablePaperOut,
 )
-from researchos.security import current_user, require_project
+from researchos.security import (
+    current_user,
+    require_capability_project,
+)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["survey"])
 
@@ -411,7 +414,7 @@ def generate_survey(
     settings: Settings = Depends(get_settings),
 ) -> SurveyOut:
     project: Project
-    project, _ = require_project(db, user, project_id, "member")
+    project, _ = require_capability_project(db, user, project_id, "run")
     response.headers["Cache-Control"] = "private, no-store"
 
     entries = _selection(db, project_id, body)

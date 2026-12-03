@@ -25,7 +25,10 @@ from researchos.schemas import (
     ExperimentDesignRequest,
     ExperimentItemOut,
 )
-from researchos.security import current_user, require_project
+from researchos.security import (
+    current_user,
+    require_capability_project,
+)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["experiment-design"])
 
@@ -212,7 +215,7 @@ def analyse(
 ) -> ExperimentDesignOut:
     # Archived projects may analyse: this is a reading aid and writes nothing. Like the other
     # paid analyses, only a member may spend the workspace's model allowance.
-    project, _ = require_project(db, user, project_id, "member")
+    project, _ = require_capability_project(db, user, project_id, "run")
     version = _load_version(db, project_id, paper_id, version_id)
     sources, _unavailable = collect_sources(
         db, project.id, settings, [paper_id], selected_version=version

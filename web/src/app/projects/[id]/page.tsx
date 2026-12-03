@@ -33,6 +33,7 @@ import { ResearchDna } from "@/components/ResearchDna";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
 import { Submissions } from "@/components/Submissions";
 import { SurveyPanel } from "@/components/SurveyPanel";
+import { TeamRolesPanel } from "@/components/TeamRolesPanel";
 import { WeeklyReport } from "@/components/WeeklyReport";
 import { Tasks } from "@/components/Tasks";
 import { Milestones } from "@/components/Milestones";
@@ -607,6 +608,9 @@ export default function ProjectPage() {
                   canWrite={canWrite && project.data.status === "active"}
                 />
                 {workspace && <Members workspace={workspace} />}
+                {workspace && (
+                  <TeamRolesPanel workspace={workspace} project={project.data} />
+                )}
               </div>
             </div>
             <IdeaGalaxy key={`galaxy:${project.data.id}`} projectId={project.data.id} />

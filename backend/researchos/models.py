@@ -82,11 +82,28 @@ class WorkspaceMember(Base):
     __tablename__ = "workspace_members"
     __table_args__ = (
         CheckConstraint("role in ('owner','admin','member','viewer')", name="ck_member_role"),
+        CheckConstraint(
+            "research_role in ('student','advisor','admin','owner','external')",
+            name="ck_member_research_role",
+        ),
+        CheckConstraint(
+            "capabilities <@ '[\"view\", \"edit\", \"run\", \"share\", \"manage\"]'::jsonb",
+            name="ck_member_capabilities",
+        ),
+        CheckConstraint(
+            "research_role <> 'external' OR expires_at IS NOT NULL",
+            name="ck_member_external_expiry",
+        ),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True, index=True)
+    # Legacy rank used by the owner guards. Kept in sync with research_role/capabilities.
     role: Mapped[str] = mapped_column(String(16))
+    research_role: Mapped[str] = mapped_column(String(16), default="student")
+    capabilities: Mapped[list[str]] = mapped_column(JSONB, default=lambda: ["view"])
+    # Optional for internal roles, required for external collaborators. UTC, exclusive.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = timestamp()
 
 
@@ -1664,3 +1681,51 @@ class ManuscriptLatexVersion(Base):
     template_id: Mapped[str] = mapped_column(String(40))
     parameters: Mapped[dict] = mapped_column(JSONB, default=dict)
     source: Mapped[str] = mapped_column(Text, deferred=True)
+
+
+class SharedLiteratureList(Base):
+    """A workspace-level view over existing papers; items never copy paper content."""
+
+    __tablename__ = "shared_literature_lists"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_shared_literature_name"),
+        CheckConstraint(
+            "char_length(name) between 1 and 200", name="ck_shared_literature_name"
+        ),
+        CheckConstraint(
+            "char_length(description) <= 5000", name="ck_shared_literature_description"
+        ),
+        CheckConstraint("version >= 1", name="ck_shared_literature_version"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class SharedLiteratureItem(Base):
+    """Authorized reference from a shared view to a paper in the same workspace."""
+
+    __tablename__ = "shared_literature_items"
+    __table_args__ = (
+        Index(
+            "ix_shared_literature_items_list_created",
+            "list_id",
+            "created_at",
+            "paper_id",
+        ),
+    )
+
+    list_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("shared_literature_lists.id", ondelete="CASCADE"), primary_key=True
+    )
+    paper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True
+    )
+    added_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = timestamp()

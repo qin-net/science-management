@@ -54,15 +54,85 @@ class WorkspaceOut(Out):
     id: uuid.UUID
     name: str
     role: str | None = None
+    research_role: str | None = None
+    capabilities: list[str] | None = None
+    expires_at: datetime | None = None
+
+
+_LEGACY_ROLE = "^(owner|admin|member|viewer)$"
+_RESEARCH_ROLE = "^(student|advisor|admin|owner|external)$"
+
+
+def _capability_list(value: list[str] | None) -> list[str] | None:
+    """Reject malformed capability lists before endpoint-specific role checks."""
+    if value is None:
+        return None
+    if not value:
+        raise ValueError("capabilities must not be empty")
+    if len(set(value)) != len(value):
+        raise ValueError("capabilities must not contain duplicates")
+    known = {"view", "edit", "run", "share", "manage"}
+    unknown = sorted(set(value) - known)
+    if unknown:
+        raise ValueError(f"unknown capabilities: {', '.join(unknown)}")
+    if "view" not in value:
+        raise ValueError("capabilities must include view")
+    return value
+
+
+def _aware_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("expires_at must include a UTC offset")
+    return value.astimezone(UTC)
 
 
 class MemberIn(Strict):
     email: EmailStr
-    role: str = Field(pattern="^(owner|admin|member|viewer)$")
+    role: str | None = Field(default=None, pattern=_LEGACY_ROLE)
+    research_role: str | None = Field(default=None, pattern=_RESEARCH_ROLE)
+    capabilities: list[str] | None = None
+    expires_at: datetime | None = None
+
+    @field_validator("capabilities")
+    @classmethod
+    def _capabilities(cls, value: list[str] | None) -> list[str] | None:
+        return _capability_list(value)
+
+    @field_validator("expires_at")
+    @classmethod
+    def _expires_at(cls, value: datetime | None) -> datetime | None:
+        return _aware_utc(value)
+
+    @model_validator(mode="after")
+    def _role_present(self):
+        if self.role is None and self.research_role is None:
+            raise ValueError("role or research_role is required")
+        return self
 
 
 class RoleIn(Strict):
-    role: str = Field(pattern="^(owner|admin|member|viewer)$")
+    role: str | None = Field(default=None, pattern=_LEGACY_ROLE)
+    research_role: str | None = Field(default=None, pattern=_RESEARCH_ROLE)
+    capabilities: list[str] | None = None
+    expires_at: datetime | None = None
+
+    @field_validator("capabilities")
+    @classmethod
+    def _capabilities(cls, value: list[str] | None) -> list[str] | None:
+        return _capability_list(value)
+
+    @field_validator("expires_at")
+    @classmethod
+    def _expires_at(cls, value: datetime | None) -> datetime | None:
+        return _aware_utc(value)
+
+    @model_validator(mode="after")
+    def _change_present(self):
+        if not self.model_fields_set:
+            raise ValueError("at least one field is required")
+        return self
 
 
 class MemberOut(Out):
@@ -70,6 +140,9 @@ class MemberOut(Out):
     email: str
     display_name: str
     role: str
+    research_role: str
+    capabilities: list[str]
+    expires_at: datetime | None = None
 
 
 class ProjectIn(Strict):
@@ -2616,3 +2689,67 @@ class DoiVerificationOut(BaseModel):
     source: str | None
     metadata: dict[str, str] | None
     message: str
+
+
+class SharedLiteratureIn(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=5000)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        name = value.strip()
+        if not name:
+            raise ValueError("name must not be blank")
+        return name
+
+
+class SharedLiteraturePatch(Strict):
+    expected_version: int = Field(ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        name = value.strip()
+        if not name:
+            raise ValueError("name must not be blank")
+        return name
+
+
+class SharedLiteratureItemIn(Strict):
+    paper_id: uuid.UUID
+
+
+class SharedLiteratureOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str
+    version: int
+    item_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class SharedLiteratureItemOut(BaseModel):
+    paper_id: uuid.UUID
+    project_id: uuid.UUID
+    title: str | None
+    authors: list[str]
+    year: int | None
+    doi: str | None
+    arxiv_id: str | None
+    venue: str | None
+    citation_key: str | None
+    added_by: uuid.UUID
+    added_at: datetime
+
+
+class SharedLiteraturePage(BaseModel):
+    items: list[SharedLiteratureItemOut]
+    total: int
+    offset: int
+    limit: int

@@ -18,7 +18,12 @@ from researchos.literature.ids import arxiv_id_from_doi
 from researchos.literature.types import DEFAULT_SOURCES, SOURCES, Record
 from researchos.models import Paper, User
 from researchos.schemas import ImportIn, PaperOut, PublicSearchIn, SearchIn
-from researchos.security import current_user, require_project, require_writable_project
+from researchos.security import (
+    current_user,
+    require_project,
+    require_run_project,
+    require_writable_project,
+)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["literature"])
 
@@ -69,7 +74,7 @@ def search_papers(
 ) -> dict:
     params = _validated(payload)
     settings = get_settings()
-    require_writable_project(db, user, project_id)
+    require_run_project(db, user, project_id)
     service.charge_user(db, user.id, params["sources"], settings.search_user_per_minute)
     return service.search(
         db, settings, project_id, params, semantic=True, remote_semantic=payload.remote_semantic
@@ -83,7 +88,7 @@ def load_citation_network(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    require_writable_project(db, user, project_id)
+    require_run_project(db, user, project_id)
     paper = _load_paper(db, project_id, paper_id)
     doi = citation_network.public_doi(paper.doi, paper.arxiv_id)
     if doi is None:
