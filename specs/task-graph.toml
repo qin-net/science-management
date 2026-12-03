@@ -166,58 +166,42 @@ specs = ["039"]
 [[node]]
 id = "read.summary-contract"
 title = "冻结贡献总结的缓存与多篇契约"
-status = "queued"
-kind = "contract"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.read-ai"]
 requirements = ["READ-11"]
-priority = 0
-touches = ["specs/read-summary-contract.md"]
-resources = []
-needs = []
-acceptance = "确定版本、提示和模型配置进入缓存键的规则，以及缓存权限、多篇证据归属、长文预算、错误样例和回归标准。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["008"]
+evidence = "specs/read-summary-contract.md"
 
 [[node]]
 id = "analysis.eval-contract"
 title = "冻结文献 Agent 质量评估契约"
-status = "queued"
-kind = "contract"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.analysis"]
 requirements = ["LIT-09"]
-priority = 1
-touches = ["specs/analysis-eval-contract.md"]
-resources = []
-needs = []
-acceptance = "定义候选模型对照、离线样例、选工具与证据质量计分、预算和外发边界。至少覆盖不出网、私有问题、错引和仅有公开线索。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["037"]
+evidence = "specs/analysis-eval-contract.md"
 
 [[node]]
 id = "home.metrics-contract"
 title = "冻结驾驶舱进度与阅读覆盖口径"
-status = "queued"
-kind = "contract"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.home", "base.notes"]
 requirements = ["HOME-01", "HOME-06"]
-priority = 0
-touches = ["specs/home-metrics-contract.md"]
-resources = []
-needs = []
-acceptance = "确定进度分母、无任务、归档、逾期和数据缺失口径；阅读覆盖采用可追溯事件，定义已解析、阅读和笔记三种不同统计。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["009"]
+evidence = "specs/home-metrics-contract.md"
 
 [[node]]
 id = "read.structure-contract"
 title = "明确 Docling 结构识别验收"
-status = "queued"
-kind = "contract"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.platform", "base.figures"]
 requirements = ["READ-02", "READ-04"]
-priority = 0
-touches = ["specs/pdf-structure-contract.md"]
-resources = []
-needs = []
-acceptance = "用现有适配器和许可记录设计章节、表格、图表对照样本。定义无 Docling 或遇到扫描件时的行为及源位置回查。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["001"]
+evidence = "specs/pdf-structure-contract.md"
 
 [[node]]
 id = "proj.dependencies-contract"
@@ -231,44 +215,32 @@ specs = ["046"]
 [[node]]
 id = "writing.claim-contract"
 title = "冻结论断与原文版本映射"
-status = "queued"
-kind = "contract"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.writing", "base.matrix", "base.plans"]
 requirements = ["MATRIX-05", "WRITE-08"]
-priority = 1
-touches = ["specs/claim-evidence-contract.md"]
-resources = []
-needs = []
-acceptance = "定义句子或论断、原文版本、页块与失效提示，确定证据不足及换版场景，并给出带权限边界的验收样例。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["024"]
+evidence = "specs/claim-evidence-contract.md"
 
 [[node]]
 id = "delivery.gantt-contract"
 title = "冻结组会甘特图交付契约"
-status = "queued"
-kind = "contract"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.tasks", "base.delivery"]
 requirements = ["MEET-05"]
-priority = 1
-touches = ["specs/meeting-gantt-contract.md"]
-resources = []
-needs = []
-acceptance = "定义只读日期快照、载体、无日期任务与缺件标记，验证不对项目任务写入。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["027"]
+evidence = "specs/meeting-gantt-contract.md"
 
 [[node]]
 id = "lab.runner-contract"
 title = "冻结外部实验复跑的最小边界"
-status = "queued"
-kind = "contract"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.experiments"]
 requirements = ["LAB-09", "EXTRA-08"]
-priority = 2
-touches = ["specs/lab-runner-contract.md"]
-resources = []
-needs = []
-acceptance = "只确定固定样例复跑的输入版本、停止条件、预算、隔离边界与产物验收；运行器实施单独立规格。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["035"]
+evidence = "specs/lab-runner-contract.md"
 
 [[node]]
 id = "042.verify"
@@ -287,16 +259,12 @@ verify = [{ cwd = ".", argv = ["bash", "scripts/check.sh"] }, { cwd = ".", argv 
 [[node]]
 id = "radar.schedule-contract"
 title = "冻结雷达定时订阅与通知契约"
-status = "queued"
-kind = "contract"
+status = "baseline"
+kind = "baseline"
 depends_on = ["base.radar"]
 requirements = ["HOME-08", "EXTRA-03"]
-priority = 1
-touches = ["specs/radar-schedule-contract.md"]
-resources = []
-needs = []
-acceptance = "定义既有追踪范围的调度时区、幂等键、部分失败和订阅撤销，验证快照基线和用户选择的通知范围。"
-verify = [{ cwd = ".", argv = ["python", "scripts/spec_graph.py", "--check"] }]
+specs = ["030"]
+evidence = "specs/radar-schedule-contract.md"
 
 [[node]]
 id = "read.citation-interop"
@@ -321,6 +289,30 @@ resources = ["pytest:shared-postgres"]
 needs = []
 acceptance = "固定含反例的评测集，离线可重放并独立核查工具、证据和失败路径。"
 verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_analysis_eval.py", "tests/test_literature_analysis.py"] }]
+
+[[node]]
+id = "home.task-progress"
+title = "从现有任务数据聚合驾驶舱项目进度"
+status = "queued"
+kind = "impl"
+depends_on = ["home.metrics-contract"]
+requirements = ["HOME-01"]
+priority = 0
+touches = ["backend/researchos/api/overview.py", "backend/researchos/schemas.py", "backend/tests/test_overview.py"]
+resources = ["pytest:shared-postgres"]
+needs = ["isolated-postgres"]
+acceptance = "用现有任务状态实现可见项目的分母、完成数、未满足前置数和逾期数；验证空项目、取消、归档、跨工作区和权限撤销。"
+verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_overview.py"] }]
+
+[[node]]
+id = "delivery.gantt-snapshot"
+title = "已验证的组会甘特确定性日期快照"
+status = "baseline"
+kind = "baseline"
+depends_on = ["delivery.gantt-contract"]
+requirements = ["MEET-05"]
+specs = ["027"]
+evidence = "specs/meeting-gantt-contract.md"
 
 [[node]]
 id = "analysis.regression"
@@ -405,7 +397,7 @@ id = "home.metrics"
 title = "按可解释口径补齐驾驶舱"
 status = "draft"
 kind = "scope"
-depends_on = ["home.metrics-contract"]
+depends_on = ["home.metrics-contract", "home.task-progress"]
 requirements = ["HOME-01", "HOME-06"]
 priority = 0
 acceptance = "先定义进度、风险、阅读与覆盖的真实数据口径，再拆聚合、展示和回归。"
@@ -422,13 +414,17 @@ acceptance = "拆通知与计划契约、显式同意、时区、调度和幂等
 
 [[node]]
 id = "proj.dependencies"
-title = "任务依赖图与项目里程碑"
-status = "draft"
-kind = "scope"
+title = "复验任务依赖图与项目里程碑交付"
+status = "queued"
+kind = "verify"
 depends_on = ["proj.dependencies-contract"]
 requirements = ["PROJ-04", "HOME-03", "HOME-07"]
 priority = 1
-acceptance = "串行会话在做图视图、里程碑和首页投影。等待该分支最终 SHA 和验收，避免重领。"
+touches = []
+resources = ["pytest:shared-postgres", "port:3100", "port:8100", "port:8101"]
+needs = ["linux-ci", "isolated-postgres"]
+acceptance = "对交接提交 3e53be5 或其集成候选验证 0037 在隔离库升级、降到 0036 再升级，检查模型漂移；生产构建和 Chromium 覆盖图边、版本化里程碑、权限和首页回查。"
+verify = [{ cwd = "backend", argv = ["uv", "run", "--frozen", "pytest", "-q", "tests/test_milestones.py", "tests/test_task_dependencies.py", "tests/test_foundation.py::test_models_and_migrations_do_not_drift"] }, { cwd = ".", argv = ["uv", "run", "--directory", "backend", "--frozen", "python", "../scripts/e2e.py", "milestones.spec.ts", "tasks.spec.ts"] }]
 
 [[node]]
 id = "proj.progress"
@@ -555,7 +551,7 @@ id = "delivery.gantt"
 title = "组会成果包的可回查甘特图"
 status = "draft"
 kind = "scope"
-depends_on = ["delivery.gantt-contract"]
+depends_on = ["delivery.gantt-snapshot"]
 requirements = ["MEET-05"]
 priority = 1
 acceptance = "拆快照生成、PPT/归档渲染与验证；路线图和关系图各开切片。"

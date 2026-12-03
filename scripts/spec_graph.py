@@ -50,6 +50,13 @@ def validate_node(node):
     if status == "baseline":
         if not node.get("specs"):
             raise ValueError(f"{node_id}: baseline must cite numbered specs")
+        evidence = node.get("evidence")
+        if evidence is not None and (
+            not isinstance(evidence, str)
+            or not repo_path(evidence)
+            or not (ROOT / evidence).is_file()
+        ):
+            raise ValueError(f"{node_id}: evidence must reference an existing file")
         return
     if type(node.get("priority")) is not int or not 0 <= node["priority"] <= 3:
         raise ValueError(f"{node_id}: priority must be 0–3")
@@ -222,7 +229,7 @@ def brief(nodes, key):
         raise ValueError(f"unknown node: {key}")
     node = nodes[key]
     print(f"{key}  {node['title']} ({node['status']})")
-    for field in ("requirements", "specs", "depends_on", *QUEUED_FIELDS, "acceptance"):
+    for field in ("requirements", "specs", "evidence", "depends_on", *QUEUED_FIELDS, "acceptance"):
         if field in node:
             print(f"  {field} = {node[field]}")
     for command in node.get("verify", []):

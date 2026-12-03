@@ -27,9 +27,9 @@ python scripts/spec_graph.py --node read.summary-contract
 
 验收覆盖仓库功能和编号规格。孤立 spec ID 不会被推断成可启动节点。注入环、未知节点和非法路径应退出非零。已选节点两两无冲突，活动节点锁住共享资源，解除锁后可重新排入。只有显式提供相应执行环境的场景才列入 042 复验。
 
-## 现在可发的任务
+## 已冻结的八个实施契约
 
-以开发机已有提交 `3f341dc` 为基线。私有 S3、格式化引文、PDF 同块字符框高亮和 PaperQA2 已有实现和验收记录。任务依赖前置数据及里程碑契约也已存在，图视图与里程碑仍由原会话验收。以下 8 个新契约各有独立规格文件。
+以开发机交接提交 `3e53be5` 为基线。私有 S3、格式化引文、PDF 同块字符框高亮和 PaperQA2 已有实现和验收记录。任务依赖图和里程碑已有实现及回归用例，等待迁移往返、生产构建和浏览器复验。以下 8 份契约已按领域边界核对，文件记录了验收条件。契约通过只释放其明确拆出的下游执行节点。
 
 | 节点 | 交付 | 文件白名单 |
 | --- | --- | --- |
@@ -58,18 +58,15 @@ flowchart LR
 
 ## 直接操作
 
-1. **协调会话建立基线。** 先把本调度方案、清单和脚本作为同一提交留在主线，再运行下列 PowerShell 命令。第一条 dry-run 展示全部可派项，第二条选定两条首发线。
+1. **协调会话建立基线。** 先确认本工作区使用实际交付的基线，再运行下列 PowerShell 命令。第一条 dry-run 展示当前可派项，第二条显示文献评测首个实现节点的简报。
 
    ```powershell
    python scripts/spec_graph.py --slots 20
-   python scripts/spec_graph.py --slots 2 --only read.summary-contract --only analysis.eval-contract
-   python scripts/spec_graph.py --node read.summary-contract
-   python scripts/spec_graph.py --node analysis.eval-contract
-   git worktree add -b work/read-summary-contract data/worktrees/read-summary-contract HEAD
-   git worktree add -b work/analysis-eval-contract data/worktrees/analysis-eval-contract HEAD
+   python scripts/spec_graph.py --node analysis.eval-fixtures
+   git worktree add -b work/analysis-eval-fixtures data/worktrees/analysis-eval-fixtures HEAD
    ```
 
-2. **开两个工作会话。** 在各自 worktree 中打开会话，将下列模板中的节点、原始规格和文件替换为对应信息。贡献总结用 [008](008-p0-paper-summary.md)、[045](045-p0-paperqa-adapter.md) 和 `specs/read-summary-contract.md`。文献 Agent 用 [037](037-p1-literature-agent-two-tools.md)、[交接清单](HANDOFF-037.md) 和 `specs/analysis-eval-contract.md`。
+2. **按就绪节点启动工作会话。** 在相应 worktree 中，将下列模板中的节点、原始规格和文件替换为对应信息。文献 Agent 评测用 [037](037-p1-literature-agent-two-tools.md)、[交接清单](HANDOFF-037.md) 和 [评测契约](analysis-eval-contract.md)。
 
    > 认领节点 `<ID>`。根据给出的原规格和 `python scripts/spec_graph.py --node <ID>` 简报完成任务。只写简报中的文件白名单。按 acceptance 和 verify 完成验收，交回 commit SHA、修改文件、命令与实际结果、耗时及未验证项。遇到缺失契约或越界需求，反馈协调会话。
 
@@ -77,10 +74,10 @@ flowchart LR
 
 4. **验收后放行。** 对每个节点在最新集成基线上重放，核对完整 diff、白名单及验收记录。用 `git diff --name-status --no-renames <base-sha>...<candidate-sha>` 同时看到重命名前后的路径。越界、前置契约变化或 rebase 冲突则退回原节点重做。候选分支上重跑受影响验收。可将互不依赖的候选放到同一集成批次，批次跑一次 `bash scripts/check.sh`，涉及浏览器的切片另跑对应 E2E。候选变更通过后再推进主线。记录集成 SHA、命令、退出码、日志和审阅结果，状态进入 `done`，下游才释放。
 
-5. **按实际状态重算。** 首发两项合并后可以运行以下命令。工作仍在运行时传 `--running <ID>`，它在 dry-run 中继续占用写集、资源和槽位。
+5. **按实际状态重算。** 评测样例合并后可以运行以下命令。工作仍在运行时传 `--running <ID>`，它在 dry-run 中继续占用写集、资源和槽位。
 
    ```powershell
-   python scripts/spec_graph.py --slots 20 --done read.summary-contract --done analysis.eval-contract
+   python scripts/spec_graph.py --slots 20 --done analysis.eval-fixtures
    python scripts/spec_graph.py --slots 3 --capability linux-ci
    ```
 
@@ -99,5 +96,5 @@ flowchart LR
 ## 排期验证
 
 - 使用 `python scripts/spec_graph.py --check` 与 `python scripts/check_requirements.py` 复核全部功能和新入库的 041、043、044、045、046。
-- 使用 `--slots 20` 验证 8 个可并行契约。模拟 `analysis.eval-contract` 验收后，`analysis.eval-fixtures` 进入候选。共享测试库占用时继续显示等待原因。
-- 原会话未提交的图视图与里程碑由其工作区继续保管，最终验收待其交回。042 远程或 CI 复验随可用环境派发。
+- 初始 dry-run 验证 8 个契约写集独立。冻结后，`analysis.eval-fixtures` 进入候选。共享测试库占用时继续显示等待原因。
+- 原会话已交付图视图与里程碑，远端工作区干净。隔离迁移和浏览器复验与 042 复验都随可用环境派发。
