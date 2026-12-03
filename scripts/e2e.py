@@ -392,6 +392,57 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
             return message_reply(text=json.dumps(payload))
 
         model.responder = daily_reply
+    elif mode in ("repro", "repro_hostile"):
+        mark = HOSTILE if mode == "repro_hostile" else ""
+        model.default = message_reply(
+            text=json.dumps(
+                {
+                    "items": [
+                        {
+                            "category": "environment",
+                            "label": "运行环境",
+                            "value": f"{mark}作者使用 Python 运行实验。",
+                            "kind": "author_stated",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                        {
+                            "category": "hyperparameters",
+                            "label": "学习率",
+                            "value": "作者给出固定的学习率。",
+                            "kind": "author_stated",
+                            "quote": "Marker text",
+                            "block_number": 1,
+                        },
+                        {
+                            "category": "seeds",
+                            "label": "随机种子",
+                            "value": "模型推断：作者可能使用默认种子。",
+                            "kind": "inferred",
+                            "quote": "",
+                            "block_number": 0,
+                        },
+                        {
+                            "category": "dataset",
+                            "label": "数据集脚本",
+                            "value": "作者提供下载脚本。",
+                            "kind": "author_stated",
+                            "quote": "This command was never in the paper.",
+                            "block_number": 1,
+                        },
+                    ],
+                    "missing": [
+                        {
+                            "category": "hyperparameters",
+                            "label": "最优学习率",
+                            "reason": "原文只给出设置，没有说明最终取值。",
+                        }
+                    ],
+                }
+            )
+        )
+    elif mode == "repro_empty":
+        model.default = message_reply(text=json.dumps({"items": [], "missing": []}))
     else:
         raise ValueError(f"unknown model mode {mode}")
 

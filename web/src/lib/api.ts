@@ -77,6 +77,8 @@ const MESSAGES: Record<string, string> = {
   paperqa_unavailable: "论文问答组件暂不可用",
   summary_in_progress: "已有成员正在生成这份总结，请稍后再试",
   summary_source_changed: "文献版本或解析结果有更新，请重新生成总结",
+  version_not_parsed: "这个 PDF 版本尚未解析，无法生成复现指南，请等待解析完成",
+  version_changed: "这个 PDF 版本已重新解析，请重新生成复现指南",
   retrieval_unavailable: "本地论文检索暂不可用",
   no_retrievable_text: "当前范围内没有适合本次问题的原文片段，请缩小范围或选一段原文提问",
   nothing_to_plan:

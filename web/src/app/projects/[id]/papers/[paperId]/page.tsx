@@ -17,6 +17,7 @@ import { PdfView } from "@/components/PdfView";
 import { MotivationPanel } from "@/components/MotivationPanel";
 import { ExperimentDesignPanel } from "@/components/ExperimentDesignPanel";
 import { RelatedResearchPanel } from "@/components/RelatedResearchPanel";
+import { ReproducibilityPanel } from "@/components/ReproducibilityPanel";
 import { SpeechControls } from "@/components/SpeechControls";
 import { SummaryPanel } from "@/components/SummaryPanel";
 import { type TranslationLanguage, TranslationPanel } from "@/components/TranslationPanel";
@@ -1056,6 +1057,13 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
                 pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
                 return true;
               }}
+            />
+            <ReproducibilityPanel
+              projectId={projectId}
+              paperId={paperId}
+              versionId={version.id}
+              canAsk={role === "member" || role === "admin" || role === "owner"}
+              parsed={blocks.data ? Boolean(blocks.data.parsed) : null}
             />
             <Notes
               refresh={notesRefresh}
