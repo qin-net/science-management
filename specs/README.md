@@ -102,6 +102,7 @@
 | [project-analytics.md](./project-analytics.md) | P1 项目进度统计与确定性风险规则（PROJ-05、PROJ-08 部分） |
 | [project-goal-planning.md](./project-goal-planning.md) | P1–P2 目标分期草案与进度调整建议（PROJ-06、PROJ-07） |
 | [team-roles-shared-views.md](./team-roles-shared-views.md) | P2 科研角色/细粒度能力/外部有效期（TEAM-02）与共享文献授权视图（TEAM-03） |
+| [team-hub.md](./team-hub.md) | P2 团队协作中心、团队日报与合作推荐（TEAM-04、TEAM-05、TEAM-06） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词

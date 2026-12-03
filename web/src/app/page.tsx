@@ -20,6 +20,7 @@ import { ExperimentProgress } from "@/components/ExperimentProgress";
 import { RadarSummary } from "@/components/RadarSummary";
 import { NextSteps } from "@/components/NextSteps";
 import { ResearchPulse } from "@/components/ResearchPulse";
+import { TeamHub } from "@/components/TeamHub";
 import { WorkspaceReminders } from "@/components/WorkspaceReminders";
 import { Memories } from "@/components/Memories";
 import { ErrorNotice, formatTime, Header, Loading } from "@/components/ui";
@@ -84,6 +85,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
       <NextSteps key={workspace.id} workspaceId={workspace.id} />
       <ResearchPulse key={`pulse:${workspace.id}`} workspaceId={workspace.id} />
       <RadarSummary key={workspace.id} workspaceId={workspace.id} />
+      <TeamHub key={workspace.id} workspaceId={workspace.id} />
       <Memories workspaceId={workspace.id} />
       {canWrite && (
         <section className="panel">

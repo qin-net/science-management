@@ -1873,4 +1873,211 @@ export type DoiVerification = {
   source: string | null;
   metadata: Record<string, string> | null;
   message: string;
+
+// TEAM-04/05/06: team hub, team daily report and collaboration recommendations.
+
+export type TeamProjectStatus = "active" | "archived";
+
+export type TeamHubProject = {
+  id: string;
+  name: string;
+  status: TeamProjectStatus;
+  updated_at: string;
+  read_only: boolean;
+  href: string;
+};
+
+export type TeamHubProjects = {
+  total: number;
+  active: number;
+  archived: number;
+  items: TeamHubProject[];
+  truncated: boolean;
+};
+
+export type TeamHubMeeting = {
+  meeting_id: string;
+  occurrence_id: string | null;
+  title: string;
+  project_id: string;
+  project_name: string;
+  project_status: TeamProjectStatus;
+  starts_at: string;
+  href: string;
+};
+
+export type TeamHubOutcome = {
+  title: string;
+  detail: string | null;
+  project_id: string;
+  project_name: string;
+  project_status: TeamProjectStatus;
+  at: string;
+  version: number | null;
+  href: string;
+};
+
+export type TeamHubResource = {
+  project_id: string;
+  project_name: string;
+  project_status: TeamProjectStatus;
+  datasets: number;
+  environments: number;
+  artifacts: number;
+  href: string;
+};
+
+export type TeamHubFeedback = {
+  kind: "problem" | "discussion";
+  label: string;
+  text: string;
+  text_truncated: boolean;
+  project_id: string;
+  project_name: string;
+  project_status: TeamProjectStatus;
+  report_id: string;
+  period_start: string;
+  period_end: string;
+  version: number;
+  at: string;
+  href: string;
+};
+
+export type TeamHub = {
+  workspace_id: string;
+  generated_at: string;
+  project_filter: "active" | "archived" | "all";
+  limit: number;
+  recent_days: number;
+  projects: TeamHubProjects;
+  meetings: {
+    upcoming: TeamHubMeeting[];
+    recent: TeamHubMeeting[];
+    truncated_upcoming: boolean;
+    truncated_recent: boolean;
+  };
+  outcomes: {
+    manuscripts: TeamHubOutcome[];
+    deliveries: TeamHubOutcome[];
+    submissions: TeamHubOutcome[];
+    truncated_manuscripts: boolean;
+    truncated_deliveries: boolean;
+    truncated_submissions: boolean;
+  };
+  resources: {
+    datasets: number;
+    environments: number;
+    artifacts: number;
+    items: TeamHubResource[];
+    truncated: boolean;
+  };
+  feedback: { items: TeamHubFeedback[]; truncated: boolean; note: string };
+  privacy_note: string;
+};
+
+export type TeamReportItem = {
+  event_id: string;
+  event_type: string;
+  label: string;
+  title: string | null;
+  project_id: string;
+  project_name: string;
+  project_status: TeamProjectStatus;
+  actor_id: string | null;
+  actor_name: string;
+  object_type: string;
+  object_id: string;
+  href: string;
+  created_at: string;
+};
+
+export type TeamDailyReport = {
+  workspace_id: string;
+  generated_at: string;
+  status: "ok" | "empty";
+  reason: "no_activity" | null;
+  window: {
+    start: string;
+    end: string;
+    timezone: "UTC" | "Asia/Shanghai";
+    start_at: string;
+    end_at: string;
+    days: number;
+  };
+  totals: {
+    events: number;
+    members: number;
+    projects: number;
+    days: number;
+    truncated: boolean;
+    note: string;
+  };
+  items: TeamReportItem[];
+  by_member: {
+    actor_id: string | null;
+    actor_name: string;
+    event_count: number;
+    event_ids: string[];
+  }[];
+  by_project: {
+    project_id: string;
+    project_name: string;
+    project_status: TeamProjectStatus;
+    event_count: number;
+    event_ids: string[];
+  }[];
+  privacy_note: string;
+};
+
+export type OverlapEvidence = {
+  kind: "project" | "paper" | "method";
+  id: string;
+  label: string;
+  project_id: string;
+  project_name: string;
+  href: string;
+};
+
+export type CollaborationCandidate = {
+  viewer_id: string;
+  member_id: string;
+  member: { user_id: string; display_name: string };
+  score: number;
+  overlap: {
+    projects: {
+      id: string;
+      name: string;
+      status: TeamProjectStatus;
+      href: string;
+    }[];
+    topics: { label: string; mine: OverlapEvidence[]; theirs: OverlapEvidence[] }[];
+    papers: { title: string; mine: OverlapEvidence[]; theirs: OverlapEvidence[] }[];
+    methods: {
+      dimension: string;
+      term: string;
+      mine: OverlapEvidence[];
+      theirs: OverlapEvidence[];
+    }[];
+    dimensions: string[];
+  };
+  reason: string;
+  privacy_note: string;
+};
+
+export type CollaborationRecommendations = {
+  workspace_id: string;
+  viewer: { user_id: string; display_name: string };
+  generated_at: string;
+  status: "ok" | "empty";
+  reason: "no_members" | "no_overlap" | null;
+  items: CollaborationCandidate[];
+  limit: number;
+  truncated: boolean;
+  signals_truncated: boolean;
+  privacy: {
+    scope: "workspace_shared";
+    uses: string[];
+    excludes: string[];
+    note: string;
+  };
 };

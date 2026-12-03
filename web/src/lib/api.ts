@@ -43,6 +43,7 @@ const MESSAGES: Record<string, string> = {
   asr_fallback_unavailable: "此浏览器不支持语音识别回退，请直接输入文字。",
   invalid_report_period: "请选择 1970 至 2099 年间的 1 至 7 个连续自然日",
   invalid_report_date: "请选择 1970 至 2099 年间的 UTC 日期",
+  invalid_report_window: "请选择 1970 至 2099 年间、最多 32 个连续自然日的日期窗口",
   invalid_time_range: "时间范围无效：结束时间不能早于开始时间，且必须带 UTC 时区",
   time_range_too_large: "时间范围不能超过 366 天",
   invalid_cursor: "分页游标无效，请刷新后重试",
