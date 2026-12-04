@@ -42,6 +42,20 @@
 .question { border-left: 3px solid #6ee7d2; }
 .hypothesis { border-left: 3px solid #f0a6ca; }
 .technique { border-left: 3px solid #a0a8b8; }
+.draft { border-left: 3px solid #c9a3ff; }
+
+.searchRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.6rem;
+  align-items: center;
+  font-size: 0.8rem;
+}
+
+.searchRow input {
+  flex: 1 1 16rem;
+  min-width: 12rem;
+}
 
 .legend {
   display: flex;

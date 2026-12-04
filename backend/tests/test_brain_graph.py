@@ -1,27 +1,55 @@
-"""BRAIN-01/03/04: deterministic project graph from stored objects and references."""
+"""BRAIN-01/02/03/04/08: deterministic graph from stored objects and references."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 
+from researchos import graph_retrieval
 from researchos.api import brain_graph
-from researchos.db import get_engine
+from researchos.db import get_engine, session_factory
+from researchos.models import Paper, PaperVersion
 from tests.conftest import Account, add_member, sign_up
 from tests.pdf_samples import text_pdf
+from tests.test_ask import parsed_paper
 
 GRAPH_PATH = "/api/v1/projects/{project_id}/brain-graph"
+SEARCH_PATH = "/api/v1/projects/{project_id}/brain-graph/search"
+RELATIONS_PATH = "/api/v1/projects/{project_id}/brain-graph/relations"
 ALLOWED_RELATIONS = {
     "支持", "反驳", "改进", "派生", "验证", "复用", "对比", "冲突", "依赖",
 }
 ALLOWED_TYPES = {
     "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
-    "question", "hypothesis", "technique",
+    "question", "hypothesis", "technique", "draft",
 }
 
 
 def graph(account: Account, project_id: str, **params):
     return account.client.get(GRAPH_PATH.format(project_id=project_id), params=params)
+
+
+def search(account: Account, project_id: str, q: str | None = None, **params):
+    values = dict(params)
+    if q is not None:
+        values["q"] = q
+    return account.client.get(SEARCH_PATH.format(project_id=project_id), params=values)
+
+
+def save_manuscript(owner: Account, project_id: str, question_id: str, **body):
+    payload = {
+        "title": "Treatment manuscript",
+        "outline": "Treatment outline",
+        "draft": "We study the treatment.",
+        "expected_version": 0,
+        "citations": [],
+        **body,
+    }
+    return owner.client.put(
+        f"/api/v1/projects/{project_id}/research-questions/{question_id}/manuscript",
+        json=payload,
+    )
 
 
 def seeded(owner: Account, project_id: str) -> dict[str, str]:
@@ -137,7 +165,7 @@ def test_entities_edges_provenance_and_table_use_only_stored_objects(owner, outs
     assert body["expansion"] is None
     assert [item["type"] for item in body["node_types"]] == [
         "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
-        "question", "hypothesis", "technique",
+        "question", "hypothesis", "technique", "draft",
     ]
     assert {item["relation"] for item in body["relation_types"]} == ALLOWED_RELATIONS
     assert {node["type"] for node in body["nodes"]} <= ALLOWED_TYPES
@@ -342,3 +370,246 @@ def test_empty_archived_utc_and_deterministic_order(owner, outsider):
     assert owner.client.post(
         GRAPH_PATH.format(project_id=project_id)
     ).status_code == 405
+
+
+# --- BRAIN-02: manuscript drafts and explicit experiment references ---------------------------
+
+
+def test_draft_nodes_use_latest_manuscript_and_only_stored_citations(owner):
+    project_id = owner.new_project()["id"]
+    paper, blocks = parsed_paper(owner, project_id, "draft evidence")
+    question = owner.client.post(
+        f"/api/v1/projects/{project_id}/research-questions",
+        json={"question": "Does the treatment work?", "scope": "One benchmark"},
+    ).json()
+    saved = save_manuscript(
+        owner,
+        project_id,
+        question["id"],
+        draft="Prior work [[cite:smith]].",
+        citations=[{"key": "smith", "block_id": blocks[0]["id"]}],
+    )
+    assert saved.status_code == 200, saved.text
+    manuscript = saved.json()
+    body = graph(owner, project_id).json()
+
+    draft_id = f"draft:{manuscript['manuscript_id']}"
+    draft = next(node for node in body["nodes"] if node["id"] == draft_id)
+    assert draft["type"] == "draft" and draft["type_label"] == "草稿"
+    assert draft["title"].startswith("Treatment manuscript")
+    assert "草稿 v1" in draft["title"]
+    assert any(
+        item["object_type"] == "manuscript_version"
+        and item["object_id"] == manuscript["id"]
+        and item["field"] == "content"
+        for item in draft["provenance"]
+    )
+    edges = {(edge["source"], edge["target"], edge["relation"]) for edge in body["edges"]}
+    assert (draft_id, f"question:{question['id']}", "派生") in edges
+    assert (draft_id, f"paper:{paper}", "依赖") in edges
+    assert body["coverage"]["source_objects"]["manuscripts"] == 1
+
+    # A stored reference to a paper that no longer exists is counted, never drawn.
+    dangling = str(uuid.uuid4())
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE manuscript_versions SET content = jsonb_set("
+                "content, '{references}', CAST(:value AS jsonb)) WHERE manuscript_id = :id"
+            ),
+            {
+                "value": json.dumps([{"paper_id": dangling}]),
+                "id": manuscript["manuscript_id"],
+            },
+        )
+    after = graph(owner, project_id).json()
+    assert after["coverage"]["dropped_by_reason"]["missing_target"] >= 1
+    assert f"paper:{dangling}" not in {node["id"] for node in after["nodes"]}
+
+
+def test_experiment_explicit_record_refs_draw_only_resolvable_edges(owner):
+    project_id = owner.new_project()["id"]
+    ids = seeded(owner, project_id)
+    extra = {
+        "hypothesis_id": ids["hypothesis"],
+        "question_id": ids["question"],
+        "plan_id": str(uuid.uuid4()),
+    }
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE experiment_runs SET record = record || CAST(:extra AS jsonb) "
+                "WHERE id = :id"
+            ),
+            {"extra": json.dumps(extra), "id": ids["run"]},
+        )
+    body = graph(owner, project_id).json()
+    edges = {
+        (edge["source"], edge["target"], edge["relation"], edge["provenance"][0]["field"])
+        for edge in body["edges"]
+    }
+    assert (
+        f"experiment:{ids['run']}",
+        f"hypothesis:{ids['hypothesis']}",
+        "验证",
+        "record.hypothesis_id",
+    ) in edges
+    assert (
+        f"experiment:{ids['run']}",
+        f"question:{ids['question']}",
+        "依赖",
+        "record.question_id",
+    ) in edges
+    assert body["coverage"]["dropped_by_reason"]["missing_target"] >= 1
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE experiment_runs SET record = record || "
+                "CAST(:extra AS jsonb) WHERE id = :id"
+            ),
+            {"extra": json.dumps({"hypothesis_id": "not-a-uuid"}), "id": ids["run"]},
+        )
+    invalid = graph(owner, project_id).json()
+    assert invalid["coverage"]["dropped_by_reason"]["invalid_reference"] >= 1
+
+
+# --- BRAIN-04: bounded graph search ----------------------------------------------------------
+
+
+def test_search_is_bounded_case_insensitive_and_permission_scoped(
+    owner, outsider, monkeypatch
+):
+    project_id = owner.new_project()["id"]
+    ids = seeded(owner, project_id)
+    viewer = add_member(owner, "viewer")
+
+    upper = search(viewer, project_id, "WEEKLY")
+    assert upper.status_code == 200, upper.text
+    assert upper.headers["cache-control"] == "private, no-store"
+    body = upper.json()
+    assert {node["id"] for node in body["nodes"]} == {f"meeting:{ids['meeting']}"}
+    assert body["empty"] is False
+    assert body["counts"]["nodes"] == 1
+    assert body["table"] and body["table"][0]["node_id"] == f"meeting:{ids['meeting']}"
+    assert body["coverage"]["source_objects"]["meetings"] == 1
+    for node in body["nodes"]:
+        assert node["provenance"] and node["link"].startswith(f"/projects/{project_id}")
+
+    detail = search(viewer, project_id, "measured").json()
+    assert f"experiment:{ids['run']}" in {node["id"] for node in detail["nodes"]}
+
+    assert search(viewer, project_id).status_code == 422
+    assert search(viewer, project_id, "").status_code == 422
+    assert search(viewer, project_id, "   ").status_code == 422
+    assert search(outsider, project_id, "weekly").status_code == 404
+
+    monkeypatch.setattr(brain_graph, "SEARCH_NODE_CAP", 1)
+    bounded = search(viewer, project_id, "a").json()
+    assert len(bounded["nodes"]) == 1
+    assert bounded["coverage"]["truncated"] is True
+    assert bounded["coverage"]["node_cap"] == 1
+
+
+def test_search_keeps_only_edges_between_matching_nodes(owner):
+    project_id = owner.new_project()["id"]
+    question = owner.client.post(
+        f"/api/v1/projects/{project_id}/research-questions",
+        json={"question": "Does the treatment change the score?", "scope": "Treatment scope"},
+    ).json()
+    saved = save_manuscript(owner, project_id, question["id"])
+    assert saved.status_code == 200, saved.text
+
+    body = search(owner, project_id, "TREATMENT").json()
+    matched = {node["id"] for node in body["nodes"]}
+    assert f"question:{question['id']}" in matched
+    assert f"draft:{saved.json()['manuscript_id']}" in matched
+    assert body["edges"]
+    assert all(edge["source"] in matched and edge["target"] in matched for edge in body["edges"])
+    assert any(edge["relation"] == "派生" for edge in body["edges"])
+
+
+# --- BRAIN-08: graph-relation retrieval ------------------------------------------------------
+
+
+def test_graph_retrieval_ranks_method_linked_blocks_deterministically(owner):
+    project_id = owner.new_project()["id"]
+    first, _first_blocks = parsed_paper(owner, project_id, "shared baseline alpha")
+    second, _second_blocks = parsed_paper(owner, project_id, "shared baseline beta")
+    third, _third_blocks = parsed_paper(owner, project_id, "unrelated gamma")
+    for paper in (first, third):
+        cell = owner.client.put(
+            f"/api/v1/projects/{project_id}/literature-matrix/{paper}/method",
+            json={"text": "Shared baseline approach", "expected_version": 0},
+        )
+        assert cell.status_code == 200, cell.text
+
+    with session_factory()() as db:
+        usable = list(
+            db.execute(
+                select(Paper, PaperVersion)
+                .join(PaperVersion, PaperVersion.id == Paper.current_version_id)
+                .where(
+                    Paper.project_id == uuid.UUID(project_id),
+                    PaperVersion.current_parse_job_id.is_not(None),
+                )
+                .order_by(Paper.created_at, Paper.id)
+            ).all()
+        )
+        first_hits = graph_retrieval.rank_blocks(
+            db, uuid.UUID(project_id), usable, "shared baseline", budget=10000
+        )
+        second_hits = graph_retrieval.rank_blocks(
+            db, uuid.UUID(project_id), usable, "shared baseline", budget=10000
+        )
+
+    assert first_hits
+    assert [(hit.block.id, hit.score, hit.reason) for hit in first_hits] == [
+        (hit.block.id, hit.score, hit.reason) for hit in second_hits
+    ]
+    paper_by_version = {version.id: paper for paper, version in usable}
+    top = first_hits[0]
+    assert paper_by_version[top.block.paper_version_id].id == uuid.UUID(first)
+    assert "text" in top.reason and "method" in top.reason
+    assert top.similarity == top.score
+    # The third paper has no literal term but its stored method cell matches: the graph
+    # relation alone selects blocks and names that relation as the reason.
+    relation_only = [
+        hit
+        for hit in first_hits
+        if paper_by_version[hit.block.paper_version_id].id == uuid.UUID(third)
+    ]
+    assert relation_only and all(
+        "text" not in hit.reason and "method" in hit.reason for hit in relation_only
+    )
+    assert second  # the second parsed paper is a real comparable candidate
+
+
+def test_graph_relations_endpoint_returns_stored_evidence(owner, outsider):
+    project_id = owner.new_project()["id"]
+    paper, _blocks = parsed_paper(owner, project_id, "evidence block")
+    cell = owner.client.put(
+        f"/api/v1/projects/{project_id}/literature-matrix/{paper}/method",
+        json={"text": "Evidence method", "expected_version": 0},
+    )
+    assert cell.status_code == 200, cell.text
+    viewer = add_member(owner, "viewer")
+
+    response = viewer.client.get(
+        RELATIONS_PATH.format(project_id=project_id), params={"q": "evidence"}
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    body = response.json()
+    assert body["hits"] and body["counts"]["hits"] == len(body["hits"])
+    hit = body["hits"][0]
+    assert hit["paper_id"] == paper
+    assert "text" in hit["reason"]
+    assert 0 <= hit["start"] < hit["end"] <= len(hit["text"])
+    assert body["counts"]["papers"] == 1
+    assert outsider.client.get(
+        RELATIONS_PATH.format(project_id=project_id), params={"q": "evidence"}
+    ).status_code == 404
+    assert viewer.client.get(
+        RELATIONS_PATH.format(project_id=project_id), params={"q": "   "}
+    ).status_code == 422

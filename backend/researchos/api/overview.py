@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, nulls_last, select
 from sqlalchemy.orm import Session, aliased
 
-from researchos import reading, task_dependencies, writing_progress
+from researchos import collaboration, reading, task_dependencies, writing_progress
 from researchos.api.tasks import overdue_condition
 from researchos.db import get_db
 from researchos.meeting_occurrences import next_workspace_meeting
@@ -38,6 +38,7 @@ from researchos.schemas import (
     OverviewProjectProgress,
     OverviewSubmission,
     OverviewTask,
+    OverviewTopicCoverage,
     OverviewTotals,
     OverviewWritingProgress,
     ReadingCoverage,
@@ -105,6 +106,13 @@ def overview(
         ).all()
     )
     reading_coverage = reading.coverage_by_project(db, workspace_id, user.id)
+    read_versions = reading.read_versions(db, workspace_id, user.id)
+    topic_rows = db.execute(
+        select(Paper.project_id, Paper.title, Paper.abstract, Paper.current_version_id).where(
+            Paper.workspace_id == workspace_id
+        )
+    ).all()
+    reading_topics = _reading_topics(topic_rows, read_versions)
     no_current_pdf = ReadingCoverage(current_versions=0, read_versions=0)
     writing = writing_progress.by_project(db, workspace_id)
     no_manuscripts = OverviewWritingProgress()
@@ -195,6 +203,7 @@ def overview(
                 tasks=counts,
                 progress=progress,
                 reading_coverage=reading_coverage.get(project.id, no_current_pdf),
+                reading_topics=reading_topics.get(project.id, []),
                 writing_progress=writing.get(project.id, no_manuscripts),
                 last_activity_at=last_seen.get(project.id),
             )
@@ -281,6 +290,36 @@ def overview(
         my_tasks=OverviewMyTasks(total=my_total, items=my_items),
         recent_events=recent,
     )
+
+
+TOPIC_LIMIT = 8
+TOPIC_TERMS_PER_PAPER = 12
+
+
+def _reading_topics(rows, read_versions: set[uuid.UUID]) -> dict[uuid.UUID, list[OverviewTopicCoverage]]:
+    """Group papers by deterministic title/abstract terms and count the viewer's reads.
+
+    This is a keyword view, not a subject taxonomy: only terms from visible paper metadata are
+    used, never note bodies or model inference. A term is counted once per paper.
+    """
+    counts: dict[uuid.UUID, dict[str, list[int]]] = defaultdict(dict)
+    for project_id, title, abstract, version_id in rows:
+        text = f"{title or ''} {abstract or ''}".strip()
+        if not text:
+            continue
+        for term in set(collaboration.terms(text, limit=TOPIC_TERMS_PER_PAPER)):
+            item = counts[project_id].setdefault(term, [0, 0])
+            item[0] += 1
+            if version_id is not None and version_id in read_versions:
+                item[1] += 1
+    result: dict[uuid.UUID, list[OverviewTopicCoverage]] = {}
+    for project_id, terms in counts.items():
+        ordered = sorted(terms.items(), key=lambda item: (-item[1][1], -item[1][0], item[0]))
+        result[project_id] = [
+            OverviewTopicCoverage(term=term, papers=papers, read_papers=read)
+            for term, (papers, read) in ordered[:TOPIC_LIMIT]
+        ]
+    return result
 
 
 def _milestone_progress(

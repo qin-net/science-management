@@ -688,6 +688,9 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
         : Promise.resolve({ items: [], total: 0, offset: 0, limit: 0, parsed: false }),
     parseKey,
   );
+  const pageHasText = (blocks.data?.items ?? []).some(
+    (block) => block.page_no === page && block.text.trim() !== "",
+  );
   const activeRange = range?.every(({ block }) => blocks.data?.items.some(({ id }) => id === block.id))
     ? range : null;
   const firstRange = activeRange?.[0];
@@ -911,6 +914,9 @@ function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
                 annotationBoxes={annotationBoxes}
                 pendingBoxes={pendingBoxes}
                 geometry={blocks.data?.parsed ? pageGeometry : []}
+                projectId={projectId}
+                paperId={paperId}
+                pageHasText={pageHasText}
                 onSelectRange={selectPdfRange}
                 onSelectionStart={() => {
                   setRange(null);

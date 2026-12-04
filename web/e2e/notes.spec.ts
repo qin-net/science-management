@@ -113,11 +113,16 @@ test("READ-08: Markdown tools preview and persist reader notes while legacy text
 
   await panel.getByLabel("笔记格式").selectOption("markdown");
   await composer.fill("需要复核");
-  await composer.evaluate((textarea: HTMLTextAreaElement) => {
-    textarea.setSelectionRange(0, textarea.value.length);
+  // The Markdown editor is a contentEditable surface, so select its contents with a Range.
+  await composer.evaluate((editor: HTMLElement) => {
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
   });
   await panel.getByRole("button", { name: "加粗" }).click();
-  await expect(composer).toHaveValue("**需要复核**");
+  await expect(composer.locator("b, strong")).toHaveText("需要复核");
 
   const markup = "<img src=ignored alt=外部图片>";
   const link = "[链接](javascript:note-placeholder)";

@@ -17,6 +17,7 @@ def record(
     project_id: uuid.UUID | None,
     actor_id: uuid.UUID | None,
     payload: dict | None = None,
+    snapshot: dict | None = None,
 ) -> ResearchEvent:
     event = ResearchEvent(
         event_type=event_type,
@@ -26,6 +27,7 @@ def record(
         project_id=project_id,
         actor_id=actor_id,
         payload=payload or {},
+        snapshot=snapshot,
     )
     db.add(event)
     return event

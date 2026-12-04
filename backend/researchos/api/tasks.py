@@ -56,6 +56,18 @@ def _event_payload(task: Task) -> dict:
     return {"status": task.status, "paper_id": str(task.paper_id) if task.paper_id else None}
 
 
+def _snapshot(task: Task) -> dict:
+    """State recorded for the time machine; it is never part of the activity feed."""
+    return {
+        "title": task.title,
+        "status": task.status,
+        "priority": task.priority,
+        "due_date": task.due_date.isoformat() if task.due_date else None,
+        "assignee_id": str(task.assignee_id) if task.assignee_id else None,
+        "version": task.version,
+    }
+
+
 def _render(
     db: Session, tasks: list[Task], user: User, project: Project, role: str
 ) -> list[TaskOut]:
@@ -289,6 +301,7 @@ def create_task(
         project_id=project.id,
         actor_id=user.id,
         payload=_event_payload(task),
+        snapshot=_snapshot(task),
     )
     db.commit()
     db.refresh(task)
@@ -392,6 +405,7 @@ def update_task(
         project_id=project.id,
         actor_id=user.id,
         payload=body,
+        snapshot=_snapshot(task),
     )
     db.commit()
     db.refresh(task)
@@ -419,6 +433,7 @@ def delete_task(
         project_id=project.id,
         actor_id=user.id,
         payload=_event_payload(task),
+        snapshot=_snapshot(task),
     )
     task_dependencies.update_dependents_for_removal(db, task)
     db.delete(task)

@@ -39,6 +39,17 @@ def _event_payload(note: Note) -> dict:
     return {"kind": _kind(note), "paper_id": str(note.paper_id) if note.paper_id else None}
 
 
+def _snapshot(note: Note) -> dict:
+    """Project-visible note state for the time machine, never the activity payload."""
+    return {
+        "body": note.body,
+        "body_format": note.body_format,
+        "version": note.version,
+        "paper_id": str(note.paper_id) if note.paper_id else None,
+        "anchor": note.anchor,
+    }
+
+
 def _match_block(matches: list[PaperBlock], snapshot: dict) -> PaperBlock | None:
     if not snapshot.get("range"):
         return min(matches, key=lambda block: block.seq, default=None)
@@ -401,6 +412,7 @@ def create_note(
         project_id=project.id,
         actor_id=user.id,
         payload=_event_payload(note),
+        snapshot=_snapshot(note),
     )
     db.commit()
     db.refresh(note)
@@ -443,6 +455,7 @@ def update_note(
         project_id=project.id,
         actor_id=user.id,
         payload=_event_payload(note),
+        snapshot=_snapshot(note),
     )
     db.commit()
     db.refresh(note)
@@ -471,6 +484,7 @@ def delete_note(
         project_id=project.id,
         actor_id=user.id,
         payload=_event_payload(note),
+        snapshot=_snapshot(note),
     )
     db.delete(note)
     db.commit()

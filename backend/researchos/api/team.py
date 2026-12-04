@@ -16,13 +16,14 @@ from pydantic import BaseModel
 from sqlalchemy import Uuid, and_, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session
 
-from researchos import collaboration
+from researchos import collaboration, team_roles
 from researchos.db import get_db
 from researchos.errors import ApiError
 from researchos.models import (
     Decision,
     DeliveryArchive,
     ExperimentArtifact,
+    ExperimentFlowRun,
     ExperimentInputVersion,
     ExperimentRun,
     GlossaryTerm,
@@ -35,6 +36,7 @@ from researchos.models import (
     LiteratureMatrixCell,
     MilestoneVersion,
     Note,
+    OPEN_TASK_STATUSES,
     Paper,
     PaperVersion,
     Project,
@@ -45,6 +47,7 @@ from researchos.models import (
     Task,
     User,
     WeeklyReportVersion,
+    Workspace,
     WorkspaceMember,
 )
 from researchos.security import current_user, require_workspace
@@ -1108,6 +1111,333 @@ def team_daily_report(
         by_member=by_member,
         by_project=by_project,
         privacy_note=REPORT_PRIVACY,
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# TEAM-01: dedicated lab view
+# ---------------------------------------------------------------------------------------------
+
+LAB_PRIVACY = (
+    "只聚合本工作区内的成员、项目、共享资源与最近活动；项目归档后仍然可见但为只读。"
+    "不读取笔记正文、私人记忆或其他工作区，也不调用模型。"
+)
+LAB_PROJECT_ITEM_LIMIT = 50
+LAB_MEMBER_SCAN_LIMIT = 500
+DEFAULT_LAB_ACTIVITY = 20
+MAX_LAB_ACTIVITY = 50
+LAB_OPEN_EXPERIMENT_STATUSES = ("queued", "running")
+
+
+class LabWorkspace(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class LabMember(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    email: str
+    role: str
+    research_role: str
+    capabilities: list[str]
+    expires_at: datetime | None
+    expired: bool
+    is_active: bool
+    open_tasks: int
+    open_experiments: int
+
+
+class LabSummary(BaseModel):
+    members: int
+    active_members: int
+    external_members: int
+    expired_members: int
+    projects: int
+    active_projects: int
+    archived_projects: int
+    open_tasks: int
+    open_experiments: int
+
+
+class LabProjectItem(BaseModel):
+    id: uuid.UUID
+    name: str
+    status: TeamStatus
+    updated_at: datetime
+    read_only: bool
+    href: str
+
+
+class LabProjects(BaseModel):
+    total: int
+    active: int
+    archived: int
+    items: list[LabProjectItem]
+    truncated: bool
+
+
+class LabSharedResources(BaseModel):
+    papers: int
+    datasets: int
+    environments: int
+    artifacts: int
+    manuscripts: int
+    meetings: int
+
+
+class LabActivityItem(BaseModel):
+    event_id: uuid.UUID
+    event_type: str
+    label: str
+    title: str | None
+    project_id: uuid.UUID
+    project_name: str
+    project_status: TeamStatus
+    actor_id: uuid.UUID | None
+    actor_name: str
+    object_type: str
+    object_id: uuid.UUID
+    href: str
+    created_at: datetime
+
+
+class LabViewOut(BaseModel):
+    workspace: LabWorkspace
+    generated_at: datetime
+    summary: LabSummary
+    members: list[LabMember]
+    members_truncated: bool
+    projects: LabProjects
+    shared_resources: LabSharedResources
+    recent_activity: list[LabActivityItem]
+    recent_activity_limit: int
+    recent_activity_truncated: bool
+    privacy_note: str
+
+
+def _lab_shared_resources(
+    db: Session, project_ids: set[uuid.UUID]
+) -> LabSharedResources:
+    empty = LabSharedResources(
+        papers=0, datasets=0, environments=0, artifacts=0, manuscripts=0, meetings=0
+    )
+    if not project_ids:
+        return empty
+    papers = (
+        db.scalar(
+            select(func.count()).select_from(Paper).where(Paper.project_id.in_(project_ids))
+        )
+        or 0
+    )
+    datasets = environments = 0
+    for kind, count in db.execute(
+        select(ExperimentInputVersion.kind, func.count())
+        .where(ExperimentInputVersion.project_id.in_(project_ids))
+        .group_by(ExperimentInputVersion.kind)
+    ).all():
+        if kind == "dataset":
+            datasets = count
+        else:
+            environments = count
+    artifacts = (
+        db.scalar(
+            select(func.count())
+            .select_from(ExperimentArtifact)
+            .join(ExperimentRun, ExperimentRun.id == ExperimentArtifact.run_id)
+            .where(ExperimentRun.project_id.in_(project_ids))
+        )
+        or 0
+    )
+    manuscripts = (
+        db.scalar(
+            select(func.count())
+            .select_from(Manuscript)
+            .join(ResearchQuestion, ResearchQuestion.id == Manuscript.question_id)
+            .where(ResearchQuestion.project_id.in_(project_ids))
+        )
+        or 0
+    )
+    meetings = (
+        db.scalar(
+            select(func.count()).select_from(Meeting).where(Meeting.project_id.in_(project_ids))
+        )
+        or 0
+    )
+    return LabSharedResources(
+        papers=papers,
+        datasets=datasets,
+        environments=environments,
+        artifacts=artifacts,
+        manuscripts=manuscripts,
+        meetings=meetings,
+    )
+
+
+def _lab_member_load(
+    db: Session, active_project_ids: set[uuid.UUID]
+) -> tuple[dict[uuid.UUID, int], dict[uuid.UUID, int]]:
+    """Open work per member from stored rows, not from estimates.
+
+    Tasks use the documented open statuses. ExperimentRun is a terminal record and has no
+    open state, so "open experiment" means an ExperimentFlowRun still queued or running.
+    Archived projects are excluded: they are read-only and cannot add new open work.
+    """
+    if not active_project_ids:
+        return {}, {}
+    tasks = dict(
+        db.execute(
+            select(Task.assignee_id, func.count())
+            .where(
+                Task.project_id.in_(active_project_ids),
+                Task.assignee_id.is_not(None),
+                Task.status.in_(OPEN_TASK_STATUSES),
+            )
+            .group_by(Task.assignee_id)
+        ).all()
+    )
+    experiments = dict(
+        db.execute(
+            select(ExperimentFlowRun.created_by, func.count())
+            .where(
+                ExperimentFlowRun.project_id.in_(active_project_ids),
+                ExperimentFlowRun.status.in_(LAB_OPEN_EXPERIMENT_STATUSES),
+            )
+            .group_by(ExperimentFlowRun.created_by)
+        ).all()
+    )
+    return tasks, experiments
+
+
+@router.get("/{workspace_id}/lab-view", response_model=LabViewOut)
+def lab_view(
+    workspace_id: uuid.UUID,
+    response: Response,
+    recent_limit: int = Query(DEFAULT_LAB_ACTIVITY, ge=1, le=MAX_LAB_ACTIVITY),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> LabViewOut:
+    require_workspace(db, user, workspace_id)
+    response.headers["Cache-Control"] = PRIVATE
+    workspace = db.get(Workspace, workspace_id)
+    assert workspace is not None  # require_workspace already proved it exists
+    now = datetime.now(UTC)
+
+    member_rows = list(
+        db.execute(
+            select(WorkspaceMember, User)
+            .join(User, User.id == WorkspaceMember.user_id)
+            .where(WorkspaceMember.workspace_id == workspace_id)
+            .order_by(func.lower(User.display_name), User.id)
+            .limit(LAB_MEMBER_SCAN_LIMIT + 1)
+        ).all()
+    )
+    members_truncated = len(member_rows) > LAB_MEMBER_SCAN_LIMIT
+    member_rows = member_rows[:LAB_MEMBER_SCAN_LIMIT]
+    member_rows.sort(key=lambda row: (row[1].display_name.casefold(), str(row[1].id)))
+
+    counts, projects, scan_truncated = _project_scope(db, workspace_id, "all")
+    project_ids = {project.id for project in projects}
+    active_project_ids = {project.id for project in projects if project.status == "active"}
+    project_map = {project.id: project for project in projects}
+    task_load, experiment_load = _lab_member_load(db, active_project_ids)
+
+    members = [
+        LabMember(
+            user_id=member_user.id,
+            display_name=member_user.display_name,
+            email=member_user.email,
+            role=member.role,
+            research_role=member.research_role,
+            capabilities=team_roles.ordered(member.capabilities),
+            expires_at=_utc(member.expires_at) if member.expires_at else None,
+            expired=team_roles.is_expired(member, now),
+            is_active=member_user.is_active,
+            open_tasks=task_load.get(member_user.id, 0),
+            open_experiments=experiment_load.get(member_user.id, 0),
+        )
+        for member, member_user in member_rows
+    ]
+    active_members = [item for item in members if not item.expired]
+    external_members = [item for item in active_members if item.research_role == "external"]
+
+    project_items = [
+        LabProjectItem(
+            id=project.id,
+            name=project.name,
+            status=project.status,
+            updated_at=_utc(project.updated_at),
+            read_only=project.status == "archived",
+            href=f"/projects/{project.id}",
+        )
+        for project in projects[:LAB_PROJECT_ITEM_LIMIT]
+    ]
+
+    activity_rows = db.execute(
+        select(ResearchEvent, User.display_name, Project.name, Project.status)
+        .join(Project, Project.id == ResearchEvent.project_id)
+        .outerjoin(User, User.id == ResearchEvent.actor_id)
+        .where(
+            ResearchEvent.workspace_id == workspace_id,
+            ResearchEvent.object_type.in_(SHARED_OBJECT_TYPES),
+        )
+        .order_by(ResearchEvent.created_at.desc(), ResearchEvent.id.desc())
+        .limit(recent_limit + 1)
+    ).all()
+    activity_truncated = len(activity_rows) > recent_limit
+    activity_rows = activity_rows[:recent_limit]
+    titles = _titles(
+        db,
+        workspace_id,
+        {(event.object_type, event.object_id) for event, _actor, _name, _status in activity_rows},
+    )
+    recent_activity = [
+        LabActivityItem(
+            event_id=event.id,
+            event_type=event.event_type,
+            label=_event_label(event.event_type),
+            title=titles.get((event.object_type, event.object_id)),
+            project_id=event.project_id,
+            project_name=project_name,
+            project_status=project_status,
+            actor_id=event.actor_id,
+            actor_name=actor_name or "未知成员",
+            object_type=event.object_type,
+            object_id=event.object_id,
+            href=_object_href(event.project_id, event.object_type, event.object_id),
+            created_at=_utc(event.created_at),
+        )
+        for event, actor_name, project_name, project_status in activity_rows
+    ]
+
+    return LabViewOut(
+        workspace=LabWorkspace(id=workspace.id, name=workspace.name),
+        generated_at=now,
+        summary=LabSummary(
+            members=len(members),
+            active_members=len(active_members),
+            external_members=len(external_members),
+            expired_members=len(members) - len(active_members),
+            projects=sum(counts.values()),
+            active_projects=counts.get("active", 0),
+            archived_projects=counts.get("archived", 0),
+            open_tasks=sum(task_load.values()),
+            open_experiments=sum(experiment_load.values()),
+        ),
+        members=members,
+        members_truncated=members_truncated,
+        projects=LabProjects(
+            total=sum(counts.values()),
+            active=counts.get("active", 0),
+            archived=counts.get("archived", 0),
+            items=project_items,
+            truncated=scan_truncated or len(projects) > LAB_PROJECT_ITEM_LIMIT,
+        ),
+        shared_resources=_lab_shared_resources(db, project_ids),
+        recent_activity=recent_activity,
+        recent_activity_limit=recent_limit,
+        recent_activity_truncated=activity_truncated,
+        privacy_note=LAB_PRIVACY,
     )
 
 

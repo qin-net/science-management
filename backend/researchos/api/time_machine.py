@@ -69,6 +69,7 @@ LABELS = {
     "task.updated": "修改任务",
     "task.deleted": "删除任务",
     "meeting.created": "新建组会",
+    "meeting.imported": "导入组会",
     "meeting.updated": "修改组会",
     "meeting.deleted": "删除组会",
     "milestone.created": "新建里程碑",
@@ -87,7 +88,24 @@ LABELS = {
     "reader.mark_removed": "取消已读",
 }
 
-SNAPSHOT_TYPES = ("paper", "paper_version", "milestone", "manuscript", "manuscript_version")
+SNAPSHOT_TYPES = (
+    "paper",
+    "paper_version",
+    "milestone",
+    "manuscript",
+    "manuscript_version",
+    "task",
+    "note",
+    "meeting",
+    "submission",
+)
+EVENT_SNAPSHOT_TYPES = ("task", "note", "meeting", "submission")
+SNAPSHOT_LABELS = {
+    "task": "任务当时状态",
+    "note": "笔记当时版本",
+    "meeting": "组会当时版本",
+    "submission": "投稿目标当时版本",
+}
 
 
 def _label(event_type: str) -> str:
@@ -503,6 +521,75 @@ def _manuscript_snapshot(
     ], []
 
 
+def _event_snapshot(
+    db: Session,
+    workspace_id: uuid.UUID,
+    object_type: str,
+    object_id: uuid.UUID,
+    as_of: datetime,
+    event: ResearchEvent | None,
+    *,
+    strict: bool,
+) -> tuple[list[SnapshotVersion], list[SnapshotUnavailable]]:
+    """Return the state recorded on the event, or the latest one before the instant.
+
+    The snapshot column is intentionally separate from the public activity payload. Old events
+    written before this column existed have no snapshot and stay explicitly unavailable.
+    """
+    row = event
+    if row is None:
+        row = db.scalar(
+            select(ResearchEvent)
+            .where(
+                ResearchEvent.workspace_id == workspace_id,
+                ResearchEvent.object_type == object_type,
+                ResearchEvent.object_id == object_id,
+                ResearchEvent.created_at <= as_of,
+                ResearchEvent.snapshot.is_not(None),
+            )
+            .order_by(ResearchEvent.created_at.desc(), ResearchEvent.id.desc())
+            .limit(1)
+        )
+    if row is None or row.snapshot is None:
+        if not strict:
+            return [], [
+                _unavailable(
+                    object_type,
+                    object_id,
+                    "snapshot_not_recorded",
+                    "该对象在该事件之前没有记录状态快照",
+                )
+            ]
+        return [], [
+            _unavailable(
+                object_type,
+                object_id,
+                "snapshot_not_recorded",
+                "该事件没有记录对象状态快照",
+            )
+        ]
+    project = db.get(Project, row.project_id) if row.project_id else None
+    details = dict(row.snapshot)
+    version = details.get("version")
+    if not isinstance(version, int):
+        version = 1
+    return [
+        SnapshotVersion(
+            object_type=object_type,
+            object_id=object_id,
+            label=SNAPSHOT_LABELS.get(object_type, "事件当时状态"),
+            project_id=row.project_id,
+            project_name=project.name if project else None,
+            version=version,
+            version_key=row.id,
+            recorded_at=row.created_at.astimezone(UTC),
+            state=row.event_type.rsplit(".", 1)[-1],
+            details=details,
+            object_route=_route(row, paper_id=None),
+        )
+    ], []
+
+
 @router.get("/{workspace_id}/time-machine/snapshot", response_model=TimeMachineSnapshot)
 def snapshot(
     workspace_id: uuid.UUID,
@@ -564,6 +651,10 @@ def snapshot(
     elif target_type in ("manuscript", "manuscript_version"):
         items, missing = _manuscript_snapshot(
             db, workspace_id, target_type, target_id, as_of, strict=strict
+        )
+    elif target_type in EVENT_SNAPSHOT_TYPES:
+        items, missing = _event_snapshot(
+            db, workspace_id, target_type, target_id, as_of, event, strict=strict
         )
     else:
         items, missing = [], [

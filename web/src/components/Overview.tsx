@@ -91,6 +91,17 @@ export function ProjectCounts({
           ? ` · 最近活动 ${formatTime(project.last_activity_at)}`
           : " · 暂无活动"}
       </span>
+      {project.reading_topics && project.reading_topics.length > 0 && (
+        <span className="muted small" data-testid="project-reading-topics">
+          {" · "}方向覆盖：
+          {project.reading_topics.map((topic, index) => (
+            <span key={topic.term} data-testid="project-reading-topic">
+              {index > 0 ? "、" : ""}
+              {topic.term} {topic.read_papers}/{topic.papers}
+            </span>
+          ))}
+        </span>
+      )}
     </div>
   );
 }

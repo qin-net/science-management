@@ -16,7 +16,79 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sources"
-SOURCES = ("arxiv", "openalex", "crossref", "pubmed", "dblp", "semantic_scholar", "ieee", "acm")
+SOURCES = (
+    "arxiv",
+    "openalex",
+    "crossref",
+    "pubmed",
+    "dblp",
+    "semantic_scholar",
+    "ieee",
+    "acm",
+    "github",
+    "zenodo",
+    "conference",
+)
+# ExtRA-03 synthetic payloads. Shapes follow the real GitHub and Zenodo REST documents;
+# no HTML page is part of either source.
+GITHUB_SEARCH = b"""{
+  "total_count": 2,
+  "incomplete_results": false,
+  "items": [
+    {
+      "id": 101,
+      "name": "attention-is-all-you-need",
+      "full_name": "alice/attention-is-all-you-need",
+      "owner": {"login": "alice"},
+      "description": "Synthetic reference implementation.",
+      "html_url": "https://github.com/alice/attention-is-all-you-need",
+      "language": "Python",
+      "stargazers_count": 42,
+      "created_at": "2020-02-03T10:00:00Z"
+    },
+    {
+      "id": 102,
+      "name": "transformer-notes",
+      "full_name": "bob/transformer-notes",
+      "owner": {"login": "bob"},
+      "description": "Synthetic teaching notes.",
+      "html_url": "https://github.com/bob/transformer-notes",
+      "language": "Jupyter Notebook",
+      "stargazers_count": 7,
+      "created_at": "2022-06-07T10:00:00Z"
+    }
+  ]
+}"""
+ZENODO_SEARCH = b"""{
+  "hits": {
+    "total": 2,
+    "hits": [
+      {
+        "id": "900001",
+        "doi": "10.5281/zenodo.900001",
+        "metadata": {
+          "title": "Synthetic benchmark dataset",
+          "creators": [{"name": "Ada Lovelace"}, {"name": "Rui Chen"}],
+          "publication_date": "2021-05-06",
+          "description": "Synthetic dataset description.",
+          "resource_type": {"type": "dataset", "title": "Dataset"}
+        },
+        "links": {"self_html": "https://zenodo.org/records/900001"}
+      },
+      {
+        "id": "900002",
+        "metadata": {
+          "title": "Synthetic ablation data",
+          "creators": [{"name": "Grace Hopper"}],
+          "publication_date": "2023-01-02",
+          "description": "Another synthetic dataset.",
+          "resource_type": {"type": "dataset", "title": "Dataset"}
+        },
+        "links": {"self_html": "https://zenodo.org/records/900002"}
+      }
+    ]
+  }
+}"""
 
 ARXIV_HEAD = (
     '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom" '
@@ -143,6 +215,23 @@ def default_acm(seen: Seen) -> Reply:
     return _json_404("not found")
 
 
+def default_github(seen: Seen) -> Reply:
+    if seen.path == "/github/search/repositories":
+        return Reply(body=GITHUB_SEARCH, headers={"Content-Type": "application/json"})
+    return _json_404("not found")
+
+
+def default_zenodo(seen: Seen) -> Reply:
+    if seen.path == "/zenodo/api/records":
+        return Reply(body=ZENODO_SEARCH, headers={"Content-Type": "application/json"})
+    return _json_404("not found")
+
+
+def default_conference(seen: Seen) -> Reply:
+    # The conference view uses the OpenAlex endpoint, so this branch is normally unreachable.
+    return Reply(body=b'{"results": [], "meta": {"count": 0}}', headers={"Content-Type": "application/json"})
+
+
 Handler = Callable[[Seen], Reply]
 
 
@@ -157,6 +246,9 @@ class FakeUpstream:
             "semantic_scholar": default_semantic_scholar,
             "ieee": default_ieee,
             "acm": default_acm,
+            "github": default_github,
+            "zenodo": default_zenodo,
+            "conference": default_conference,
         }
         self.seen: dict[str, list[Seen]] = {name: [] for name in SOURCES}
         self.lock = threading.Lock()

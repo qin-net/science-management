@@ -32,6 +32,11 @@ LOCK_KEYS = {
     "ieee": 740_006,
     # The ACM view is Crossref metadata, so it shares Crossref's advisory lock.
     "acm": 740_002,
+    # EXTRA-03 sources have their own pacing state. The conference view is OpenAlex
+    # metadata, so it shares OpenAlex's lock rather than calling it in parallel.
+    "github": 740_007,
+    "zenodo": 740_008,
+    "conference": 740_001,
 }
 NAMES = {
     "arxiv": "arXiv",
@@ -42,7 +47,12 @@ NAMES = {
     "semantic_scholar": "Semantic Scholar",
     "ieee": "IEEE Xplore",
     "acm": "ACM Digital Library",
+    "github": "GitHub",
+    "zenodo": "Zenodo",
+    "conference": "会议论文（OpenAlex）",
 }
+# OpenAlex-backed source names share its quota accounting.
+OPENALEX_VIEWS = frozenset({"openalex", "conference"})
 OPENALEX_SPACING = 0.2
 DEFAULT_COOLDOWN = 60.0
 DEFAULT_CROSSREF_INTERVAL = 1.0
@@ -177,6 +187,13 @@ def _interval(settings: Settings, source: str, learned: float | None) -> float:
         return IEEE_INTERVAL
     if source == "acm":
         return learned or DEFAULT_CROSSREF_INTERVAL
+    if source == "github":
+        # Unauthenticated GitHub search allows 10 requests per minute.
+        return 6.0
+    if source == "zenodo":
+        return 1.0
+    if source == "conference":
+        return OPENALEX_SPACING
     return OPENALEX_SPACING
 
 
@@ -255,7 +272,7 @@ def _blocked(state, source: str, name: str) -> SourceOutcome | None:
             extra={"until": _iso(state.cooldown_until)},
         )
     if (
-        source == "openalex"
+        source in OPENALEX_VIEWS
         and state.quota_remaining_usd is not None
         and state.quota_reset_at
         and state.quota_reset_at > now
@@ -371,7 +388,7 @@ def _execute(
     except BadResponse as exc:
         _finish(conn, source, interval, extra_state)
         return SourceOutcome(source, "bad_response", message=f"{name} 的响应不可用：{exc}")
-    if source == "openalex":
+    if source in OPENALEX_VIEWS:
         extra_state.update(_openalex_quota(result.headers))
     _finish(conn, source, interval, extra_state)
     fetched_at = _cache_put(conn, key, source, records, total, ttl)
@@ -412,7 +429,7 @@ def _finish(conn: Connection, source: str, interval: float, learned: dict) -> No
 
 def _rate_limited(conn, source: str, name: str, interval: float, result) -> SourceOutcome:
     headers = result.headers
-    if source == "openalex":
+    if source in OPENALEX_VIEWS:
         remaining = _seconds(headers, "x-ratelimit-remaining")
         remaining_usd = _seconds(headers, "x-ratelimit-remaining-usd")
         cost = _seconds(headers, "x-ratelimit-cost-usd") or DEFAULT_SEARCH_COST_USD

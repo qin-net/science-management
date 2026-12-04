@@ -1,7 +1,7 @@
 import PptxGenJS from "pptxgenjs";
 import type { MeetingExperimentSnapshot } from "./meetingExperiments";
 import type { MeetingGanttArchiveSnapshot, MeetingGanttSnapshot } from "./meetingGanttSnapshot";
-import type { MeetingProjectDiagrams } from "./meetingProjectDiagrams";
+import type { MeetingPaperRelations, MeetingProjectDiagrams } from "./meetingProjectDiagrams";
 import { DEFAULT_MEETING_THEME, MEETING_THEMES, type MeetingThemeId } from "./meetingThemes";
 import { addDays, daysBetween, shortDate } from "./taskDates";
 import { STATUS_LABELS } from "./taskLabels";
@@ -308,10 +308,59 @@ function projectDiagramSlides(
   }
 }
 
+function paperRelationSlides(
+  pptx: PptxGenJS, slide: AddSlide, data: MeetingPaperRelations,
+  theme: (typeof MEETING_THEMES)[MeetingThemeId],
+) {
+  const rows = 6;
+  const rowY = (index: number) => 1.86 + index * 0.73;
+  const line = { color: theme.gantt.border, width: 1 };
+  const accent = theme.gantt.bars?.doing ?? STATUS_COLORS.doing;
+  const accentLine = { color: accent, width: 1.5 };
+  const text = { fontFace: theme.bodyFont, color: theme.body, lang: "zh-CN", margin: 0, fit: "shrink" as const };
+  const source = `项目 ${data.projectId} · ${data.readAt} 读取 · 关系来自项目文献矩阵的人工填写单元格`;
+  const summary = `读取 ${data.paperCount} 篇文献 · 绘制 ${data.edges.length}/${data.edgeCount} 条共享方法或数据集关系${
+    data.edges.length < data.edgeCount ? " · 范围已截取" : ""}`;
+  const footer = (item: ReturnType<AddSlide>) => item.addText(
+    summary, { ...text, x: 0.85, y: 6.58, w: 11.6, h: 0.24, color: theme.secondary, fontSize: 10 },
+  );
+  if (data.edges.length === 0) {
+    const empty = data.paperCount === 0 ? "当前项目还没有文献。" : "已读取的文献矩阵没有共享方法或数据集。";
+    const item = slide("论文关系图", `${empty}\n${summary}`);
+    item.addNotes(`${source}\n${summary}`);
+    return;
+  }
+  for (let offset = 0; offset < data.edges.length; offset += rows) {
+    const group = data.edges.slice(offset, offset + rows);
+    const item = slide("论文关系图");
+    item.addText(`共享方法/数据集 → 关联论文 · 第 ${offset / rows + 1}/${Math.ceil(data.edges.length / rows)} 页`,
+      { ...text, x: 0.85, y: 1.34, w: 11.6, h: 0.23, fontSize: 12, color: theme.secondary });
+    group.forEach(({ left, right, relation, evidence }, index) => {
+      const y = rowY(index);
+      item.addShape(pptx.ShapeType.line, {
+        x: 5.74, y: y + 0.3, w: 1.84, h: 0, line: { ...accentLine, endArrowType: "triangle" },
+        objectName: "Paper relation",
+      });
+      for (const [node, x] of [[left, 0.85], [right, 7.58]] as const) {
+        item.addShape(pptx.ShapeType.rect, { x, y, w: 4.87, h: 0.6, fill: { color: theme.gantt.day }, line });
+        item.addText(taskTitle(node.title), { ...text, x: x + 0.17, y: y + 0.04, w: 4.53, h: 0.26, fontSize: 14 });
+        item.addText(node.id, { ...text, x: x + 0.17, y: y + 0.34, w: 4.53, h: 0.19, fontSize: 10, color: theme.secondary });
+      }
+      item.addText(`${relation}：${evidence}`, {
+        ...text, x: 5.74, y: y - 0.12, w: 1.84, h: 0.2, fontSize: 9, align: "center", color: theme.secondary,
+      });
+    });
+    footer(item);
+    item.addNotes(safeText([source, summary, ...group.map(({ left, right, relation, evidence }) =>
+      `${relation} · ${left.id} ${left.title} → ${right.id} ${right.title} · ${evidence}`,
+    )].join("\n")));
+  }
+}
+
 export function buildMeetingPptx(
   report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: Schedule,
   themeId: MeetingThemeId = DEFAULT_MEETING_THEME, experiments?: MeetingExperimentSnapshot,
-  diagrams?: MeetingProjectDiagrams,
+  diagrams?: MeetingProjectDiagrams, paperRelations?: MeetingPaperRelations,
 ) {
   if (schedule && (schedule.reportId !== report.id || schedule.reportVersion !== report.version ||
     schedule.window.start !== report.period.start || schedule.window.due !== report.period.end)) {
@@ -319,6 +368,9 @@ export function buildMeetingPptx(
   }
   if (diagrams && (diagrams.reportId !== report.id || diagrams.reportVersion !== report.version)) {
     throw new Error("The project diagrams belong to a different weekly report version.");
+  }
+  if (paperRelations && paperRelations.projectId !== diagrams?.projectId) {
+    throw new Error("The paper relations belong to a different project.");
   }
   const pptx = new PptxGenJS();
   const theme = MEETING_THEMES[themeId];
@@ -351,6 +403,7 @@ export function buildMeetingPptx(
   }
   if (schedule) addGanttSlides(pptx, slide, schedule, theme);
   if (diagrams) projectDiagramSlides(pptx, slide, diagrams, theme);
+  if (paperRelations) paperRelationSlides(pptx, slide, paperRelations, theme);
   if (experiments) experimentSlides(pptx, slide, report, experiments, theme);
   for (const [key, heading] of SECTIONS) {
     const chunks = pages(report.sections[key]);
@@ -362,9 +415,9 @@ export function buildMeetingPptx(
 export async function downloadMeetingPptx(
   report: MeetingReport & { id?: string }, label: (kind: string) => string, schedule?: MeetingGanttSnapshot,
   themeId: MeetingThemeId = DEFAULT_MEETING_THEME, experiments?: MeetingExperimentSnapshot,
-  diagrams?: MeetingProjectDiagrams,
+  diagrams?: MeetingProjectDiagrams, paperRelations?: MeetingPaperRelations,
 ) {
-  const deck = buildMeetingPptx(report, label, schedule, themeId, experiments, diagrams);
+  const deck = buildMeetingPptx(report, label, schedule, themeId, experiments, diagrams, paperRelations);
   const suffix = schedule ? "-schedule" : "";
   const themeSuffix = themeId === DEFAULT_MEETING_THEME ? "" : `-${themeId}`;
   const experimentSuffix = experiments ? "-experiments" : "";

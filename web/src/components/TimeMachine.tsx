@@ -26,6 +26,7 @@ const SNAPSHOT_STATE: Record<string, string> = {
 };
 const SNAPSHOT_REASON: Record<string, string> = {
   version_history_not_recorded: "该对象没有按版本保存的历史",
+  snapshot_not_recorded: "该事件没有记录对象状态快照",
   no_recorded_version: "当时还没有版本记录",
   not_recorded_yet: "该版本在所选时刻尚未记录",
   object_deleted: "对象已删除或不可见",
@@ -129,11 +130,21 @@ function SnapshotView({ data }: { data: TimeMachineSnapshot }) {
               </span>
             )}
           </div>
-          <span className="muted small">记录于 {utcTime(item.recorded_at)}</span>
+          <span className="muted small">
+            版本 {item.version} · 记录于 {utcTime(item.recorded_at)}
+          </span>
           {item.object_route && (
             <Link href={item.object_route} className="small">
               打开这个对象
             </Link>
+          )}
+          {Object.keys(item.details).length > 0 && (
+            <details className="small">
+              <summary>当时记录的字段</summary>
+              <pre className="small" style={{ whiteSpace: "pre-wrap" }}>
+                {JSON.stringify(item.details, null, 2)}
+              </pre>
+            </details>
           )}
         </div>
       ))}

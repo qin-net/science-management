@@ -532,6 +532,26 @@ def compare_samples(
     )
 
 
+def holm_bonferroni(p_values: Sequence[float | None]) -> list[float | None]:
+    """Holm–Bonferroni adjusted p-values for one family of metrics.
+
+    Missing p-values (insufficient or non-finite samples) stay missing and do not enter the
+    family size. The step-down adjustment is monotone: an earlier rejection can never become
+    less significant after adjusting a later, larger p-value.
+    """
+    present = [(index, value) for index, value in enumerate(p_values) if value is not None]
+    adjusted: list[float | None] = [None] * len(p_values)
+    if not present:
+        return adjusted
+    family = len(present)
+    running = 0.0
+    for rank, (index, value) in enumerate(sorted(present, key=lambda item: item[1]), start=1):
+        candidate = min(1.0, value * (family - rank + 1))
+        running = max(running, candidate)
+        adjusted[index] = running
+    return adjusted
+
+
 def normal_two_sided_p(z_score: float) -> float:
     """Convenience two-sided normal p-value, used by callers and tests."""
 

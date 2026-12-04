@@ -6,25 +6,25 @@
 
 ## 当前状态
 
-需求映射共 152 项：21 项「完成」、131 项「进行中」、0 项「阻塞」。131 项「进行中」里有 22 项仍含明确的未实现子项（清单见[集成报告 4.1](specs/round-nineteen-integration-report.md#41-仍含未实现子项的功能-id22-项)），其余主要是已实现但验收证据未齐备。PaperAgent（WRITE-05）经所有者授权后改为固定提交的外部服务接入，不再阻塞。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
+需求映射共 152 项：21 项「完成」、131 项「进行中」、0 项「阻塞」。第 19 轮报告列出的 22 项代码缺口已在本轮补齐（逐项实现、测试与限制见[第 20 轮缺口收尾报告](specs/round-twenty-gap-report.md)）；131 项「进行中」目前主要缺的是远端 PostgreSQL/Chromium 验收证据，而不是已知的未实现代码子项。PaperAgent（WRITE-05）经所有者授权后改为固定提交的外部服务接入，不再阻塞。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
 
 第 19 轮集成的完整报告（组件、证据、未完成项、审查顺序）见 [`specs/round-nineteen-integration-report.md`](specs/round-nineteen-integration-report.md)。该轮把文档推荐但此前未接的开源能力落到了代码：OIDC/Keycloak（Authlib PKCE）、LangGraph、MLflow、LightRAG/Graphiti/RAGFlow、FunASR/WhisperX/CosyVoice、DVC、Temporal、Redis 协调、JupyterHub、Presenton 与 PaperAgent 外部服务适配；重型服务在未配置时一律显式返回 unavailable，不伪造结果。远端验收（212.64.14.155）已完成后端三轮：206 + 303 + 83 个测试通过，0058→0066 降级/升级与迁移漂移检查通过。浏览器回归在同一 1130 MiB / 875 s 窗口内连 Next.js 生产构建都无法完成（15 分钟时因单元运行时限被停止），因此 Chromium 全量回归仍未在远端跑完；前端已在本机真实数据库 + 真实 API 上逐页验证（截图见交付说明）。
 
 | 已实现并有检查 | 未实现或未验证 |
 | --- | --- |
-| 注册、登录、退出；OIDC/Keycloak 单点登录（Authlib 授权码 + PKCE、JWKS 与 nonce/state 校验，本地密码登录保留）；Workspace 成员角色与科研授权：student/advisor/admin/owner/external，显式 view/edit/run/share/manage 能力，外部协作者 UTC 有效期（[TEAM-02/03 规格](specs/team-roles-shared-views.md)、[OIDC 规格](specs/keycloak-oidc.md)） | 账号恢复、管理员停用、邀请邮件 |
+| 注册、登录、退出；OIDC/Keycloak 单点登录（Authlib 授权码 + PKCE、JWKS 与 nonce/state 校验，本地密码登录保留）；Workspace 成员角色与科研授权：student/advisor/admin/owner/external，显式 view/edit/run/share/manage 能力，外部协作者 UTC 有效期；HMAC 单次密码重置与环境配置的全局管理员停用/启用（[TEAM-02/03 规格](specs/team-roles-shared-views.md)、[OIDC 规格](specs/keycloak-oidc.md)、[账号恢复规格](specs/password-reset-admin-disable.md)） | 邀请邮件、数据库级全局管理员角色 |
 | 项目创建、编辑、归档。项目资料入口关联目标、背景、假设、文献、实验和组会，可直接查看稿件及下载归档成果。共享文献视图只引用工作区内已授权文献，搜索不越界。 | 项目级权限（同 Workspace 成员可见全部项目） |
 | PDF 上传、校验、去重、版本、元数据和可选私有 S3（[存储配置](specs/041-p0-s3-paper-storage.md)） | 机构订阅全文下载 |
-| 文献检索融合、DOI/arXiv 去重，按摘要、DOI 和来源被引次数筛选。支持本地 E5 和逐次启用的远端 BGE-M3 重排。[specs/040](specs/040-p0-literature-ranking.md) | 其他来源与多轮检索 |
+| 文献检索融合、DOI/arXiv 去重，按摘要、DOI 和来源被引次数筛选。支持本地 E5 和逐次启用的远端 BGE-M3 重排；新增 GitHub 代码、Zenodo 数据集与 OpenAlex 会议论文来源及来源可用性报告。[specs/040](specs/040-p0-literature-ranking.md)、[EXTRA-03 规格](specs/extra-03-sources.md) | 其他来源与多轮检索 |
 | IEEE Xplore 元数据接口与 ACM Digital Library 视图（Crossref 10.1145）：显式选择、独立来源状态、去重保留来源；IEEE key 缺失时报告 `ieee_api_key_missing` 且不发请求。[specs/ieee-acm-sources](specs/ieee-acm-sources.md) | 机构订阅全文下载；不抓取 IEEE/ACM 页面 |
 | 持久化解析任务：租约、重试、取消、重启恢复 | 章节、结构化表格、公式识别（Docling 未接入默认流程） |
-| PDFium 文本块（页码、坐标、内容 hash）及可选私有全文索引 | OCR 文字与结构质量评估 |
+| PDFium 文本块（页码、坐标、内容 hash）及可选私有全文索引；可选 tesseract OCR 词框（缺少二进制时明确 503） | OCR 结构质量评估、CJK/多语言 TESSDATA 验收 |
 | PDFium 图注及原文裁图，阅读器支持跳转原页（specs/018） | 表格裁图、Docling 图表、独立矢量路径定位 |
 | PDF.js 阅读器、原生书签目录、点击块跳转并高亮、当前 PDF 版本问答 | 驾驶舱里的进度百分比、「读过」的记录、里程碑时间轴 |
-| 参考文献与正文引文识别：按当前 PDF 版本列出条目、编号/作者-年份标记、匹配状态与页码链接，原文逐字保留；可选 GROBID，失败回退并标注；DOI 只标「未核验」 | 外部 DOI 核验、复杂版面/双栏与真实 GROBID 部署验收 |
-| 项目、文献笔记与带原文的块级批注。可从解析文本或 PDF 画布选中同一行的字并保存精确高亮 | 富文本笔记、跨块选区、OCR 字符框 |
+| 参考文献与正文引文识别：按当前 PDF 版本列出条目、编号/作者-年份标记、匹配状态与页码链接，原文逐字保留；可选 GROBID，失败回退并标注；DOI 可对照 Crossref 核验（verified/mismatch/not_found/unavailable，失败不编造） | 复杂版面/双栏与真实 GROBID 部署验收 |
+| 项目、文献笔记与带原文的块级批注；所见即所得 Markdown 编辑（实时渲染、格式工具栏、源码回退）；可从解析文本或 PDF 画布选中同一行的字并保存精确高亮 | 跨块选区验收、OCR 语言质量 |
 | 项目任务与看板（状态、负责人、期限、优先级、受阻原因、关联文献、按负责人过滤、跨列拖拽、分页、并发冲突提示） | 项目级权限、跨项目视图 |
-| 首页总览：活跃项目、文献、未完成与逾期任务的计数，每个项目的任务状态与最近活动，「我的待办」，最近动态，已解析与有笔记的文献数，最近 14 天按天的活动计数，下一次组会的倒计时（项目页登记组会），页面上有统计口径 | 进度百分比与健康度、AI 日报与建议、阅读量与研究方向、里程碑时间轴、投稿倒计时、组会提醒与重复组会 |
+| 首页总览：活跃项目、文献、未完成与逾期任务的计数，每个项目的任务状态与最近活动、方向覆盖，「我的待办」，最近动态，已解析与有笔记的文献数，最近 14 天按天的活动计数，下一次组会的倒计时，Research Pulse 风险/机会；页面上有统计口径 | 进度百分比与健康度、远端验收证据 |
 | 引用导出：项目内下载 BibTeX、RIS，也可用本机 Pandoc 下载 APA 7、GB/T 7714—2025 或 2015 的纯文本参考文献。BibTeX 引用键可编辑，导出子集时保留原键 | 网页勾选部分文献、条目类型区分 |
 | LaTeX 稿件：写作工作区按版本保存 UTF-8 源码，离线检查花括号、环境、引用键与未定义引用并给出行/列；无隔离编译器时明确报告 `compiler_unavailable`，不生成 PDF；引用键补全来自项目文献，公式与模板切换使用固定已测目录（[specs](specs/manuscript-latex.md)） | 真实沙箱编译、实时协作 |
 | 带出处的文献问答（Anthropic Messages API）、阅读器选区问答及本次会话追问。引用可定位到 PDF 版本和原文区间。配置模型后，问题、当前范围原文和最近四轮对话会随请求发送。 | 跨会话历史、流式输出 |
@@ -36,7 +36,7 @@
 | 三源默认检索与可选 PubMed、DBLP、Semantic Scholar、IEEE Xplore、ACM Digital Library 视图（来源状态、去重合并、缓存、限速）；按 DOI / arXiv ID 导入无 PDF 文献 | 自动下载 PDF；OpenAlex key 与 Crossref polite pool 的在线路径 |
 | 自然语言检索：一句话描述由模型解析成主题、领域、年份与中英文关键词，点关键词即带年份检索；原描述与解析结果存为项目检索记录，可回看、删除；有用户记忆时一并发给模型 | 按领域过滤来源、跨关键词合并结果、多轮检索（LIT-09） |
 | 用户记忆：首页「我的研究记忆」按研究方向、偏好记录，只有本人可见；可手写、编辑、删除；可让模型按当前工作区进行中项目推断，推断的条目标「AI 推断」并列出依据项目，编辑或确认后变成「我说的」 | 问答、总结、翻译、任务草案使用记忆；从阅读行为推断；项目记忆（BRAIN-07） |
-| 实验中心超参搜索：有界数值/枚举/分类空间、Optuna TPE 或 NSGA-II（未安装时确定性网格回退）、注入真实读数、多目标 Pareto、AutoML 候选、主动学习队列与按 trial 账本的预算预警（[specs/lab-automl-search](specs/lab-automl-search.md)） | 真实训练与评测、GPU/费用实测、自动执行实验（LAB-18） |
+| 实验中心超参搜索：有界数值/枚举/分类空间、Optuna TPE 或 NSGA-II（未安装时确定性网格回退）、注入真实读数、多目标 Pareto、AutoML 候选、主动学习队列与按 trial 账本的预算预警；实验运行可通过配置的 HTTP 桥执行并轮询日志/状态，环境快照与复跑/复现检查均保留来源（[specs/lab-automl-search](specs/lab-automl-search.md)） | 内置沙箱、GPU/费用实测、自动执行实验（LAB-18） |
 | 稿件批注与共同编辑：版本级批注锚定精确原文区间（服务端校验），支持回复、解决/重开、作者编辑；每份稿件一个 Yjs 房间，WebSocket 不可用时明确标“轮询回退（非实时）”，协作快照按版本保存并可恢复（specs/write-collab-comments）。本地静态检查通过，远端验收待补 | 多副本/水平扩展的即时广播、远端光标、Tiptap Pro 扩展、跨版本的批注迁移 |
 
 ## 环境要求

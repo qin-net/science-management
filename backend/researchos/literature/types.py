@@ -3,7 +3,23 @@
 from dataclasses import asdict, dataclass, field
 
 DEFAULT_SOURCES = ("arxiv", "openalex", "crossref")
-SOURCES = (*DEFAULT_SOURCES, "pubmed", "dblp", "semantic_scholar", "ieee", "acm")
+# EXTRA-03 adds three opt-in views: code (GitHub REST), datasets (Zenodo REST) and
+# conference proceedings (the OpenAlex proceedings-article view). They stay out of the
+# default selection so existing searches keep their cost and latency.
+SOURCES = (
+    *DEFAULT_SOURCES,
+    "pubmed",
+    "dblp",
+    "semantic_scholar",
+    "ieee",
+    "acm",
+    "github",
+    "zenodo",
+    "conference",
+)
+# These sources do not accept a publication-year range in this slice. The validator rejects
+# the combination before any upstream request instead of silently ignoring the filter.
+NO_YEAR_SOURCES = frozenset({"dblp", "github", "zenodo"})
 
 
 @dataclass

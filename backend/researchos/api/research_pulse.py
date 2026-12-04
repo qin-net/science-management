@@ -18,6 +18,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, StrictStr
 from sqlalchemy import and_, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from researchos import model
@@ -27,15 +28,22 @@ from researchos.db import get_db
 from researchos.errors import ApiError
 from researchos.models import (
     OPEN_TASK_STATUSES,
+    ExperimentInputVersion,
     ExperimentRun,
+    Manuscript,
     Milestone,
     MilestoneVersion,
+    Paper,
+    PaperVersion,
     Project,
     ResearchEvent,
+    ResearchQuestion,
     SubmissionDeadline,
     Task,
     User,
 )
+from researchos.reading import CLEARED as READING_CLEARED
+from researchos.reading import MARKED as READING_MARKED
 from researchos.security import current_user, require_workspace
 
 router = APIRouter(prefix="/workspaces", tags=["research pulse"])
@@ -48,12 +56,19 @@ DEADLINE_SOON_DAYS = 14
 STALL_DAYS = 14
 WORKLOAD_WINDOW_DAYS = 7
 WORKLOAD_SPIKE_THRESHOLD = 5
+# Opportunity rules: still deterministic counts from existing rows, never model output.
+READING_WINDOW_DAYS = 7
+READING_MOMENTUM_THRESHOLD = 3
+MANUSCRIPT_SUBMISSION_WINDOW_DAYS = 30
+REUSABLE_DATASET_WINDOW_DAYS = 30
+REUSABLE_DATASET_THRESHOLD = 2
 EVIDENCE_LIMIT = 5
 PULSE_CAP = 12
 
 SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
 
 Severity = Literal["critical", "warning", "info"]
+Kind = Literal["risk", "opportunity"]
 RuleId = Literal[
     "overdue_tasks",
     "overdue_milestones",
@@ -61,6 +76,9 @@ RuleId = Literal[
     "stalled_project",
     "submission_due_soon",
     "workload_spike",
+    "reading_momentum",
+    "manuscript_submission_window",
+    "reusable_dataset",
 ]
 
 
@@ -73,7 +91,16 @@ class _ProjectRef:
 
 
 class PulseEvidence(BaseModel):
-    kind: Literal["task", "milestone", "submission", "experiment_run", "project"]
+    kind: Literal[
+        "task",
+        "milestone",
+        "submission",
+        "experiment_run",
+        "project",
+        "paper_version",
+        "manuscript",
+        "experiment_input",
+    ]
     id: uuid.UUID
     name: str
     status: str | None
@@ -85,6 +112,8 @@ class PulseItem(BaseModel):
     # Stable within a workspace: the rule and the project it belongs to.
     id: str
     rule_id: RuleId
+    # Risks and opportunities are computed by the same deterministic pass but shown separately.
+    kind: Kind
     severity: Severity
     project_id: uuid.UUID
     project_name: str
@@ -141,10 +170,12 @@ def _item(
     evidence: list[PulseEvidence],
     window_days: int | None = None,
     threshold: int | None = None,
+    kind: Kind = "risk",
 ) -> PulseItem:
     return PulseItem(
         id=f"{rule_id}:{project.id}",
         rule_id=rule_id,
+        kind=kind,
         severity=severity,
         project_id=project.id,
         project_name=project.name,
@@ -657,7 +688,360 @@ def _workload_spikes(
     return items
 
 
-def _compute(db: Session, workspace_id: uuid.UUID, now: datetime) -> ResearchPulse:
+# --- Deterministic opportunity rules ---------------------------------------------------------
+#
+# Opportunities are deliberately kept next to the risk rules: same clock, same evidence limit,
+# same cap. A rule only fires on counts that can be read back from the database, and an empty
+# result is never turned into speculation.
+
+
+def _reading_momentum(
+    db: Session,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    projects: dict[uuid.UUID, _ProjectRef],
+    now: datetime,
+    today: date,
+) -> list[PulseItem]:
+    """The requester personally marked at least three current PDFs read in the window.
+
+    Reading marks are personal events with ``project_id`` NULL, so the project is derived from
+    the paper version. Only the requester's own marks count; another member's reading pace is
+    not visible here.
+    """
+    ids = list(projects)
+    if not ids:
+        return []
+    start = now - timedelta(days=READING_WINDOW_DAYS)
+    latest = (
+        select(
+            ResearchEvent.object_id.label("version_id"),
+            ResearchEvent.event_type.label("event_type"),
+            ResearchEvent.created_at.label("at"),
+        )
+        .ext(distinct_on(ResearchEvent.object_id))
+        .where(
+            ResearchEvent.workspace_id == workspace_id,
+            ResearchEvent.actor_id == user_id,
+            ResearchEvent.project_id.is_(None),
+            ResearchEvent.object_type == "paper_version",
+            ResearchEvent.event_type.in_((READING_MARKED, READING_CLEARED)),
+        )
+        .order_by(
+            ResearchEvent.object_id,
+            ResearchEvent.created_at.desc(),
+            ResearchEvent.id.desc(),
+        )
+        .subquery()
+    )
+    ranked = (
+        select(
+            PaperVersion.project_id.label("project_id"),
+            PaperVersion.id.label("version_id"),
+            Paper.id.label("paper_id"),
+            Paper.title.label("name"),
+            latest.c.at.label("at"),
+            func.count().over(partition_by=PaperVersion.project_id).label("total"),
+            func.row_number()
+            .over(
+                partition_by=PaperVersion.project_id,
+                order_by=[latest.c.at.desc(), PaperVersion.id.desc()],
+            )
+            .label("rank"),
+        )
+        .join(latest, latest.c.version_id == PaperVersion.id)
+        .join(
+            Paper,
+            and_(
+                Paper.id == PaperVersion.paper_id,
+                Paper.project_id == PaperVersion.project_id,
+            ),
+        )
+        .where(
+            PaperVersion.project_id.in_(ids),
+            Paper.workspace_id == workspace_id,
+            latest.c.event_type == READING_MARKED,
+            latest.c.at >= start,
+        )
+        .subquery()
+    )
+    rows = db.execute(
+        select(ranked).where(ranked.c.rank <= EVIDENCE_LIMIT).order_by(ranked.c.project_id)
+    ).all()
+    grouped: dict[uuid.UUID, list] = {}
+    for row in rows:
+        grouped.setdefault(row.project_id, []).append(row)
+    items: list[PulseItem] = []
+    for project_id, project_rows in grouped.items():
+        ordered = sorted(project_rows, key=lambda row: row.rank)
+        total = int(ordered[0].total)
+        if total < READING_MOMENTUM_THRESHOLD:
+            continue
+        project = projects[project_id]
+        items.append(
+            _item(
+                rule_id="reading_momentum",
+                kind="opportunity",
+                severity="info",
+                project=project,
+                message_zh=(
+                    f"最近 {READING_WINDOW_DAYS} 天内有 {total} 篇论文被标记为已读，"
+                    "阅读节奏在推进。"
+                ),
+                count=total,
+                today=today,
+                window_days=READING_WINDOW_DAYS,
+                threshold=READING_MOMENTUM_THRESHOLD,
+                facts={
+                    "read_versions": total,
+                    "window_days": READING_WINDOW_DAYS,
+                    "threshold": READING_MOMENTUM_THRESHOLD,
+                    "latest_read_at": _utc(ordered[0].at).isoformat(),
+                },
+                evidence=[
+                    PulseEvidence(
+                        kind="paper_version",
+                        id=row.version_id,
+                        name=row.name or "未命名论文",
+                        status="read",
+                        link=f"/projects/{project.id}/papers/{row.paper_id}",
+                        at=_utc(row.at),
+                    )
+                    for row in ordered
+                ],
+            )
+        )
+    return items
+
+
+def _manuscript_submission_window(
+    db: Session,
+    workspace_id: uuid.UUID,
+    projects: dict[uuid.UUID, _ProjectRef],
+    now: datetime,
+    today: date,
+) -> list[PulseItem]:
+    """A project has at least one manuscript and an unexpired deadline within the window."""
+    ids = list(projects)
+    if not ids:
+        return []
+    end = now + timedelta(days=MANUSCRIPT_SUBMISSION_WINDOW_DAYS)
+
+    manuscript_ranked = (
+        select(
+            ResearchQuestion.project_id.label("project_id"),
+            Manuscript.id.label("id"),
+            func.count().over(partition_by=ResearchQuestion.project_id).label("total"),
+            func.row_number()
+            .over(
+                partition_by=ResearchQuestion.project_id,
+                order_by=[Manuscript.id.asc()],
+            )
+            .label("rank"),
+        )
+        .join(Manuscript, Manuscript.question_id == ResearchQuestion.id)
+        .where(ResearchQuestion.project_id.in_(ids))
+        .subquery()
+    )
+    manuscript_rows = db.execute(
+        select(manuscript_ranked)
+        .where(manuscript_ranked.c.rank <= EVIDENCE_LIMIT)
+        .order_by(manuscript_ranked.c.project_id)
+    ).all()
+    manuscripts: dict[uuid.UUID, list] = {}
+    for row in manuscript_rows:
+        manuscripts.setdefault(row.project_id, []).append(row)
+
+    submission_ranked = (
+        select(
+            SubmissionDeadline.project_id.label("project_id"),
+            SubmissionDeadline.id.label("id"),
+            SubmissionDeadline.venue.label("name"),
+            SubmissionDeadline.deadline_at.label("deadline_at"),
+            func.count().over(partition_by=SubmissionDeadline.project_id).label("total"),
+            func.row_number()
+            .over(
+                partition_by=SubmissionDeadline.project_id,
+                order_by=[SubmissionDeadline.deadline_at.asc(), SubmissionDeadline.id.asc()],
+            )
+            .label("rank"),
+        )
+        .where(
+            SubmissionDeadline.workspace_id == workspace_id,
+            SubmissionDeadline.project_id.in_(ids),
+            SubmissionDeadline.deadline_at >= now,
+            SubmissionDeadline.deadline_at < end,
+        )
+        .subquery()
+    )
+    submission_rows = db.execute(
+        select(submission_ranked)
+        .where(submission_ranked.c.rank <= EVIDENCE_LIMIT)
+        .order_by(submission_ranked.c.project_id)
+    ).all()
+    submissions: dict[uuid.UUID, list] = {}
+    for row in submission_rows:
+        submissions.setdefault(row.project_id, []).append(row)
+
+    items: list[PulseItem] = []
+    for project_id, project_manuscripts in manuscripts.items():
+        project_submissions = submissions.get(project_id)
+        if not project_submissions:
+            continue
+        project = projects[project_id]
+        ordered = sorted(project_submissions, key=lambda row: row.rank)
+        total = int(ordered[0].total)
+        earliest = _utc(ordered[0].deadline_at)
+        days_left = (earliest.date() - today).days
+        manuscript_total = int(project_manuscripts[0].total)
+        evidence = [
+            PulseEvidence(
+                kind="submission",
+                id=row.id,
+                name=row.name,
+                status=None,
+                link=f"/projects/{project.id}#project-submissions",
+                at=_utc(row.deadline_at),
+            )
+            for row in ordered
+        ]
+        for row in sorted(project_manuscripts, key=lambda row: row.rank):
+            if len(evidence) >= EVIDENCE_LIMIT:
+                break
+            evidence.append(
+                PulseEvidence(
+                    kind="manuscript",
+                    id=row.id,
+                    name="稿件",
+                    status=None,
+                    link=f"/projects/{project.id}#manuscripts",
+                    at=None,
+                )
+            )
+        items.append(
+            _item(
+                rule_id="manuscript_submission_window",
+                kind="opportunity",
+                severity="info",
+                project=project,
+                message_zh=(
+                    f"项目已有 {manuscript_total} 份稿件，且有 {total} 个投稿截止时间在 "
+                    f"{MANUSCRIPT_SUBMISSION_WINDOW_DAYS} 天内（最早还有 {days_left} 天），"
+                    "可考虑准备投稿。"
+                ),
+                count=total,
+                today=today,
+                window_days=MANUSCRIPT_SUBMISSION_WINDOW_DAYS,
+                facts={
+                    "manuscripts": manuscript_total,
+                    "due_submissions": total,
+                    "days_left": days_left,
+                    "window_days": MANUSCRIPT_SUBMISSION_WINDOW_DAYS,
+                },
+                evidence=evidence[:EVIDENCE_LIMIT],
+            )
+        )
+    return items
+
+
+def _reusable_datasets(
+    db: Session,
+    projects: dict[uuid.UUID, _ProjectRef],
+    now: datetime,
+    today: date,
+) -> list[PulseItem]:
+    """A dataset input referenced by at least two runs inside the window, per project."""
+    ids = list(projects)
+    if not ids:
+        return []
+    start = now - timedelta(days=REUSABLE_DATASET_WINDOW_DAYS)
+    grouped = (
+        select(
+            ExperimentRun.project_id.label("project_id"),
+            ExperimentInputVersion.id.label("input_id"),
+            ExperimentInputVersion.name.label("name"),
+            ExperimentInputVersion.version.label("version"),
+            func.count(ExperimentRun.id).label("run_count"),
+            func.max(ExperimentRun.created_at).label("latest_run_at"),
+        )
+        .join(
+            ExperimentInputVersion,
+            and_(
+                ExperimentInputVersion.id == ExperimentRun.dataset_input_id,
+                ExperimentInputVersion.project_id == ExperimentRun.project_id,
+                ExperimentInputVersion.kind == "dataset",
+            ),
+        )
+        .where(
+            ExperimentRun.project_id.in_(ids),
+            ExperimentRun.dataset_input_id.is_not(None),
+            ExperimentRun.created_at >= start,
+        )
+        .group_by(
+            ExperimentRun.project_id,
+            ExperimentInputVersion.id,
+            ExperimentInputVersion.name,
+            ExperimentInputVersion.version,
+        )
+        .subquery()
+    )
+    rows = db.execute(
+        select(grouped)
+        .where(grouped.c.run_count >= REUSABLE_DATASET_THRESHOLD)
+        .order_by(
+            grouped.c.project_id,
+            grouped.c.run_count.desc(),
+            grouped.c.input_id.asc(),
+        )
+    ).all()
+    by_project: dict[uuid.UUID, list] = {}
+    for row in rows:
+        by_project.setdefault(row.project_id, []).append(row)
+    items: list[PulseItem] = []
+    for project_id, project_rows in by_project.items():
+        project = projects[project_id]
+        total = len(project_rows)
+        items.append(
+            _item(
+                rule_id="reusable_dataset",
+                kind="opportunity",
+                severity="info",
+                project=project,
+                message_zh=(
+                    f"最近 {REUSABLE_DATASET_WINDOW_DAYS} 天有 {total} 个数据集被至少 "
+                    f"{REUSABLE_DATASET_THRESHOLD} 次实验运行复用，可能可整理为可复用数据集。"
+                ),
+                count=total,
+                today=today,
+                window_days=REUSABLE_DATASET_WINDOW_DAYS,
+                threshold=REUSABLE_DATASET_THRESHOLD,
+                facts={
+                    "reusable_datasets": total,
+                    "window_days": REUSABLE_DATASET_WINDOW_DAYS,
+                    "threshold": REUSABLE_DATASET_THRESHOLD,
+                },
+                evidence=[
+                    PulseEvidence(
+                        kind="experiment_input",
+                        id=row.input_id,
+                        name=f"{row.name} · {row.version}",
+                        status="dataset",
+                        link=f"/projects/{project.id}#project-experiments",
+                        at=_utc(row.latest_run_at),
+                    )
+                    for row in project_rows[:EVIDENCE_LIMIT]
+                ],
+            )
+        )
+    return items
+
+
+def _compute(
+    db: Session,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    now: datetime,
+) -> ResearchPulse:
     today = now.date()
     rows = db.execute(
         select(Project.id, Project.name, Project.status, Project.created_at, Project.updated_at)
@@ -680,15 +1064,15 @@ def _compute(db: Session, workspace_id: uuid.UUID, now: datetime) -> ResearchPul
             empty_reason="no_active_projects",
         )
 
-    candidates: list[PulseItem] = []
-    candidates.extend(_overdue_tasks(db, workspace_id, projects, today))
-    candidates.extend(_overdue_milestones(db, projects, today))
-    candidates.extend(_repeated_failures(db, projects, now, today))
-    candidates.extend(_stalled_projects(db, workspace_id, projects, now, today))
-    candidates.extend(_due_soon_submissions(db, workspace_id, projects, now, today))
-    candidates.extend(_workload_spikes(db, workspace_id, projects, now, today))
-
-    candidates.sort(
+    risks: list[PulseItem] = []
+    risks.extend(_overdue_tasks(db, workspace_id, projects, today))
+    risks.extend(_overdue_milestones(db, projects, today))
+    risks.extend(_repeated_failures(db, projects, now, today))
+    risks.extend(_stalled_projects(db, workspace_id, projects, now, today))
+    risks.extend(_due_soon_submissions(db, workspace_id, projects, now, today))
+    risks.extend(_workload_spikes(db, workspace_id, projects, now, today))
+    # Keep the established risk ordering exactly as it was.
+    risks.sort(
         key=lambda item: (
             SEVERITY_ORDER[item.severity],
             item.rule_id,
@@ -696,6 +1080,17 @@ def _compute(db: Session, workspace_id: uuid.UUID, now: datetime) -> ResearchPul
             str(item.project_id),
         )
     )
+
+    opportunities: list[PulseItem] = []
+    opportunities.extend(_reading_momentum(db, workspace_id, user_id, projects, now, today))
+    opportunities.extend(_manuscript_submission_window(db, workspace_id, projects, now, today))
+    opportunities.extend(_reusable_datasets(db, projects, now, today))
+    # Opportunities always follow risks and are grouped by project first, then rule.
+    opportunities.sort(
+        key=lambda item: (item.project_name, item.rule_id, str(item.project_id))
+    )
+
+    candidates = risks + opportunities
     truncated = len(candidates) > PULSE_CAP
     items = candidates[:PULSE_CAP]
     return ResearchPulse(
@@ -718,7 +1113,7 @@ def research_pulse(
     """Viewer-readable: the same facts for every workspace member, archived projects excluded."""
     require_workspace(db, user, workspace_id)
     response.headers["Cache-Control"] = PRIVATE
-    return _compute(db, workspace_id, datetime.now(UTC))
+    return _compute(db, workspace_id, user.id, datetime.now(UTC))
 
 
 # --- Optional model explanation -------------------------------------------------------------
@@ -818,7 +1213,7 @@ def explain_pulse(
     """
     require_workspace(db, user, workspace_id)
     response.headers["Cache-Control"] = PRIVATE
-    pulse = _compute(db, workspace_id, datetime.now(UTC))
+    pulse = _compute(db, workspace_id, user.id, datetime.now(UTC))
     item = next((candidate for candidate in pulse.items if candidate.id == body.item_id), None)
     if item is None:
         raise ApiError(

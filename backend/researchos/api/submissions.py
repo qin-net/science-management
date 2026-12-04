@@ -72,6 +72,17 @@ def _render(
     ]
 
 
+def _snapshot(item: SubmissionDeadline) -> dict:
+    return {
+        "venue": item.venue,
+        "deadline_at": item.deadline_at.astimezone(UTC).isoformat(),
+        "timezone": item.timezone,
+        "date_source": item.date_source,
+        "verified_at": item.verified_at.astimezone(UTC).isoformat() if item.verified_at else None,
+        "version": item.version,
+    }
+
+
 def _event(
     db: Session,
     kind: str,
@@ -80,7 +91,8 @@ def _event(
     user: User,
     payload: dict | None = None,
 ) -> None:
-    # Field names only: never the venue or the date-source text.
+    # Field names only: never the venue or the date-source text. The full state is kept in
+    # the snapshot column for the time machine.
     events.record(
         db,
         event_type=f"submission.{kind}",
@@ -90,6 +102,7 @@ def _event(
         project_id=project.id,
         actor_id=user.id,
         payload=payload or {},
+        snapshot=_snapshot(item),
     )
 
 

@@ -6,24 +6,33 @@ quote. Details the paper does not give become an explicit missing-information ch
 of a guess.
 """
 
+import hashlib
 import uuid
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
-from researchos import model
+from researchos import delivery_pack, model
 from researchos.api.ask import Source, build_prompt, collect_sources, evidence_for
+from researchos.api.experiment_runs import create_rerun
 from researchos.api.papers import _load_version
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
-from researchos.errors import ApiError
-from researchos.models import PaperVersion, User, utcnow
+from researchos.errors import ApiError, not_found
+from researchos.models import (
+    ExperimentArtifact,
+    ExperimentInputVersion,
+    ExperimentRun,
+    PaperVersion,
+    User,
+    utcnow,
+)
 from researchos.schemas import AskUsageOut, EvidenceOut
-from researchos.security import current_user, require_project
+from researchos.security import current_user, require_project, require_writable_project
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["reproducibility"])
 
@@ -383,3 +392,215 @@ def analyse(
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Repro-Version"] = str(version_id)
     return _present(result, sources, version_id)
+
+
+# ---------------------------------------------------------------------------
+# EXTRA-08: reproduce an experiment record against current rows and hashes.
+# This is a reference comparison only; it never executes or claims execution.
+# ---------------------------------------------------------------------------
+
+ReproduceStatus = Literal["reproducible", "drift", "incomplete"]
+
+
+class ReproduceItem(BaseModel):
+    kind: Literal["dataset", "environment", "artifact"]
+    id: str | None
+    label: str
+    status: Literal["present", "missing", "changed"]
+    detail: str | None = None
+
+
+class ReproduceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rerun: bool = False
+
+
+class ReproduceOut(BaseModel):
+    schema_version: int = 1
+    run_id: uuid.UUID
+    status: ReproduceStatus
+    execution_claimed: bool = False
+    items: list[ReproduceItem]
+    rerun: dict | None = None
+
+
+def _input_check(
+    db: Session,
+    project_id: uuid.UUID,
+    ident: uuid.UUID | None,
+    kind: Literal["dataset", "environment"],
+    label: str,
+) -> ReproduceItem:
+    if ident is None:
+        return ReproduceItem(
+            kind=kind,
+            id=None,
+            label=label,
+            status="missing",
+            detail="the run does not link a registered version",
+        )
+    row = db.scalar(
+        select(ExperimentInputVersion).where(
+            ExperimentInputVersion.id == ident,
+            ExperimentInputVersion.project_id == project_id,
+            ExperimentInputVersion.kind == kind,
+        )
+    )
+    if row is None:
+        return ReproduceItem(
+            kind=kind,
+            id=str(ident),
+            label=label,
+            status="missing",
+            detail="the linked version no longer exists",
+        )
+    current = f"{row.name} · {row.version}"
+    if current != label:
+        return ReproduceItem(
+            kind=kind,
+            id=str(ident),
+            label=label,
+            status="changed",
+            detail=f"current row is {current!r}",
+        )
+    return ReproduceItem(kind=kind, id=str(ident), label=current, status="present")
+
+
+def _artifact_items(db: Session, run_id: uuid.UUID) -> list[ReproduceItem]:
+    items: list[ReproduceItem] = []
+    rows = db.scalars(
+        select(ExperimentArtifact)
+        .options(undefer(ExperimentArtifact.content))
+        .where(ExperimentArtifact.run_id == run_id)
+        .order_by(ExperimentArtifact.created_at, ExperimentArtifact.id)
+    )
+    for row in rows:
+        actual = hashlib.sha256(row.content).hexdigest()
+        if actual != row.sha256:
+            items.append(
+                ReproduceItem(
+                    kind="artifact",
+                    id=str(row.id),
+                    label=row.filename,
+                    status="changed",
+                    detail="stored bytes do not match the recorded SHA-256",
+                )
+            )
+        else:
+            items.append(
+                ReproduceItem(
+                    kind="artifact",
+                    id=str(row.id),
+                    label=row.filename,
+                    status="present",
+                    detail=f"{row.size_bytes} bytes",
+                )
+            )
+    return items
+
+
+@router.post(
+    "/experiment-runs/{run_id}/reproduce", response_model=ReproduceOut
+)
+def reproduce_experiment_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    response: Response,
+    payload: ReproduceRequest | None = None,
+    rerun: bool = Query(False),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ReproduceOut:
+    """Compare a recorded run with current rows; optionally create a fresh rerun."""
+
+    if payload is not None:
+        rerun = rerun or payload.rerun
+    require_project(db, user, project_id)
+    row = db.scalar(
+        select(ExperimentRun).where(
+            ExperimentRun.project_id == project_id, ExperimentRun.id == run_id
+        )
+    )
+    if row is None:
+        raise not_found("experiment run")
+    items = [
+        _input_check(
+            db,
+            project_id,
+            row.dataset_input_id,
+            "dataset",
+            str(row.record.get("dataset_version", "")),
+        ),
+        _input_check(
+            db,
+            project_id,
+            row.environment_input_id,
+            "environment",
+            str(row.record.get("environment", "")),
+        ),
+        *_artifact_items(db, run_id),
+    ]
+    if any(item.status == "missing" for item in items):
+        status: ReproduceStatus = "incomplete"
+    elif any(item.status == "changed" for item in items):
+        status = "drift"
+    else:
+        status = "reproducible"
+
+    rerun_info: dict | None = None
+    if rerun:
+        if status != "reproducible":
+            rerun_info = {
+                "performed": False,
+                "reason": f"reproduction status is {status}",
+            }
+        else:
+            project = require_writable_project(db, user, project_id)
+            fresh = create_rerun(
+                db, project=project, original=row, actor_id=user.id, submit=False
+            )
+            db.commit()
+            rerun_info = {"performed": True, "run_id": str(fresh.id)}
+    response.headers["Cache-Control"] = "private, no-store"
+    return ReproduceOut(
+        run_id=run_id, status=status, items=items, rerun=rerun_info
+    )
+
+
+# ---------------------------------------------------------------------------
+# EXTRA-10: a unified, in-memory project delivery pack.
+# ---------------------------------------------------------------------------
+
+
+@router.get("/delivery-pack")
+def project_delivery_pack(
+    project_id: uuid.UUID,
+    manifest_only: bool = Query(False),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Stream a ZIP assembled from stored project material, or only its manifest."""
+
+    project, _ = require_project(db, user, project_id)
+    members, manifest = delivery_pack.build(db, project)
+    if manifest_only:
+        return Response(
+            delivery_pack.manifest_bytes(manifest),
+            media_type="application/json",
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    data = delivery_pack.zip_bytes(members, manifest)
+    filename = f"project-delivery-{str(project_id)[:8]}.zip"
+    return Response(
+        data,
+        media_type="application/zip",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Delivery-Missing": str(len(manifest["missing"])),
+        },
+    )

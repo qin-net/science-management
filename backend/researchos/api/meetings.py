@@ -4,11 +4,17 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from researchos import events, notifications
-from researchos.calendar_export import CalendarEvent, render_calendar
+from researchos.calendar_export import (
+    CalendarEvent,
+    CalendarImportError,
+    parse_calendar,
+    render_calendar,
+)
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.meeting_occurrences import (
@@ -34,6 +40,17 @@ from researchos.security import ROLE_RANK, current_user, require_project
 router = APIRouter(prefix="/projects/{project_id}", tags=["meetings"])
 
 LIST_LIMIT = 200
+
+
+class IcsImportRequest(BaseModel):
+    ics: str = Field(min_length=1, max_length=1_000_000)
+
+
+class IcsImportResult(BaseModel):
+    created: int
+    skipped: int
+    warnings: list[str]
+    items: list[MeetingOut]
 
 
 def _writable_project(db: Session, user: User, project_id: uuid.UUID) -> tuple[Project, str]:
@@ -116,8 +133,25 @@ def _render(
     ]
 
 
+def _snapshot(meeting: Meeting) -> dict:
+    return {
+        "title": meeting.title,
+        "starts_at": meeting.starts_at.astimezone(UTC).isoformat(),
+        "location": meeting.location,
+        "timezone": meeting.timezone,
+        "repeat_weeks": meeting.repeat_weeks,
+        "repeat_until": meeting.repeat_until.isoformat() if meeting.repeat_until else None,
+        "duration_minutes": meeting.duration_minutes,
+        "cancelled_at": (
+            meeting.cancelled_at.astimezone(UTC).isoformat() if meeting.cancelled_at else None
+        ),
+        "version": meeting.version,
+    }
+
+
 def _event(db: Session, kind: str, project: Project, meeting: Meeting, user: User, payload=None):
-    # Field names only: no title, place or time, as with the other activity events.
+    # Field names only: no title, place or time, as with the other activity events. The full
+    # state is kept in the snapshot column for the time machine.
     events.record(
         db,
         event_type=f"meeting.{kind}",
@@ -127,6 +161,7 @@ def _event(db: Session, kind: str, project: Project, meeting: Meeting, user: Use
         project_id=project.id,
         actor_id=user.id,
         payload=payload or {},
+        snapshot=_snapshot(meeting),
     )
 
 
@@ -203,6 +238,67 @@ def export_calendar(
             "Content-Disposition": 'attachment; filename="meetings.ics"',
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+@router.post("/meetings/import-ics", response_model=IcsImportResult)
+def import_calendar(
+    project_id: uuid.UUID,
+    payload: IcsImportRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> IcsImportResult:
+    """Import one-off UTC VEVENTs as ordinary meetings.
+
+    Recurrence is rejected rather than flattened: losing RRULE semantics silently would change
+    the schedule. Duplicate title + start pairs are skipped so re-importing is safe.
+    """
+    project, role = _writable_project(db, user, project_id)
+    try:
+        parsed = parse_calendar(payload.ics)
+    except CalendarImportError as exc:
+        raise ApiError(422, "invalid_calendar", str(exc)) from exc
+    created: list[Meeting] = []
+    skipped = 0
+    for item in parsed:
+        existing = db.scalar(
+            select(Meeting.id).where(
+                Meeting.project_id == project.id,
+                Meeting.title == item.title,
+                Meeting.starts_at == item.starts_at,
+                Meeting.repeat_weeks.is_(None),
+                Meeting.cancelled_at.is_(None),
+            )
+        )
+        if existing is not None:
+            skipped += 1
+            continue
+        meeting = Meeting(
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            title=item.title,
+            starts_at=item.starts_at,
+            location=item.location,
+            timezone="UTC",
+            duration_minutes=item.duration_minutes,
+            created_by=user.id,
+            version=1,
+        )
+        db.add(meeting)
+        db.flush()
+        _event(db, "imported", project, meeting, user)
+        created.append(meeting)
+    db.commit()
+    for meeting in created:
+        db.refresh(meeting)
+    warnings = []
+    if skipped:
+        warnings.append(f"跳过 {skipped} 个与现有组会标题和开始时间相同的条目")
+    return IcsImportResult(
+        created=len(created),
+        skipped=skipped,
+        warnings=warnings,
+        items=_render(db, created, user, project, role),
     )
 
 

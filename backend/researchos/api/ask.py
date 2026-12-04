@@ -14,7 +14,14 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from researchos import knowledge, lightrag_backend, model, paperqa_adapter, summary_cache
+from researchos import (
+    graph_retrieval,
+    knowledge,
+    lightrag_backend,
+    model,
+    paperqa_adapter,
+    summary_cache,
+)
 from researchos.api.papers import _load_version
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
@@ -295,8 +302,11 @@ def collect_sources(
             {"unavailable": [u.model_dump(mode="json") for u in unavailable]},
         )
     limit = settings.model_context_chars
-    if retrieval_query is not None and history_chars < limit:
-        if total + history_chars > limit and settings.lightrag_enabled:
+    over_budget = total + history_chars > limit
+    if retrieval_query is not None and history_chars < limit and over_budget:
+        budget = limit - history_chars
+        retrieval_error: ApiError | None = None
+        if settings.lightrag_enabled:
             try:
                 lightrag_hits = lightrag_backend.retrieve(
                     db, project_id, settings, retrieval_query, MAX_RETRIEVED
@@ -306,11 +316,24 @@ def collect_sources(
                 log.warning("lightrag retrieval unavailable (%s)", type(error).__name__)
                 lightrag_hits = []
             if lightrag_hits:
-                return _lightrag_sources(usable, lightrag_hits, limit - history_chars), unavailable
-        if settings.private_embedding_model_dir and total + history_chars > limit:
+                try:
+                    return _lightrag_sources(usable, lightrag_hits, budget), unavailable
+                except ApiError as error:
+                    # Hits existed but none fit the budget: try the graph fallback below
+                    # and re-raise the original refusal when nothing matches.
+                    retrieval_error = error
+        if settings.private_embedding_model_dir:
+            # Preserve the existing private-index contract, including 409/503 refusals.
             return _retrieved_sources(
-                db, project_id, usable, settings, retrieval_query, limit - history_chars
+                db, project_id, usable, settings, retrieval_query, budget
             ), unavailable
+        graph_sources = _graph_sources(
+            db, project_id, usable, retrieval_query, budget
+        )
+        if graph_sources:
+            return graph_sources, unavailable
+        if retrieval_error is not None:
+            raise retrieval_error
     _check_context(total + history_chars, limit)
 
     blocks_query = select(PaperBlock).where(PaperBlock.parse_job_id.in_(list(jobs)))
@@ -390,6 +413,37 @@ def _lightrag_sources(
             number,
             hit.block,
             papers[hit.version_id],
+            (hit.start, hit.end),
+        )
+        for number, hit in enumerate(chosen, 1)
+    ]
+
+
+def _graph_sources(
+    db: Session,
+    project_id: uuid.UUID,
+    usable: list[tuple[Paper, PaperVersion]],
+    query: str,
+    budget: int,
+) -> list[Source]:
+    """BRAIN-08 fallback: numbered sources from stored graph relations, within budget."""
+    hits = graph_retrieval.rank_blocks(
+        db, project_id, usable, query, budget=budget, limit=MAX_RETRIEVED
+    )
+    if not hits:
+        return []
+    papers = {version.id: paper for paper, version in usable}
+    order = {version.id: index for index, (_paper, version) in enumerate(usable)}
+    chosen = [hit for hit in hits if hit.block.paper_version_id in papers]
+    if not chosen:
+        return []
+    # Number the sources in reading order while keeping the graph ranking for selection.
+    chosen.sort(key=lambda hit: (order[hit.block.paper_version_id], hit.block.seq, hit.start))
+    return [
+        Source(
+            number,
+            hit.block,
+            papers[hit.block.paper_version_id],
             (hit.start, hit.end),
         )
         for number, hit in enumerate(chosen, 1)

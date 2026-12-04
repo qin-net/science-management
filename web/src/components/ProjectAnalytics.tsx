@@ -32,6 +32,9 @@ const RISK_ANCHOR: Record<string, string> = {
   milestone_overdue: "milestones",
   submission_due_soon: "project-submissions",
   experiment_failures: "project-experiments",
+  // PROJ-08 rules point at the panel that holds their evidence.
+  duplicate_research: "project-papers",
+  resource_insufficiency: "project-experiments",
 };
 
 const TASK_KEYS = ["todo", "doing", "blocked", "done", "cancelled"] as const;
@@ -68,8 +71,8 @@ function RiskItem({ projectId, risk }: { projectId: string; risk: ProjectAnalyti
       </span>
       {risk.examples.length > 0 && (
         <div className="row small" data-testid="analytics-risk-examples">
-          {risk.examples.map((example) => (
-            <Link key={example.id} href={`/projects/${projectId}#${anchor}`}>
+          {risk.examples.map((example, index) => (
+            <Link key={`${example.id}:${index}`} href={`/projects/${projectId}#${anchor}`}>
               {example.name}
             </Link>
           ))}

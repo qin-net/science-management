@@ -1210,6 +1210,14 @@ class OverviewWritingProgress(BaseModel):
     latest_saved_at: datetime | None = None
 
 
+class OverviewTopicCoverage(BaseModel):
+    """One deterministic keyword topic and how many of its papers the viewer has read."""
+
+    term: str
+    papers: int
+    read_papers: int
+
+
 class OverviewProject(BaseModel):
     id: uuid.UUID
     name: str
@@ -1221,6 +1229,8 @@ class OverviewProject(BaseModel):
     progress: OverviewProjectProgress | None
     reading_coverage: ReadingCoverage
     writing_progress: OverviewWritingProgress
+    # Terms come from paper titles/abstracts only. Order is stable for the same rows.
+    reading_topics: list[OverviewTopicCoverage] = []
     last_activity_at: datetime | None
 
 

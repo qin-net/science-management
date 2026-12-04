@@ -9,6 +9,7 @@
 | [DEVELOPMENT-DAG.md](./DEVELOPMENT-DAG.md) | 子任务依赖、冲突、并行批次、会话和合并步骤 |
 | [task-graph.toml](./task-graph.toml) | 可供 `scripts/spec_graph.py` 验证和 dry-run 的子任务清单 |
 | [round-nineteen-integration-report.md](./round-nineteen-integration-report.md) | 第 19 轮 OSS 集成：组件清单、远端验收证据、未完成项与审查顺序 |
+| [round-twenty-gap-report.md](./round-twenty-gap-report.md) | 第 20 轮缺口收尾：22 项未实现子项的实现、测试、限制与远端验收建议 |
 | [000-foundation.md](./000-foundation.md) | 阶段 0：工程底座 |
 | [001-p0-workspace-paper-import.md](./001-p0-workspace-paper-import.md) | P0.1 / P0.2：工作区与 PDF 导入纵向切片 |
 | [002-p0-literature-search.md](./002-p0-literature-search.md) | P0.3：文献检索（arXiv、OpenAlex、Crossref）与元数据导入 |
@@ -135,6 +136,9 @@
 | [project-goal-planning.md](./project-goal-planning.md) | P1–P2 目标分期草案与进度调整建议（PROJ-06、PROJ-07） |
 | [team-roles-shared-views.md](./team-roles-shared-views.md) | P2 科研角色/细粒度能力/外部有效期（TEAM-02）与共享文献授权视图（TEAM-03） |
 | [team-hub.md](./team-hub.md) | P2 团队协作中心、团队日报与合作推荐（TEAM-04、TEAM-05、TEAM-06） |
+| [lab-view.md](./lab-view.md) | P2 只读实验室视图：成员/角色、项目状态、共享资源、最近活动与成员负载（TEAM-01） |
+| [extra-03-sources.md](./extra-03-sources.md) | P1 GitHub 代码、Zenodo 数据集与 OpenAlex 会议论文来源及可用性报告（EXTRA-03） |
+| [password-reset-admin-disable.md](./password-reset-admin-disable.md) | P0 HMAC 密码重置与环境配置的全局管理员停用/启用（AUDIT-11） |
 | [brain-experiment-memory.md](./brain-experiment-memory.md) | P2 实验记忆：复用项目记忆行、关联真实实验运行/版本、长期复查提醒与证据链接（BRAIN-09） |
 | [notifications.md](./notifications.md) | P1 通知中心：PostgreSQL Outbox、站内/可选邮件渠道、去重、权限复核与免打扰（AUDIT-08） |
 | [browser-worker.md](./browser-worker.md) | P1 受约束的 Playwright 网页读取、SSRF 策略、截图与下载导入（AUDIT-01） |

@@ -7,7 +7,7 @@ import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
 import { EMPTY_EXPERIMENT_SELECTION, MeetingExperimentError, readMeetingExperiments } from "@/lib/meetingExperiments";
 import type { MeetingReport } from "@/lib/meetingPptx";
-import { buildMeetingProjectDiagrams, listRoadmapMilestones, MEETING_TASK_PAGE_LIMIT } from "@/lib/meetingProjectDiagrams";
+import { buildMeetingProjectDiagrams, listPaperRelations, listRoadmapMilestones, MEETING_TASK_PAGE_LIMIT } from "@/lib/meetingProjectDiagrams";
 import { DEFAULT_MEETING_THEME, MEETING_THEME_NAMES, type MeetingThemeId } from "@/lib/meetingThemes";
 import type { TasksPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
@@ -89,13 +89,14 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
       const saved = await api<Report>(versionUrl);
       if (kind === "deck") {
         const needsTasks = includeSchedule || includeDiagrams;
-        const [{ downloadMeetingPptx }, experiments, page, milestones] = await Promise.all([
+        const [{ downloadMeetingPptx }, experiments, page, milestones, paperRelations] = await Promise.all([
           import("@/lib/meetingPptx"),
           includeExperiments ? readMeetingExperiments(projectId, experimentSelection) : undefined,
           needsTasks ? api<TasksPage>(`/projects/${projectId}/tasks?limit=${MEETING_TASK_PAGE_LIMIT}`, {
             cache: "no-store",
           }).catch(() => null) : undefined,
           includeDiagrams ? listRoadmapMilestones(projectId) : undefined,
+          includeDiagrams ? listPaperRelations(projectId) : undefined,
         ]);
         if (needsTasks && (!page || !Array.isArray(page.items) || !Number.isInteger(page.total) || page.total < page.items.length)) {
           setExportError("无法读取项目任务。请重试，或取消附带任务图后导出周报。");
@@ -105,8 +106,13 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
           setExportError("无法读取项目里程碑。请重试，或取消附带路线图和任务依赖图后导出周报。");
           return;
         }
+        if (includeDiagrams && !paperRelations) {
+          setExportError("无法读取项目文献矩阵。请重试，或取消附带论文关系图后导出周报。");
+          return;
+        }
         const readAt = new Date().toISOString();
         const diagrams = page && milestones ? buildMeetingProjectDiagrams(projectId, saved, readAt, milestones, page) : undefined;
+        if (paperRelations) paperRelations.readAt = readAt;
         const snapshot = includeSchedule && page
           ? (await import("@/lib/meetingGanttSnapshot")).buildMeetingGanttSnapshot({
             reportId: saved.id,
@@ -116,7 +122,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
             tasks: page.items,
             totalTaskCount: page.total,
           }) : undefined;
-        await downloadMeetingPptx(saved, label, snapshot, theme, experiments, diagrams);
+        await downloadMeetingPptx(saved, label, snapshot, theme, experiments, diagrams, paperRelations ?? undefined);
       } else {
         const { buildDeliveryBundle, downloadDeliveryBundle } = await import("@/lib/deliveryBundle");
         const scheduleFile = includeSchedule
@@ -179,7 +185,7 @@ function ReportView({ report, zone, fileUrl, versionUrl, projectId, canWrite }: 
     <label className="row">
       <input type="checkbox" checked={includeDiagrams} disabled={exporting !== null}
         onChange={(event) => setIncludeDiagrams(event.target.checked)} />
-      附带里程碑路线图和任务依赖图（仅独立 PPTX）
+      附带里程碑路线图、任务依赖图和论文关系图（仅独立 PPTX）
     </label>
     <label className="row">
       组会 PPTX 风格（仅独立导出）

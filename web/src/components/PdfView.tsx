@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { ReaderOutline } from "@/components/PdfOutline";
 import { PdfHighlight, PdfSelection } from "@/components/PdfSelection";
+import { api, ApiFailure } from "@/lib/api";
 import type { Block, GlyphGeometry, PdfBox } from "@/lib/types";
 
 type PdfDocument = import("pdfjs-dist").PDFDocumentProxy;
@@ -11,6 +12,15 @@ type LoadingTask = import("pdfjs-dist").PDFDocumentLoadingTask;
 type RenderTask = import("pdfjs-dist").RenderTask;
 
 const SCALE = 1.4;
+
+type OcrBox = { text: string; confidence: number; box: PdfBox };
+type OcrPage = {
+  paper_id: string;
+  version_id: string;
+  page: number;
+  page_count: number | null;
+  boxes: OcrBox[];
+};
 
 async function openDocument(url: string): Promise<LoadingTask> {
   const pdfjs = await import("pdfjs-dist");
@@ -37,6 +47,9 @@ export function PdfView({
   onSelectionStart,
   onPageChange,
   onOutline,
+  projectId,
+  paperId,
+  pageHasText = true,
 }: {
   url: string;
   page: number;
@@ -44,6 +57,10 @@ export function PdfView({
   annotationBoxes: { id: string; box: PdfBox }[];
   pendingBoxes: { id: string; box: PdfBox }[];
   geometry: GlyphGeometry[];
+  projectId?: string;
+  paperId?: string;
+  /** False means the parser found no text on this page, so OCR is a reasonable fallback. */
+  pageHasText?: boolean;
   onSelectRange: (blockId: string, start: number, end: number, endBlockId: string) => void;
   onSelectionStart: () => void;
   onPageChange: (page: number) => void;
@@ -53,6 +70,34 @@ export function PdfView({
   const [document, setDocument] = useState<PdfDocument | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [renderedPage, setRenderedPage] = useState<number | null>(null);
+  const [ocrOn, setOcrOn] = useState(false);
+  const [ocr, setOcr] = useState<OcrPage | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrError, setOcrError] = useState<ApiFailure | null>(null);
+
+  useEffect(() => {
+    if (!ocrOn || !projectId || !paperId) {
+      return;
+    }
+    // Fetch only because the user asked (or the page changed while the toggle is on).
+    let current = true;
+    setOcrBusy(true);
+    setOcrError(null);
+    setOcr(null);
+    api<OcrPage>(`/projects/${projectId}/papers/${paperId}/ocr?page=${page}`)
+      .then((data) => {
+        if (current && data.page === page) setOcr(data);
+      })
+      .catch((error: unknown) => {
+        if (current) setOcrError(error as ApiFailure);
+      })
+      .finally(() => {
+        if (current) setOcrBusy(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [ocrOn, page, projectId, paperId]);
 
   useEffect(() => {
     let current = true;
@@ -147,7 +192,30 @@ export function PdfView({
         >
           下一页
         </button>
+        {projectId && paperId && (
+          <button
+            type="button"
+            data-testid="ocr-toggle"
+            aria-pressed={ocrOn}
+            disabled={ocrBusy}
+            onClick={() => setOcrOn((value) => !value)}
+          >
+            {ocrBusy ? "正在识别…" : "OCR 文字框"}
+          </button>
+        )}
       </div>
+      {projectId && paperId && !pageHasText && (
+        <p className="muted small" data-testid="ocr-hint">
+          这一页没有可提取的文字层；可以打开「OCR 文字框」尝试识别扫描文字。
+        </p>
+      )}
+      {ocrError && (
+        <p className="notice error" role="alert" data-testid="ocr-error">
+          {ocrError.status === 503
+            ? "本机没有安装 tesseract，OCR 不可用。"
+            : "OCR 识别失败，请稍后重试。"}
+        </p>
+      )}
       {!document && <p className="muted">正在加载 PDF…</p>}
       <div
         className="pdf-page"
@@ -162,6 +230,23 @@ export function PdfView({
             ))}
             {pendingBoxes.map(({ id, box }) => <PdfHighlight key={id} box={box} kind="preview" />)}
             {pendingBoxes.length === 0 && box && <PdfHighlight box={box} />}
+            {ocrOn && ocr?.page === page && ocr.boxes.map((item, index) => (
+              <div
+                key={`${index}:${item.text}`}
+                className="pdf-ocr-box"
+                data-testid="ocr-box"
+                data-confidence={item.confidence}
+                title={`${item.text} · ${Math.round(item.confidence * 100)}%`}
+                style={{
+                  left: `${item.box[0] * 100}%`,
+                  top: `${item.box[1] * 100}%`,
+                  width: `${(item.box[2] - item.box[0]) * 100}%`,
+                  height: `${(item.box[3] - item.box[1]) * 100}%`,
+                }}
+              >
+                <span>{item.text}</span>
+              </div>
+            ))}
             {geometry.length > 0 && (
               <PdfSelection
                 key={page}

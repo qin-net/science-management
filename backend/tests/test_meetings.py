@@ -255,6 +255,52 @@ def test_h1_ties_are_broken_by_creation_order(owner: Account):
     assert overview(owner)["next_meeting"]["id"] == first["id"]
 
 
+def test_ics_import_creates_one_off_events_and_skips_duplicates(owner: Account):
+    project = owner.new_project()["id"]
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "UID:a@example.com",
+            "DTSTART:20300101T090000Z",
+            "DTEND:20300101T103000Z",
+            "SUMMARY:组会 A",
+            "LOCATION:Room 1",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:b@example.com",
+            "DTSTART:20300102T090000Z",
+            "DURATION:PT45M",
+            "SUMMARY:组会 B",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ]
+    )
+    response = owner.client.post(api(project, "/import-ics"), json={"ics": ics})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["created"] == 2 and body["skipped"] == 0
+    assert [item["title"] for item in body["items"]] == ["组会 A", "组会 B"]
+    assert body["items"][0]["duration_minutes"] == 90
+    assert body["items"][1]["duration_minutes"] == 45
+
+    again = owner.client.post(api(project, "/import-ics"), json={"ics": ics})
+    assert again.status_code == 200, again.text
+    assert again.json()["created"] == 0 and again.json()["skipped"] == 2
+    listed = owner.client.get(api(project)).json()
+    assert listed["total"] == 2
+
+    recurring = ics.replace("DURATION:PT45M", "RRULE:FREQ=WEEKLY")
+    rejected = owner.client.post(api(project, "/import-ics"), json={"ics": recurring})
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["error"]["code"] == "invalid_calendar"
+
+    viewer = add_member(owner, "viewer")
+    assert viewer.client.post(api(project, "/import-ics"), json={"ics": ics}).status_code == 403
+
+
 def test_h1_deleting_the_next_one_moves_to_the_following(owner: Account):
     project = owner.new_project()["id"]
     a = make(owner, project, "a", starts_at=when(days=1))
