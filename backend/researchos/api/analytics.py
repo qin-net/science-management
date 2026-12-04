@@ -4,6 +4,7 @@ All numbers come from rows already in the database. The response is computed fro
 server clock reading (`generated_at`) and its UTC date; nothing is cached and no model is used.
 """
 
+import re
 import uuid
 from datetime import UTC, date, datetime
 from typing import Literal, NamedTuple
@@ -17,9 +18,12 @@ from researchos.db import get_db
 from researchos.models import (
     OPEN_TASK_STATUSES,
     TASK_STATUSES,
+    ExperimentArtifact,
     ExperimentRun,
     Milestone,
     MilestoneVersion,
+    Paper,
+    PaperVersion,
     SubmissionDeadline,
     Task,
     TaskDependency,
@@ -32,6 +36,16 @@ router = APIRouter(prefix="/projects/{project_id}/analytics", tags=["analytics"]
 EXAMPLE_LIMIT = 5
 DUE_SOON_DAYS = 14
 SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
+
+# PROJ-08: deterministic duplicate-title detection. No embeddings, no external calls.
+DUPLICATE_PAPER_LIMIT = 200
+DUPLICATE_JACCARD_PERCENT = 80  # Jaccard >= 0.80 means intersection * 100 >= union * 80.
+DUPLICATE_MIN_TOKENS = 3
+
+# PROJ-08: documented storage quota for the deterministic resource rule. Paper versions and
+# experiment artifacts already carry size_bytes, so the rule uses those real columns.
+STORAGE_QUOTA_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+STORAGE_WARNING_PERCENT = 90
 
 
 class AnalyticsTasks(BaseModel):
@@ -234,6 +248,99 @@ def _examples(rows: list) -> list[AnalyticsRiskExample]:
         AnalyticsRiskExample(id=row.id, name=row.title)
         for row in rows[:EXAMPLE_LIMIT]
     ]
+
+
+def _title_tokens(title: str) -> set[str]:
+    """Lowercased word tokens; punctuation and spacing do not create a match by themselves."""
+    return set(re.findall(r"\w+", title.casefold()))
+
+
+def _duplicate_research(db: Session, project_id: uuid.UUID) -> AnalyticsRisk | None:
+    """Pairwise normalized-title Jaccard over at most the documented number of papers.
+
+    This is a lexical fact, not a semantic judgement: it only says that two stored titles share
+    enough normalized tokens that a person may want to check whether they are duplicates.
+    """
+    papers = db.execute(
+        select(Paper.id, Paper.title)
+        .where(
+            Paper.project_id == project_id,
+            Paper.title.is_not(None),
+        )
+        .order_by(Paper.created_at, Paper.id)
+        .limit(DUPLICATE_PAPER_LIMIT)
+    ).all()
+    tokenized = [
+        (row.id, row.title.strip(), _title_tokens(row.title))
+        for row in papers
+        if row.title and row.title.strip() and len(_title_tokens(row.title)) >= DUPLICATE_MIN_TOKENS
+    ]
+    pairs: list[tuple] = []
+    for left in range(len(tokenized)):
+        for right in range(left + 1, len(tokenized)):
+            left_paper, right_paper = tokenized[left], tokenized[right]
+            intersection = left_paper[2] & right_paper[2]
+            union = left_paper[2] | right_paper[2]
+            if union and len(intersection) * 100 >= len(union) * DUPLICATE_JACCARD_PERCENT:
+                pairs.append((left_paper, right_paper))
+    if not pairs:
+        return None
+    return AnalyticsRisk(
+        id="duplicate_research",
+        severity="warning",
+        count=len(pairs),
+        message_zh=(
+            f"发现 {len(pairs)} 对标题高度相似的论文"
+            f"（Jaccard ≥ 0.{DUPLICATE_JACCARD_PERCENT}，至少 {DUPLICATE_MIN_TOKENS} 个词元），"
+            "请人工确认是否为重复研究。"
+        ),
+        examples=[
+            AnalyticsRiskExample(
+                id=left[0],
+                name=f"{left[1]} ↔ {right[1]}",
+            )
+            for left, right in pairs[:EXAMPLE_LIMIT]
+        ],
+    )
+
+
+def _stored_bytes(db: Session, project_id: uuid.UUID) -> int:
+    """Bytes already recorded for the project's paper versions and experiment artifacts."""
+    paper_bytes = db.scalar(
+        select(func.coalesce(func.sum(PaperVersion.size_bytes), 0)).where(
+            PaperVersion.project_id == project_id
+        )
+    )
+    artifact_bytes = db.scalar(
+        select(func.coalesce(func.sum(ExperimentArtifact.size_bytes), 0))
+        .join(ExperimentRun, ExperimentRun.id == ExperimentArtifact.run_id)
+        .where(ExperimentRun.project_id == project_id)
+    )
+    return int(paper_bytes or 0) + int(artifact_bytes or 0)
+
+
+def _resource_insufficiency(db: Session, project_id: uuid.UUID) -> AnalyticsRisk | None:
+    """A documented quota compared with the bytes the database already records.
+
+    No database column is invented: paper versions and experiment artifacts both have
+    ``size_bytes``. There is no example list because the finding is an aggregate, not one object.
+    """
+    used = _stored_bytes(db, project_id)
+    if used * 100 < STORAGE_QUOTA_BYTES * STORAGE_WARNING_PERCENT:
+        return None
+    at_or_over_quota = used >= STORAGE_QUOTA_BYTES
+    percent = used * 100 // STORAGE_QUOTA_BYTES
+    message = (
+        f"项目已使用 {used} 字节存储（配额 {STORAGE_QUOTA_BYTES} 字节，约 {percent}%），"
+        + ("已达到或超过配额。" if at_or_over_quota else "已接近配额，请整理历史版本与产物。")
+    )
+    return AnalyticsRisk(
+        id="resource_insufficiency",
+        severity="critical" if at_or_over_quota else "warning",
+        count=used,
+        message_zh=message,
+        examples=[],
+    )
 
 
 @router.get("", response_model=ProjectAnalytics)
@@ -449,6 +556,14 @@ def project_analytics(
             )
         )
     risks.sort(key=lambda risk: (SEVERITY_ORDER[risk.severity], risk.id))
+
+    # PROJ-08 risks are appended after the established rules, never woven into their order.
+    duplicate = _duplicate_research(db, project.id)
+    if duplicate is not None:
+        risks.append(duplicate)
+    resource = _resource_insufficiency(db, project.id)
+    if resource is not None:
+        risks.append(resource)
 
     return ProjectAnalytics(
         project_id=project.id,

@@ -12,6 +12,7 @@ from sqlalchemy import text
 from researchos.db import get_engine
 from tests.conftest import Account, add_member, sign_up
 from tests.fake_model import message_reply
+from tests.pdf_samples import text_pdf
 
 
 def url(account: Account) -> str:
@@ -86,7 +87,7 @@ def submission(account: Account, project_id: str, venue: str, **delta) -> dict:
     return response.json()
 
 
-def run(account: Account, project_id: str, title: str, outcome: str) -> dict:
+def run(account: Account, project_id: str, title: str, outcome: str, **fields) -> dict:
     response = account.client.post(
         f"/api/v1/projects/{project_id}/experiment-runs",
         json={
@@ -98,9 +99,55 @@ def run(account: Account, project_id: str, title: str, outcome: str) -> dict:
             "parameters": "batch=4",
             "result": "Recorded from the external run.",
             "outcome": outcome,
+            **fields,
         },
     )
     assert response.status_code == 201, response.text
+    return response.json()
+
+
+def upload(account: Account, project_id: str, marker: str) -> dict:
+    response = account.upload(project_id, text_pdf(marker))
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+def mark_read(account: Account, project_id: str, paper: dict) -> dict:
+    version = paper["current_version"]["id"]
+    response = account.client.put(
+        f"/api/v1/projects/{project_id}/papers/{paper['id']}/versions/{version}/reading",
+        json={"read": True},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def dataset_input(account: Account, project_id: str, name: str) -> dict:
+    response = account.client.post(
+        f"/api/v1/projects/{project_id}/experiment-input-versions",
+        json={
+            "kind": "dataset",
+            "name": name,
+            "version": "v1",
+            "source": "https://example.org/dataset",
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def manuscript(account: Account, project_id: str, title: str) -> dict:
+    question = account.client.post(
+        f"/api/v1/projects/{project_id}/research-questions",
+        json={"question": "What is the next submission?"},
+    )
+    assert question.status_code == 201, question.text
+    response = account.client.put(
+        f"/api/v1/projects/{project_id}/research-questions/"
+        f"{question.json()['id']}/manuscript",
+        json={"title": title, "draft": "A stored draft.", "expected_version": 0},
+    )
+    assert response.status_code == 200, response.text
     return response.json()
 
 
@@ -493,3 +540,140 @@ def test_r12_model_explanations_must_stay_inside_the_computed_facts(owner: Accou
     assert banned["source"] == "fallback"
     assert banned["why_fallback"] == "invalid_output"
     assert "概率" not in banned["explanation"]
+
+
+# --- HOME-13 opportunities: deterministic, evidence-backed and separate from risks ------------
+
+
+def age_reads(project_id: str, days: int) -> None:
+    """Move personal reading events for one project's versions outside the window."""
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE research_events SET created_at = now() - make_interval(days => :d) "
+                "WHERE project_id IS NULL "
+                "AND event_type IN ('reader.marked_read','reader.mark_removed') "
+                "AND object_id IN (SELECT id FROM paper_versions WHERE project_id = :id)"
+            ),
+            {"d": days, "id": project_id},
+        )
+
+
+def test_home13_reading_momentum_needs_three_recent_personal_marks(owner: Account):
+    project = owner.new_project("Reading pace")["id"]
+    papers = [upload(owner, project, f"paper {index}") for index in range(3)]
+    for paper in papers[:2]:
+        mark_read(owner, project, paper)
+    absent(pulse(owner), "reading_momentum", project)
+
+    mark_read(owner, project, papers[2])
+    hit = only(pulse(owner), "reading_momentum", project)
+    assert hit["kind"] == "opportunity"
+    assert hit["severity"] == "info"
+    assert hit["count"] == 3
+    assert hit["window_days"] == 7 and hit["threshold"] == 3
+    assert {ref["id"] for ref in hit["evidence"]} == {
+        paper["current_version"]["id"] for paper in papers
+    }
+    assert all(ref["kind"] == "paper_version" for ref in hit["evidence"])
+
+    # The window is fixed: the same marks moved outside seven days no longer fire.
+    old = owner.new_project("Old reading")["id"]
+    old_papers = [upload(owner, old, f"old {index}") for index in range(3)]
+    for paper in old_papers:
+        mark_read(owner, old, paper)
+    age_reads(old, 8)
+    absent(pulse(owner), "reading_momentum", old)
+
+    # Marks are personal: a viewer without marks does not inherit the owner's opportunity.
+    viewer = add_member(owner, "viewer")
+    absent(pulse(viewer), "reading_momentum", project)
+    assert sign_up().client.get(url(owner)).status_code == 404
+
+    # Archived projects contribute neither risks nor opportunities.
+    archive(owner, project)
+    absent(pulse(owner), "reading_momentum", project)
+
+
+def test_home13_manuscript_submission_window_is_an_opportunity(owner: Account):
+    project = owner.new_project("Writing")["id"]
+    submission(owner, project, "in window", days=20)
+    absent(pulse(owner), "manuscript_submission_window", project)
+
+    manuscript(owner, project, "First draft")
+    hit = only(pulse(owner), "manuscript_submission_window", project)
+    assert hit["kind"] == "opportunity"
+    assert hit["severity"] == "info"
+    assert hit["count"] == 1
+    assert hit["window_days"] == 30
+    assert hit["facts"]["manuscripts"] == 1
+    assert hit["facts"]["due_submissions"] == 1
+    assert hit["facts"]["days_left"] == 20
+    assert [ref["kind"] for ref in hit["evidence"]] == ["submission", "manuscript"]
+
+    # A manuscript without a near deadline is not an opportunity.
+    later = owner.new_project("Later venue")["id"]
+    manuscript(owner, later, "Draft")
+    submission(owner, later, "outside window", days=40)
+    absent(pulse(owner), "manuscript_submission_window", later)
+
+    # Archived projects are excluded.
+    archived = owner.new_project("Archived writing")["id"]
+    manuscript(owner, archived, "Draft")
+    submission(owner, archived, "in window", days=20)
+    archive(owner, archived)
+    absent(pulse(owner), "manuscript_submission_window", archived)
+
+
+def test_home13_reusable_dataset_needs_two_recent_runs(owner: Account):
+    project = owner.new_project("Dataset reuse")["id"]
+    dataset = dataset_input(owner, project, "benchmark")
+    first = run(owner, project, "run one", "completed", dataset_input_id=dataset["id"])
+    absent(pulse(owner), "reusable_dataset", project)
+
+    second = run(owner, project, "run two", "failed", dataset_input_id=dataset["id"])
+    hit = only(pulse(owner), "reusable_dataset", project)
+    assert hit["kind"] == "opportunity"
+    assert hit["severity"] == "info"
+    assert hit["count"] == 1
+    assert hit["window_days"] == 30 and hit["threshold"] == 2
+    assert hit["facts"]["reusable_datasets"] == 1
+    assert hit["evidence"][0]["kind"] == "experiment_input"
+    assert hit["evidence"][0]["id"] == dataset["id"]
+
+    # Both runs must stay inside the fixed window.
+    age_row("experiment_runs", first["id"], 31)
+    age_row("experiment_runs", second["id"], 31)
+    absent(pulse(owner), "reusable_dataset", project)
+
+    archived = owner.new_project("Archived dataset")["id"]
+    old_dataset = dataset_input(owner, archived, "old benchmark")
+    run(owner, archived, "a", "completed", dataset_input_id=old_dataset["id"])
+    run(owner, archived, "b", "completed", dataset_input_id=old_dataset["id"])
+    archive(owner, archived)
+    absent(pulse(owner), "reusable_dataset", archived)
+
+
+def test_home13_opportunities_sort_after_risks_and_explain_falls_back(
+    owner: Account, model_api, settings
+):
+    project = owner.new_project("Mixed signals")["id"]
+    task(owner, project, "late", due_date=day(-1))
+    for index in range(3):
+        mark_read(owner, project, upload(owner, project, f"read {index}"))
+
+    data = pulse(owner)
+    kinds = [item["kind"] for item in data["items"]]
+    assert "risk" in kinds and "opportunity" in kinds
+    last_risk = max(index for index, kind in enumerate(kinds) if kind == "risk")
+    first_opportunity = min(index for index, kind in enumerate(kinds) if kind == "opportunity")
+    assert first_opportunity > last_risk
+    assert only(data, "overdue_tasks", project)["kind"] == "risk"
+
+    opportunity = only(data, "reading_momentum", project)
+    settings.set(anthropic_api_key="")
+    body = explain(owner, opportunity["id"]).json()
+    assert body["source"] == "fallback"
+    assert body["why_fallback"] == "model_not_configured"
+    assert body["explanation"].startswith(opportunity["message_zh"])
+    assert model_api.calls == []

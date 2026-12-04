@@ -5,7 +5,11 @@ Real PostgreSQL, no mocks. The suite never starts a worker or a model.
 
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import text
+
+from researchos.db import get_engine
 from tests.conftest import Account, add_member, sign_up
+from tests.pdf_samples import text_pdf
 
 
 def endpoint(project_id: str) -> str:
@@ -96,6 +100,28 @@ def archive(account: Account, project_id: str) -> None:
         json={"status": "archived", "expected_version": current["version"]},
     )
     assert response.status_code == 200, response.text
+
+
+def upload_paper(account: Account, project_id: str, marker: str) -> dict:
+    response = account.upload(project_id, text_pdf(marker))
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+def set_title(account: Account, project_id: str, paper: dict, title: str) -> dict:
+    response = account.client.patch(
+        f"/api/v1/projects/{project_id}/papers/{paper['id']}", json={"title": title}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def set_version_bytes(project_id: str, size: int) -> None:
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE paper_versions SET size_bytes = :size WHERE project_id = :id"),
+            {"size": size, "id": project_id},
+        )
 
 
 def rule(data: dict, rule_id: str) -> dict | None:
@@ -371,3 +397,112 @@ def test_a9_risks_are_ordered_and_the_cancelled_project_is_info(owner: Account):
     assert [item["id"] for item in data["risks"]] == ["all_tasks_cancelled"]
     assert data["risks"][0]["severity"] == "info"
     assert data["risks"][0]["count"] == 2
+
+
+# --- PROJ-08: duplicate-research similarity and resource insufficiency ------------------------
+
+
+def test_proj08_duplicate_research_uses_normalized_title_jaccard(owner: Account):
+    project = owner.new_project("Duplicates")["id"]
+    title = "Deep learning for protein structure prediction"
+    first = set_title(owner, project, upload_paper(owner, project, "a"), title)
+    second = set_title(owner, project, upload_paper(owner, project, "b"), title)
+    third = set_title(
+        owner, project, upload_paper(owner, project, "c"), title + " methods"
+    )
+    task(owner, project, "a late task", due_date=day(-1))
+
+    data = analytics(owner, project)
+    # New PROJ-08 rules append after the established, separately sorted risk rules.
+    assert [item["id"] for item in data["risks"]] == [
+        "overdue_tasks",
+        "duplicate_research",
+    ]
+    hit = rule(data, "duplicate_research")
+    assert hit is not None
+    assert hit["severity"] == "warning"
+    # A-B, A-C and B-C all clear the 0.80 Jaccard threshold.
+    assert hit["count"] == 3
+    assert 1 <= len(hit["examples"]) <= 5
+    assert all(" ↔ " in example["name"] for example in hit["examples"])
+    named = " ".join(example["name"] for example in hit["examples"])
+    assert "prediction" in named and "methods" in named
+
+    # Archived projects remain readable and a viewer sees the same computed risks.
+    viewer = add_member(owner, "viewer")
+    assert rule(analytics(viewer, project), "duplicate_research") is not None
+    archive(owner, project)
+    archived = rule(analytics(owner, project), "duplicate_research")
+    assert archived is not None and archived["count"] == 3
+    assert sign_up().client.get(endpoint(project)).status_code == 404
+
+    assert first["id"] != second["id"] != third["id"]
+
+
+def test_proj08_duplicate_research_below_threshold_is_absent(owner: Account):
+    project = owner.new_project("Distinct titles")["id"]
+    set_title(
+        owner,
+        project,
+        upload_paper(owner, project, "x"),
+        "Protein structure prediction",
+    )
+    set_title(
+        owner,
+        project,
+        upload_paper(owner, project, "y"),
+        "Deep learning for protein structure prediction",
+    )
+    # Two-token titles are excluded even when identical.
+    set_title(owner, project, upload_paper(owner, project, "z"), "Deep learning")
+    set_title(owner, project, upload_paper(owner, project, "w"), "Deep learning")
+
+    assert rule(analytics(owner, project), "duplicate_research") is None
+
+
+def test_proj08_resource_insufficiency_warns_at_ninety_percent_and_critical_at_quota(
+    owner: Account,
+):
+    quota = 2 * 1024 * 1024 * 1024
+    project = owner.new_project("Storage")["id"]
+    upload_paper(owner, project, "storage")
+
+    set_version_bytes(project, quota * 89 // 100)
+    assert rule(analytics(owner, project), "resource_insufficiency") is None
+
+    warning_size = quota * 90 // 100 + 1
+    set_version_bytes(project, warning_size)
+    warning = rule(analytics(owner, project), "resource_insufficiency")
+    assert warning is not None
+    assert warning["severity"] == "warning"
+    assert warning["count"] >= warning_size
+    assert "配额" in warning["message_zh"] and "字节" in warning["message_zh"]
+
+    # Just below the quota is still only a warning, not critical.
+    set_version_bytes(project, quota - 1)
+    assert rule(analytics(owner, project), "resource_insufficiency")["severity"] == "warning"
+
+    set_version_bytes(project, quota)
+    critical = rule(analytics(owner, project), "resource_insufficiency")
+    assert critical is not None and critical["severity"] == "critical"
+    assert critical["count"] >= quota
+
+    viewer = add_member(owner, "viewer")
+    assert (
+        rule(analytics(viewer, project), "resource_insufficiency")["severity"] == "critical"
+    )
+    archive(owner, project)
+    assert (
+        rule(analytics(owner, project), "resource_insufficiency")["severity"] == "critical"
+    )
+    assert sign_up().client.get(endpoint(project)).status_code == 404
+
+
+def test_proj08_resource_insufficiency_has_no_false_positive_on_an_empty_project(
+    owner: Account,
+):
+    project = owner.new_project("No bytes")["id"]
+    data = analytics(owner, project)
+    assert rule(data, "resource_insufficiency") is None
+    assert rule(data, "duplicate_research") is None
+    assert data["risks"] == [] and data["risks_empty_reason"] == "no_risks"

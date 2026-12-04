@@ -8,7 +8,16 @@ import { api, ApiFailure, sendJson } from "@/lib/api";
 import { useResource } from "@/lib/useResource";
 
 type Severity = "critical" | "warning" | "info";
-type EvidenceKind = "task" | "milestone" | "submission" | "experiment_run" | "project";
+type PulseKind = "risk" | "opportunity";
+type EvidenceKind =
+  | "task"
+  | "milestone"
+  | "submission"
+  | "experiment_run"
+  | "project"
+  | "paper_version"
+  | "manuscript"
+  | "experiment_input";
 
 type Evidence = {
   kind: EvidenceKind;
@@ -22,6 +31,7 @@ type Evidence = {
 type PulseItem = {
   id: string;
   rule_id: string;
+  kind: PulseKind;
   severity: Severity;
   project_id: string;
   project_name: string;
@@ -68,6 +78,14 @@ const RULE_LABELS: Record<string, string> = {
   stalled_project: "项目停滞",
   submission_due_soon: "投稿临近",
   workload_spike: "工作量集中",
+  reading_momentum: "阅读推进",
+  manuscript_submission_window: "稿件可投稿",
+  reusable_dataset: "可复用数据集",
+};
+
+const KIND_LABELS: Record<PulseKind, string> = {
+  risk: "风险",
+  opportunity: "机会",
 };
 
 const FACT_LABELS: Record<string, string> = {
@@ -85,6 +103,11 @@ const FACT_LABELS: Record<string, string> = {
   days_left: "剩余天数",
   earliest_deadline_at: "最早截止",
   open_tasks_created: "新建未完成任务",
+  read_versions: "已读论文",
+  latest_read_at: "最近标记",
+  manuscripts: "稿件",
+  due_submissions: "临期投稿",
+  reusable_datasets: "可复用数据集",
 };
 
 const EVIDENCE_LABELS: Record<EvidenceKind, string> = {
@@ -93,6 +116,9 @@ const EVIDENCE_LABELS: Record<EvidenceKind, string> = {
   submission: "投稿",
   experiment_run: "实验运行",
   project: "项目",
+  paper_version: "论文版本",
+  manuscript: "稿件",
+  experiment_input: "实验输入",
 };
 
 function storageKey(workspaceId: string): string {
@@ -159,6 +185,116 @@ export function ResearchPulse({ workspaceId }: { workspaceId: string }) {
 
   const items = data.data?.items ?? [];
   const visible = items.filter((item) => feedback[item.id] !== "dismissed");
+  const risks = visible.filter((item) => item.kind !== "opportunity");
+  const opportunities = visible.filter((item) => item.kind === "opportunity");
+
+  function renderItem(item: PulseItem) {
+    const severity = SEVERITY[item.severity] ?? SEVERITY.info;
+    const explanation = explanations[item.id];
+    const feedbackValue = feedback[item.id];
+    return (
+      <li
+        className="list-item stack"
+        key={item.id}
+        data-testid="pulse-item"
+        data-rule={item.rule_id}
+        data-kind={item.kind}
+        data-severity={item.severity}
+        data-item-id={item.id}
+      >
+        <div className="row-between">
+          <span
+            className={item.kind === "opportunity" ? "badge succeeded" : severity.className}
+            data-testid="pulse-severity"
+          >
+            {KIND_LABELS[item.kind] ?? item.kind} · {severity.label} ·{" "}
+            {RULE_LABELS[item.rule_id] ?? item.rule_id}
+          </span>
+          <Link href={item.project_link} data-testid="pulse-project">
+            {item.project_name}
+          </Link>
+        </div>
+        <span className="small" data-testid="pulse-message">
+          {item.message_zh}
+        </span>
+        <span className="muted small" data-testid="pulse-facts">
+          计算事实：
+          {Object.entries(item.facts)
+            .filter(([, value]) => value !== null)
+            .map(([key, value]) => `${FACT_LABELS[key] ?? key} ${String(value)}`)
+            .join(" · ")}
+          （UTC）
+        </span>
+        <span className="muted small" data-testid="pulse-evidence">
+          证据：
+          {item.evidence.map((ref, index) => (
+            <span key={`${ref.kind}:${ref.id}`}>
+              {index > 0 ? "、" : ""}
+              <Link href={ref.link}>
+                {EVIDENCE_LABELS[ref.kind] ?? ref.kind}「{ref.name}」
+              </Link>
+            </span>
+          ))}
+        </span>
+        <div className="row-between">
+          <div className="row">
+            {!explanation && (
+              <button
+                data-testid="pulse-explain"
+                onClick={() => void explain(item.id)}
+                disabled={explaining === item.id}
+              >
+                {explaining === item.id ? "生成中…" : "AI 解释"}
+              </button>
+            )}
+            <button
+              data-testid="pulse-feedback-helpful"
+              aria-pressed={feedbackValue === "helpful"}
+              onClick={() => mark(item.id, "helpful")}
+            >
+              有帮助
+            </button>
+            <button
+              data-testid="pulse-feedback-unhelpful"
+              aria-pressed={feedbackValue === "unhelpful"}
+              onClick={() => mark(item.id, "unhelpful")}
+            >
+              没帮助
+            </button>
+            <button
+              data-testid="pulse-feedback-dismiss"
+              onClick={() => mark(item.id, "dismissed")}
+            >
+              忽略
+            </button>
+          </div>
+          {feedbackValue && feedbackValue !== "dismissed" && (
+            <span className="muted small" data-testid="pulse-feedback-state">
+              {feedbackValue === "helpful" ? "已标记有帮助" : "已标记没帮助"}（仅本会话）
+            </span>
+          )}
+        </div>
+        {explainErrors[item.id] && (
+          <div className="notice error" data-testid="pulse-explain-error">
+            {explainErrors[item.id]}
+          </div>
+        )}
+        {explanation && (
+          <div
+            className="small"
+            data-testid="pulse-explanation"
+            data-source={explanation.source}
+          >
+            <strong>{explanation.source === "model" ? "AI 解释" : "规则解释"}</strong>
+            <span> · {explanation.explanation}</span>
+            {explanation.source === "fallback" && (
+              <span className="muted"> （模型未配置、不可用或输出未通过校验）</span>
+            )}
+          </div>
+        )}
+      </li>
+    );
+  }
 
   return (
     <section className="panel stack" data-testid="research-pulse" aria-label="Research Pulse 风险与提醒">
@@ -185,116 +321,21 @@ export function ResearchPulse({ workspaceId }: { workspaceId: string }) {
           全部提醒已忽略（仅本会话，刷新页面数据仍会重新计算）。
         </div>
       )}
-      {visible.length > 0 && (
-        <ul className="list" data-testid="pulse-list">
-          {visible.map((item) => {
-            const severity = SEVERITY[item.severity] ?? SEVERITY.info;
-            const explanation = explanations[item.id];
-            const feedbackValue = feedback[item.id];
-            return (
-              <li
-                className="list-item stack"
-                key={item.id}
-                data-testid="pulse-item"
-                data-rule={item.rule_id}
-                data-severity={item.severity}
-                data-item-id={item.id}
-              >
-                <div className="row-between">
-                  <span className={severity.className} data-testid="pulse-severity">
-                    {severity.label} · {RULE_LABELS[item.rule_id] ?? item.rule_id}
-                  </span>
-                  <Link href={item.project_link} data-testid="pulse-project">
-                    {item.project_name}
-                  </Link>
-                </div>
-                <span className="small" data-testid="pulse-message">
-                  {item.message_zh}
-                </span>
-                <span className="muted small" data-testid="pulse-facts">
-                  计算事实：
-                  {Object.entries(item.facts)
-                    .filter(([, value]) => value !== null)
-                    .map(([key, value]) => `${FACT_LABELS[key] ?? key} ${String(value)}`)
-                    .join(" · ")}
-                  （UTC）
-                </span>
-                <span className="muted small" data-testid="pulse-evidence">
-                  证据：
-                  {item.evidence.map((ref, index) => (
-                    <span key={`${ref.kind}:${ref.id}`}>
-                      {index > 0 ? "、" : ""}
-                      <Link href={ref.link}>
-                        {EVIDENCE_LABELS[ref.kind] ?? ref.kind}「{ref.name}」
-                      </Link>
-                    </span>
-                  ))}
-                </span>
-                <div className="row-between">
-                  <div className="row">
-                    {!explanation && (
-                      <button
-                        data-testid="pulse-explain"
-                        onClick={() => void explain(item.id)}
-                        disabled={explaining === item.id}
-                      >
-                        {explaining === item.id ? "生成中…" : "AI 解释"}
-                      </button>
-                    )}
-                    <button
-                      data-testid="pulse-feedback-helpful"
-                      aria-pressed={feedbackValue === "helpful"}
-                      onClick={() => mark(item.id, "helpful")}
-                    >
-                      有帮助
-                    </button>
-                    <button
-                      data-testid="pulse-feedback-unhelpful"
-                      aria-pressed={feedbackValue === "unhelpful"}
-                      onClick={() => mark(item.id, "unhelpful")}
-                    >
-                      没帮助
-                    </button>
-                    <button
-                      data-testid="pulse-feedback-dismiss"
-                      onClick={() => mark(item.id, "dismissed")}
-                    >
-                      忽略
-                    </button>
-                  </div>
-                  {feedbackValue && feedbackValue !== "dismissed" && (
-                    <span className="muted small" data-testid="pulse-feedback-state">
-                      {feedbackValue === "helpful" ? "已标记有帮助" : "已标记没帮助"}（仅本会话）
-                    </span>
-                  )}
-                </div>
-                {explainErrors[item.id] && (
-                  <div className="notice error" data-testid="pulse-explain-error">
-                    {explainErrors[item.id]}
-                  </div>
-                )}
-                {explanation && (
-                  <div
-                    className="small"
-                    data-testid="pulse-explanation"
-                    data-source={explanation.source}
-                  >
-                    <strong>
-                      {explanation.source === "model" ? "AI 解释" : "规则解释"}
-                    </strong>
-                    <span> · {explanation.explanation}</span>
-                    {explanation.source === "fallback" && (
-                      <span className="muted">
-                        {" "}
-                        （模型未配置、不可用或输出未通过校验）
-                      </span>
-                    )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+      {risks.length > 0 && (
+        <div className="stack" data-testid="pulse-risks-section">
+          <h3>风险</h3>
+          <ul className="list" data-testid="pulse-list">
+            {risks.map(renderItem)}
+          </ul>
+        </div>
+      )}
+      {opportunities.length > 0 && (
+        <div className="stack" data-testid="pulse-opportunities-section">
+          <h3>机会</h3>
+          <ul className="list" data-testid="pulse-opportunities">
+            {opportunities.map(renderItem)}
+          </ul>
+        </div>
       )}
       <p className="muted small" data-testid="pulse-note">
         提醒由确定性规则根据任务、里程碑、投稿和实验记录计算；生成解释时才可选调用模型，模型不会改写事实。
