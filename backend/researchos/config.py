@@ -149,6 +149,23 @@ class Settings(BaseSettings):
     notebook_runner_name: str = "container-runner"
     notebook_runner_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
     jupyterhub_url: str = ""
+    # Direct JupyterHub/Jupyter Server backend (specs/jupyterhub-runner.md). ``bridge`` keeps
+    # the historical generic bridge; ``jupyterhub`` talks to the real REST APIs. Credentials
+    # are only read from the environment and never logged or returned.
+    notebook_runner_backend: Literal["bridge", "jupyterhub"] = "bridge"
+    jupyterhub_api_url: str = ""  # e.g. http://127.0.0.1:8000/hub/api
+    jupyterhub_public_url: str = ""  # optional; resolved from the API URL when empty
+    jupyterhub_token: SecretStr = SecretStr("")
+    jupyterhub_username: str = "researchos-runner"
+    jupyter_server_url: str = ""  # direct server base URL; skips the Hub spawn endpoint
+    jupyter_server_token: SecretStr = SecretStr("")
+    jupyter_kernel_name: str = "python3"
+    jupyter_notebook_dir: str = "researchos"
+    jupyter_http_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    jupyter_spawn_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    jupyter_spawn_poll_seconds: float = Field(default=1.0, ge=0.05, le=10)
+    jupyter_execution_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    jupyter_max_output_chars: int = Field(default=20_000, gt=0, le=100_000)
 
     # Browser Worker (specs/browser-worker.md). Playwright is imported lazily; if it is not
     # installed the tool answers 503 instead of pretending a page was read.
@@ -167,6 +184,42 @@ class Settings(BaseSettings):
     code_test_runner_url: str = ""
     code_test_runner_token: SecretStr = SecretStr("")
     code_test_runner_name: str = "test-runner"
+
+    # Presenton self-hosted API (specs/presenton-integration.md). Empty URL disables the
+    # integration explicitly; the documented paths can be overridden per deployment version.
+    presenton_base_url: str = ""
+    presenton_api_key: SecretStr = SecretStr("")
+    presenton_generate_path: str = "/api/v1/presentation/generate"
+    presenton_status_path: str = "/api/v1/presentation/{presentation_id}"
+    presenton_download_path: str = "/api/v1/presentation/{presentation_id}/download"
+    presenton_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    presenton_poll_seconds: float = Field(default=2.0, ge=0.05, le=30)
+    presenton_max_wait_seconds: float = Field(default=180.0, gt=0, le=900)
+    presenton_max_retries: int = Field(default=3, ge=0, le=10)
+    presenton_max_download_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
+    presenton_default_slides: int = Field(default=8, ge=1, le=40)
+    presenton_language: str = "Chinese"
+    presenton_template: str = "general"
+
+    # RAGFlow knowledge backend (specs/ragflow-retrieval.md). Disabled unless the flag and
+    # both URL/key are set. Paths are configurable because upstream versions differ.
+    ragflow_enabled: bool = False
+    ragflow_base_url: str = ""
+    ragflow_api_key: SecretStr = SecretStr("")
+    ragflow_dataset_prefix: str = "researchos"
+    ragflow_create_dataset_path: str = "/api/v1/datasets"
+    ragflow_list_datasets_path: str = "/api/v1/datasets"
+    ragflow_upload_document_path: str = "/api/v1/datasets/{dataset_id}/documents"
+    ragflow_parse_documents_path: str = "/api/v1/datasets/{dataset_id}/chunks"
+    ragflow_list_documents_path: str = "/api/v1/datasets/{dataset_id}/documents"
+    ragflow_retrieval_path: str = "/api/v1/retrieval"
+    ragflow_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    ragflow_parse_wait_seconds: float = Field(default=0.0, ge=0, le=600)
+    ragflow_parse_poll_seconds: float = Field(default=1.0, ge=0.05, le=10)
+    ragflow_top_k: int = Field(default=8, ge=1, le=64)
+    ragflow_similarity_threshold: float = Field(default=0.2, ge=0, le=1)
+    ragflow_vector_similarity_weight: float = Field(default=0.3, ge=0, le=1)
+    ragflow_max_documents_per_sync: int = Field(default=2000, ge=1, le=20_000)
 
     # Agent evaluation trace-export seam (specs/agent-evaluation.md). The adapter name is
     # recorded in the report, but this slice never uploads traces. An empty adapter or URL

@@ -16,6 +16,9 @@ dependencies = [
     "pypdfium2>=5.14.0",
     "sqlalchemy>=2.1",
     "uvicorn[standard]>=0.54.0",
+    # Jupyter Server has no HTTP execute endpoint; the kernel channel is the documented
+    # WebSocket messaging protocol. The sync client is used only for notebook cells.
+    "websockets>=17.0",
 ]
 
 [project.optional-dependencies]

@@ -55,6 +55,7 @@
 | [write-submission.md](./write-submission.md) | P2：投稿目标、确定性投稿检查、审稿意见映射与回复信（WRITE-14） |
 | [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报 |
 | [026-p1-meeting-pptx.md](./026-p1-meeting-pptx.md) | P1.5：离线组会 PPTX |
+| [presenton-integration.md](./presenton-integration.md) | P1：Presenton 自托管生成、轮询、可编辑 PPTX 私有存储（MEET-03/AUDIT-04） |
 | [meeting-intelligence.md](./meeting-intelligence.md) | P2/P3：组会记录提议抽取与回答 rubric 诊断（MEET-10、MEET-13） |
 | [027-p1-delivery-bundle.md](./027-p1-delivery-bundle.md) | P1.6：可核对的组会成果包 |
 | [028-p1-literature-radar.md](./028-p1-literature-radar.md) | P1.6：文献 Radar 手动快照 |
@@ -79,6 +80,7 @@
 | [042-p1-task-timeline.md](./042-p1-task-timeline.md) | P1：任务时间轴、甘特图与日历（PROJ-03） |
 | [043-p0-pdf-annotation-geometry.md](./043-p0-pdf-annotation-geometry.md) | P0 PDF 画布选区批注（READ-08） |
 | [044-p0-private-paper-retrieval.md](./044-p0-private-paper-retrieval.md) | P0 私有全文与长文问答（READ-21、BRAIN-08） |
+| [ragflow-retrieval.md](./ragflow-retrieval.md) | P2：RAGFlow 项目数据集、文档解析、检索与块映射（BRAIN-08/READ-21） |
 | [045-p0-paperqa-adapter.md](./045-p0-paperqa-adapter.md) | P0 PaperQA2 文献问答与版本化引用（READ-21） |
 | [lightrag-retrieval.md](./lightrag-retrieval.md) | P1 可选 LightRAG 项目级检索后端、确定性块映射与问答回退（BRAIN-08） |
 | [046-p0-task-dependencies.md](./046-p0-task-dependencies.md) | P0 前置任务、AI 草案接受与首页待办（HOME-03） |
@@ -95,6 +97,7 @@
 | [auto-survey.md](./auto-survey.md) | P1 基于选定已解析文献的自动综述与证据核对（LIT-13） |
 | [047-p1-lab-opportunity.md](./047-p1-lab-opportunity.md) | P1：研究方向、空白与候选问题、机会报告（LAB-01/02/03） |
 | [lab-notebook-runner.md](./lab-notebook-runner.md) | P2：Notebook、外部 Runner 接缝与 GPU 资源记录（LAB-08/09/11） |
+| [jupyterhub-runner.md](./jupyterhub-runner.md) | P2：真实 JupyterHub/Jupyter Server 客户端与 Notebook 执行（LAB-08/09） |
 | [lab-code-workspace.md](./lab-code-workspace.md) | P2：项目代码工作区、不可变版本、AI 代码助手与 Git 补丁导出（LAB-06/07/10） |
 | [lab-flow-dag.md](./lab-flow-dag.md) | P2/P3：React Flow 实验流程 DAG、校验与版本、编译 seam、数字孪生、有界自动循环（LAB-18/19/20/22） |
 | [code-test-runs.md](./code-test-runs.md) | P2：通过外部 Runner 执行项目已有测试并记录 TestRun（AUDIT-06 / `code.test`） |

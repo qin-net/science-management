@@ -62,7 +62,7 @@ class HttpRunnerAdapter:
 
     def _request(self, method: str, path: str, body: dict | None = None) -> dict:
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        request = Request(
+        request = Request(  # noqa: S310 - the URL is an operator-configured bridge
             f"{self._base}{path}",
             data=data,
             method=method,
@@ -127,12 +127,21 @@ class HttpRunnerAdapter:
 
 
 def get_adapter(settings: Settings) -> RunnerAdapter | None:
-    """Return the configured bridge, or None when no endpoint exists.
+    """Return the configured runner backend, or None when no endpoint exists.
 
-    ``JUPYTERHUB_URL`` alone is intentionally not enough: the notebook engine's login page
-    does not define an execution contract, and treating it as one would fake isolation.
+    ``NOTEBOOK_RUNNER_BACKEND=jupyterhub`` selects the real JupyterHub/Jupyter Server client
+    (specs/jupyterhub-runner.md). The default ``bridge`` keeps the historical generic HTTP
+    contract. ``JUPYTERHUB_URL`` alone is intentionally not enough: the notebook engine's
+    login page does not define an execution contract, and treating it as one would fake
+    isolation.
     """
 
+    if settings.notebook_runner_backend == "jupyterhub":
+        # Imported lazily so the bridge path has no websockets/httpx dependency at import
+        # time and the two backends remain independent seams.
+        from researchos import jupyter_runner
+
+        return jupyter_runner.get_adapter(settings)
     if not settings.notebook_runner_url.strip():
         return None
     return HttpRunnerAdapter(
