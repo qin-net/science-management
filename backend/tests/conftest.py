@@ -63,6 +63,9 @@ os.environ.update(
     MAX_UPLOAD_MB=str(MAX_UPLOAD_MB),
     PARSE_RETRY_BASE_SECONDS="0",
     WORKER_POLL_SECONDS="0.1",
+    # Redis coordination is optional; the default suite must exercise the fallback paths.
+    REDIS_URL="",
+    REDIS_PREFIX="researchos-test",
     ALLOW_REGISTRATION="true",
     PARSER_DEFAULT="pdfium",
     DOCLING_PYTHON="",

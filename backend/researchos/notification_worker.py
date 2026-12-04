@@ -18,11 +18,12 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from researchos import notification_triggers, notifications
+from researchos import notification_triggers, notifications, redis_client
 from researchos.config import Settings, get_settings
 from researchos.db import session_factory
 from researchos.logs import configure_logging
 from researchos.models import NotificationOutbox, User, utcnow
+from researchos.redis_lease import get_lease
 
 log = logging.getLogger("researchos.notification_worker")
 
@@ -194,20 +195,44 @@ class OutboxWorker:
         self.adapters = adapters or build_adapters(self.settings)
         self.stopping = False
         self._next_scan = 0.0
+        # Optional singleton lease around trigger scans. Delivery stays fenced by SKIP LOCKED.
+        self.lease = get_lease(self.settings)
+
+    def _scan_triggers(self, db, now) -> None:
+        if time.monotonic() < self._next_scan:
+            return
+        token = None
+        contended = False
+        if self.lease is not None:
+            try:
+                token = self.lease.acquire("notification", "scan")
+            except Exception as error:
+                log.warning("redis notification lease unavailable (%s)", type(error).__name__)
+            else:
+                contended = token is None
+        if contended:
+            return  # another worker owns this scan; it will queue the same deduped events
+        try:
+            notification_triggers.scan(
+                db,
+                now,
+                meeting_lead_seconds=self.settings.notification_meeting_lead_seconds,
+                task_due_days=self.settings.notification_task_due_days,
+            )
+            self._next_scan = time.monotonic() + self.settings.notification_scan_seconds
+        finally:
+            if self.lease is not None and token is not None:
+                try:
+                    self.lease.release("notification", "scan", token)
+                except Exception as error:
+                    log.warning(
+                        "redis notification lease release failed (%s)", type(error).__name__
+                    )
 
     def run_once(self) -> int:
         now = utcnow()
         with session_factory()() as db:
-            if time.monotonic() >= self._next_scan:
-                notification_triggers.scan(
-                    db,
-                    now,
-                    meeting_lead_seconds=self.settings.notification_meeting_lead_seconds,
-                    task_due_days=self.settings.notification_task_due_days,
-                )
-                self._next_scan = (
-                    time.monotonic() + self.settings.notification_scan_seconds
-                )
+            self._scan_triggers(db, now)
             counts = deliver_batch(
                 db,
                 adapters=self.adapters,
@@ -226,6 +251,7 @@ class OutboxWorker:
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
         log.info("notification worker started")
+        log.info("redis coordination %s", redis_client.state(self.settings))
         try:
             while not self.stopping:
                 try:

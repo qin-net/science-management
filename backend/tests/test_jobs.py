@@ -117,9 +117,15 @@ def wait_for(predicate, timeout: float = 15.0) -> None:
 def process_is_gone(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except OSError:
+        # POSIX raises ProcessLookupError; Windows reports an exited/invalid PID as WinError.
         return True
     return False
+
+
+def sigkill() -> int:
+    # Windows has no SIGKILL; TerminateProcess is reached through SIGTERM.
+    return getattr(signal, "SIGKILL", signal.SIGTERM)
 
 
 def test_c4_killed_worker_is_replaced_without_duplicate_blocks(owner, parser_script, tmp_path):
@@ -140,7 +146,7 @@ def test_c4_killed_worker_is_replaced_without_duplicate_blocks(owner, parser_scr
     )
     try:
         wait_for(lambda: load_job(job_id).status == "running")
-        os.kill(doomed.pid, signal.SIGKILL)
+        os.kill(doomed.pid, sigkill())
         doomed.wait()
         stuck = load_job(job_id)
         assert stuck.status == "running" and stuck.attempts == 1
@@ -239,6 +245,9 @@ def test_c6_timeouts_retry_up_to_the_limit_and_kill_the_process(owner, parser_sc
     assert worker.run_once() is False, "a job at its limit must not run again"
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="process-group kill is POSIX-only; Windows has no killpg"
+)
 def test_c6_timeout_kills_child_processes_too(owner, parser_script, tmp_path):
     _, paper = queued_paper(owner)
     hang = parser_script("hang")

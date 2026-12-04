@@ -74,6 +74,7 @@
 | [039-p0-project-materials.md](./039-p0-project-materials.md) | P0：项目资料关联视图 |
 | [040-p0-literature-ranking.md](./040-p0-literature-ranking.md) | P0：文献语义排序与质量筛选 |
 | [041-p0-s3-paper-storage.md](./041-p0-s3-paper-storage.md) | P0：PDF 与解析图像的 S3 对象存储 |
+| [redis-coordination.md](./redis-coordination.md) | 基础设施：可选 Redis 分布式租约、滑动窗口限流、短缓存与健康检查 |
 | [042-p1-task-timeline.md](./042-p1-task-timeline.md) | P1：任务时间轴、甘特图与日历（PROJ-03） |
 | [043-p0-pdf-annotation-geometry.md](./043-p0-pdf-annotation-geometry.md) | P0 PDF 画布选区批注（READ-08） |
 | [044-p0-private-paper-retrieval.md](./044-p0-private-paper-retrieval.md) | P0 私有全文与长文问答（READ-21、BRAIN-08） |

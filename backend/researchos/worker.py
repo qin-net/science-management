@@ -27,7 +27,7 @@ from sqlalchemy import and_, delete, insert, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from researchos import citations, events, storage, storage_cleanup
+from researchos import citations, events, redis_client, storage, storage_cleanup
 from researchos.config import get_settings
 from researchos.db import session_factory
 from researchos.errors import ApiError
@@ -36,6 +36,7 @@ from researchos.logs import configure_logging
 from researchos.models import Job, Paper, PaperBlock, PaperVersion, WorkerHeartbeat
 from researchos.parsers.base import ParseError, ParseResult
 from researchos.parsers.registry import parser_commands, parser_env
+from researchos.redis_lease import get_lease
 
 log = logging.getLogger("researchos.worker")
 
@@ -56,6 +57,8 @@ class Claim:
     storage_key: str
     size_bytes: int
     sha256: str
+    # Redis lease token when REDIS_URL is configured; None on the database-only path.
+    lock_token: str | None = None
 
 
 class LeaseLost(Exception):
@@ -72,7 +75,10 @@ class Shutdown(Exception):
 
 def _kill_group(proc: subprocess.Popen) -> None:
     try:
-        os.killpg(proc.pid, signal.SIGKILL)
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:  # Windows has no process groups; terminate the child directly.
+            proc.kill()
     except ProcessLookupError:
         pass
     proc.wait()
@@ -153,6 +159,10 @@ class Worker:
         self.sessions = session_factory()
         self.stopping = False
         self._next_beat = 0.0
+        # Optional: only consulted when REDIS_URL is set. The database remains the fence.
+        self.lease = get_lease(self.settings)
+        self._worker_lock_token: str | None = None
+        self._redis_error = False
 
     # --- heartbeat -------------------------------------------------------------------
 
@@ -168,11 +178,33 @@ class Worker:
             else:
                 row.last_seen_at = utcnow()
             db.commit()
+        self._beat_worker_lease()
+
+    def _beat_worker_lease(self) -> None:
+        """Keep a TTL-bounded Redis marker for this worker. Database heartbeat stays primary."""
+        if self.lease is None:
+            return
+        try:
+            if self._worker_lock_token is None:
+                self._worker_lock_token = self.lease.acquire("worker", self.worker_id)
+            elif not self.lease.renew("worker", self.worker_id, self._worker_lock_token):
+                # The key expired (or was lost); re-acquire only if nobody else owns it.
+                self._worker_lock_token = self.lease.acquire(
+                    "worker", self.worker_id, token=self._worker_lock_token
+                )
+        except Exception as error:
+            log.warning("redis worker lease unavailable (%s)", type(error).__name__)
 
     def sign_off(self) -> None:
         with self.sessions() as db:
             db.execute(delete(WorkerHeartbeat).where(WorkerHeartbeat.worker_id == self.worker_id))
             db.commit()
+        if self.lease is not None and self._worker_lock_token is not None:
+            try:
+                self.lease.release("worker", self.worker_id, self._worker_lock_token)
+            except Exception as error:
+                log.warning("redis worker lease release failed (%s)", type(error).__name__)
+            self._worker_lock_token = None
 
     # --- claiming --------------------------------------------------------------------
 
@@ -216,6 +248,14 @@ class Worker:
                     db.commit()
                     continue
                 version = db.get_one(PaperVersion, job.subject_id)
+                # A Redis lease is an extra guard against two workers racing after a database
+                # lease expires. Without Redis (or if Redis is down) the row lock below is
+                # still authoritative and the claim proceeds exactly as before.
+                lock_attempted = self.lease is not None
+                lock_token = self._acquire_job_lock(job.id)
+                if lock_attempted and lock_token is None and not self._redis_error:
+                    db.rollback()
+                    return None
                 job.status = "running"
                 job.stage = "parsing"
                 job.attempts += 1
@@ -231,10 +271,53 @@ class Worker:
                     version.storage_key,
                     version.size_bytes,
                     version.sha256,
+                    lock_token,
                 )
-                db.commit()
+                try:
+                    db.commit()
+                except Exception:
+                    self._release_job_lock(job.id, lock_token)
+                    raise
                 log.info("job claimed", extra={"job_id": str(job.id), "worker_id": self.worker_id})
                 return claim
+
+    def _acquire_job_lock(self, job_id: uuid.UUID) -> str | None:
+        self._redis_error = False
+        if self.lease is None:
+            return None
+        try:
+            return self.lease.acquire("job", str(job_id))
+        except Exception as error:
+            self._redis_error = True
+            log.warning("redis job lease unavailable (%s)", type(error).__name__)
+            return None
+
+    def _release_job_lock(self, job_id: uuid.UUID, token: str | None) -> None:
+        if self.lease is None or not token:
+            return
+        try:
+            self.lease.release("job", str(job_id), token)
+        except Exception as error:
+            log.warning("redis job lease release failed (%s)", type(error).__name__)
+
+    def _renew_job_lock(self, claim: Claim) -> None:
+        if self.lease is None or not claim.lock_token:
+            return
+        try:
+            if self.lease.renew("job", str(claim.job_id), claim.lock_token):
+                return
+            # The key expired while the database lease was still ours. Re-create it if no
+            # other worker has taken over, otherwise stop before touching the job again.
+            if (
+                self.lease.acquire("job", str(claim.job_id), token=claim.lock_token)
+                is None
+            ):
+                raise LeaseLost
+        except LeaseLost:
+            raise
+        except Exception as error:
+            # Redis is coordination only; the database fence still protects correctness.
+            log.warning("redis job lease renewal failed (%s)", type(error).__name__)
 
     def _owned(self, db: Session, claim: Claim) -> Job | None:
         return db.scalar(
@@ -259,6 +342,7 @@ class Worker:
             db.commit()
         if cancelled:
             raise CancelRequested
+        self._renew_job_lock(claim)
 
     # --- running ---------------------------------------------------------------------
 
@@ -398,11 +482,15 @@ class Worker:
         self._event(db, job, "paper.parse_failed", {"error_code": code})
 
     def _record_cancelled(self, claim: Claim) -> None:
+        owned = False
         with self.sessions() as db:
             job = self._owned(db, claim)
             if job is not None:
                 self._finish_cancelled(db, job)
                 db.commit()
+                owned = True
+        if owned:
+            self._release_job_lock(claim.job_id, claim.lock_token)
 
     def _record_failure(self, claim: Claim, code: str, message: str, retryable: bool) -> None:
         with self.sessions() as db:
@@ -423,6 +511,7 @@ class Worker:
             else:
                 self._finish_failed(db, job, code, message)
             db.commit()
+        self._release_job_lock(claim.job_id, claim.lock_token)
         log.warning(
             "parse failed",
             extra={"job_id": str(claim.job_id), "worker_id": self.worker_id, "error_code": code},
@@ -440,6 +529,7 @@ class Worker:
                 job.lease_expires_at = None
                 job.next_run_at = utcnow()
                 db.commit()
+                self._release_job_lock(claim.job_id, claim.lock_token)
 
     def _record_success(self, claim: Claim, result: ParseResult, crops: Path | None = None) -> None:
         with self.sessions() as db:
@@ -453,6 +543,7 @@ class Worker:
             if job.cancel_requested:
                 self._finish_cancelled(db, job)
                 db.commit()
+                self._release_job_lock(claim.job_id, claim.lock_token)
                 return
             version = db.get_one(PaperVersion, job.subject_id, with_for_update=True)
             rows = []
@@ -508,6 +599,7 @@ class Worker:
             self._close(job, "succeeded")
             self._event(db, job, "paper.parsed", {"block_count": len(rows)})
             db.commit()
+        self._release_job_lock(claim.job_id, claim.lock_token)
         log.info("job succeeded", extra={"job_id": str(claim.job_id), "worker_id": self.worker_id})
 
     def _apply_metadata(self, db: Session, version: PaperVersion, result: ParseResult) -> None:
@@ -535,6 +627,7 @@ class Worker:
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
         log.info("worker started", extra={"worker_id": self.worker_id})
+        log.info("redis coordination %s", redis_client.state(self.settings))
         try:
             while not self.stopping:
                 try:

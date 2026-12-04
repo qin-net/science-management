@@ -1,0 +1,31 @@
+# Optional Redis for local development and small single-host deployments.
+#
+#   docker compose -f docker-compose.redis.yml up -d
+#   export REDIS_URL=redis://127.0.0.1:6379/0
+#
+# The port is published on loopback only. There is no password because the server is not
+# reachable from another host; use a private network and TLS/password if that changes.
+# AOF is disabled: Redis holds only TTL-bounded leases, rate windows and short caches, so a
+# restart may drop them. PostgreSQL remains the source of truth for jobs and notifications.
+services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: researchos-redis
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+    ports:
+      - "127.0.0.1:6379:6379"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

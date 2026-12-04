@@ -114,7 +114,7 @@ def read_preferences(
     db: Session = Depends(get_db),
 ) -> NotificationPreferencesOut:
     response.headers["Cache-Control"] = PRIVATE
-    values = notifications.preference_values(db, user.id)
+    values = notifications.preference_values(db, user.id, cached=True)
     return NotificationPreferencesOut(
         **{
             key: values[key]
@@ -142,6 +142,7 @@ def save_preferences(
     response.headers["Cache-Control"] = PRIVATE
     notifications.save_preferences(db, user.id, payload.model_dump())
     db.commit()
+    notifications.invalidate_preferences(user.id)
     values = notifications.preference_values(db, user.id)
     return NotificationPreferencesOut(
         **{

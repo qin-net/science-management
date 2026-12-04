@@ -7,7 +7,7 @@ import uuid
 from fastapi import Depends, FastAPI
 from starlette.datastructures import MutableHeaders
 
-from researchos import __version__
+from researchos import __version__, redis_client
 from researchos.api import (
     agent_evaluation,
     agent_executions,
@@ -140,6 +140,8 @@ class RequestContext:
 
 def create_app() -> FastAPI:
     configure_logging(get_settings().log_level)
+    # Status only; the URL, host and credentials never reach the log.
+    log.info("redis coordination %s", redis_client.health()["status"])
     app = FastAPI(title="ResearchOS", version=__version__)
     app.add_middleware(RequestContext)
     install_error_handlers(app)

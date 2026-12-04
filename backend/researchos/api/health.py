@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from researchos import storage
+from researchos import redis_client, storage
 from researchos.config import get_settings
 from researchos.db import session_factory
 from researchos.errors import ApiError
@@ -35,6 +35,9 @@ def run_checks() -> dict:
         "migrations": {"status": "failed", "detail": "database unavailable"},
         "storage": {"status": "ok" if storage.storage_writable() else "failed"},
         "worker": {"status": "failed", "detail": "database unavailable"},
+        # Optional. ``disabled`` keeps readiness green when REDIS_URL is empty; a configured
+        # but unreachable server fails readiness without ever echoing the URL or credentials.
+        "redis": redis_client.health(),
     }
     try:
         with session_factory()() as db:
@@ -83,7 +86,7 @@ def live() -> dict:
 @router.get("/ready")
 def ready() -> JSONResponse:
     checks = run_checks()
-    is_ready = all(check["status"] == "ok" for check in checks.values())
+    is_ready = all(check["status"] in ("ok", "disabled") for check in checks.values())
     return JSONResponse(
         {
             "status": "ready" if is_ready else "not_ready",

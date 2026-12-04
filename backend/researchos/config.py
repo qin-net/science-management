@@ -69,6 +69,15 @@ class Settings(BaseSettings):
     worker_lease_seconds: int = Field(default=60, ge=5)
     worker_stale_seconds: int = Field(default=30, ge=5)
 
+    # Optional Redis coordination (specs/redis-coordination.md). Empty disables it entirely;
+    # PostgreSQL remains the source of truth for jobs, leases and notification delivery.
+    redis_url: str = ""
+    redis_prefix: str = "researchos"
+    redis_lock_ttl_seconds: int = Field(default=60, ge=1)
+    redis_rate_limit_requests: int = Field(default=120, gt=0)
+    redis_rate_limit_window_seconds: float = Field(default=60.0, gt=0)
+    redis_cache_ttl_seconds: int = Field(default=60, ge=1)
+
     # Notification outbox (AUDIT-08). Email is optional and is never sent unless SMTP is
     # configured; tests inject a fake adapter instead.
     notification_batch_size: int = Field(default=50, ge=1, le=500)
