@@ -15,6 +15,17 @@ const dimensions = [
 ] as const;
 type Source = { block_id: string; page_no: number; status: "current" | "superseded_version" | "superseded_parse" | "missing" };
 type Cell = { dimension: string; text: string; version: number; source: Source | null };
+type MatrixClaim = { claim_id: string; kind: "question" | "hypothesis"; text: string; link: string; score: number };
+type MatrixSentence = {
+  index: number; text: string; start: number; end: number;
+  claims: MatrixClaim[]; claim_reason: string | null;
+};
+type CellSentences = {
+  paper_id: string; dimension: string; cell_version: number; text: string;
+  source_status: "located" | "stale"; source_reason: string | null;
+  block_id: string | null; page_no: number | null; block_start: number | null;
+  sentences: MatrixSentence[]; reason: string | null; claims_reason: string | null;
+};
 type CustomDimension = { id: string; name: string; position: number; version: number; created_by: string; created_at: string; updated_at: string };
 type Row = { paper_id: string; title: string | null; version_id: string | null; page_count: number | null; cells: Cell[] };
 type Data = { rows: Row[]; has_more: boolean; dimensions: CustomDimension[] };
@@ -22,6 +33,107 @@ type Target = { key: string; label: string; customId?: string };
 const LIMIT = 10;
 const BLOCK_LIMIT = 100;
 const stale = { superseded_version: "PDF 已换版", superseded_parse: "PDF 已重新解析", missing: "来源已不可用" };
+
+const REASON_LABEL: Record<string, string> = {
+  no_source: "该单元格没有附原文来源。",
+  invalid_source: "来源记录无效。",
+  source_block_missing: "来源原文块已不存在，无法定位句子。",
+  cell_text_not_found: "单元格文字没有逐字出现在来源原文中，无法定位。",
+  no_sentences: "来源中没有可拆分的句子。",
+  no_claims: "项目里还没有可映射的研究问题或假设。",
+  no_term_overlap: "该句与研究问题或假设没有可识别的词项重叠。",
+  no_content_terms: "该句没有足够的内容词可用于映射。",
+};
+
+function CellSourcePanel({ projectId, row, target, cell }: {
+  projectId: string; row: Row; target: Target; cell: Cell;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+  const [data, setData] = useState<CellSentences | null>(null);
+
+  async function load() {
+    setBusy(true);
+    setError(null);
+    try {
+      setData(await api<CellSentences>(
+        `/projects/${projectId}/literature-matrix/${row.paper_id}/${encodeURIComponent(target.key)}/sentences`,
+      ));
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const page = cell.source?.page_no;
+  return (
+    <div className="stack" data-testid="matrix-source-panel">
+      <button
+        type="button"
+        data-testid="matrix-source"
+        disabled={busy}
+        aria-expanded={open}
+        onClick={() => {
+          if (open) {
+            setOpen(false);
+            return;
+          }
+          setOpen(true);
+          if (!data) void load();
+        }}
+      >
+        {busy
+          ? "正在定位…"
+          : `${cell.source?.status === "current" ? "查看原文来源" : "查看来源（可能过期）"}${page ? ` · 第 ${page} 页` : ""}`}
+      </button>
+      {open && error && <ErrorNotice error={error} onRetry={() => void load()} />}
+      {open && data && (
+        <div className="stack" data-testid="matrix-sentences" data-status={data.source_status}>
+          <p className="muted small">
+            {data.source_status === "located"
+              ? `来源块第 ${data.page_no ?? "?"} 页 · 单元格起始字符 ${data.block_start ?? 0}`
+              : `来源状态：${data.source_reason ?? "已过期"}`}
+          </p>
+          {data.reason && <p className="muted small">{REASON_LABEL[data.reason] ?? data.reason}</p>}
+          {data.sentences.map((sentence) => (
+            <div key={`${sentence.index}:${sentence.start}`} className="stack"
+              data-testid="matrix-sentence">
+              <span>
+                {data.block_id && data.source_status === "located" ? (
+                  <Link href={`/projects/${projectId}/papers/${row.paper_id}?block=${data.block_id}`}>
+                    {sentence.text}
+                  </Link>
+                ) : sentence.text}
+                <span className="muted small">
+                  {" "}· 字符 {sentence.start}–{sentence.end}
+                </span>
+              </span>
+              {sentence.claims.length > 0 ? (
+                <ul className="list">
+                  {sentence.claims.map((claim) => (
+                    <li key={claim.claim_id} data-testid="matrix-claim" data-kind={claim.kind}>
+                      <Link href={claim.link}>
+                        {claim.kind === "question" ? "研究问题" : "研究假设"}：{claim.text}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <span className="muted small">
+                  {sentence.claim_reason
+                    ? REASON_LABEL[sentence.claim_reason] ?? sentence.claim_reason
+                    : "没有可映射的论断。"}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function EditCell({ projectId, row, target, current, onClose, onSave }: {
   projectId: string; row: Row; target: Target; current: Cell | undefined;
@@ -273,8 +385,8 @@ export function LiteratureMatrix({ projectId, canWrite }: { projectId: string; c
                   const cell = row.cells.find((item) => item.dimension === target.key);
                   return <td key={target.key} style={{ verticalAlign: "top", padding: ".5rem", minWidth: "8rem" }}>
                     <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{cell?.text || "未记录"}</p>
-                    {cell?.source?.status === "current" && (
-                      <Link href={`/projects/${projectId}/papers/${row.paper_id}?block=${cell.source.block_id}`}>原文第 {cell.source.page_no} 页</Link>
+                    {cell?.source && (
+                      <CellSourcePanel projectId={projectId} row={row} target={target} cell={cell} />
                     )}
                     {cell?.source && cell.source.status !== "current" && <p className="muted small">{stale[cell.source.status]}</p>}
                     {cell?.text && !cell.source && <p className="muted small">未附证据</p>}

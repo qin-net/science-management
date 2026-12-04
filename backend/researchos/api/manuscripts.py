@@ -29,7 +29,12 @@ from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.manuscript_chapters import ManuscriptChapters, carry_chapters, saved_chapters
 from researchos.manuscript_export import MEDIA_TYPES, ExportFormat, Paragraph, render
-from researchos.manuscript_format import CITE, RULES, lint_manuscript
+from researchos.manuscript_format import (
+    CITE,
+    RULES,
+    check_citation_support,
+    lint_manuscript,
+)
 from researchos.manuscript_rich_doc import (
     CitationBlock,
     EvidenceBlock,
@@ -833,6 +838,220 @@ def format_check(
             )
             for row in result.coverage
         ],
+    )
+
+
+class ClaimEvidenceOut(BaseModel):
+    term: str
+    start: int
+    end: int
+
+
+class ClaimSupportOut(BaseModel):
+    section: str
+    section_title: str
+    sentence_index: int
+    key: str
+    sentence: str
+    start: int
+    end: int
+    status: Literal["supported", "weak", "unsupported"]
+    matched_terms: list[str]
+    claim_term_count: int
+    coverage: float
+    evidence: list[ClaimEvidenceOut]
+    reason: str | None
+    truncated: bool
+    paper_id: uuid.UUID | None
+    paper_title: str | None
+
+
+class ClaimCheckOut(BaseModel):
+    manuscript_id: uuid.UUID
+    question_id: uuid.UUID
+    version_no: int
+    available: bool
+    reason: str | None
+    claims: list[ClaimSupportOut]
+    total_claims: int
+    truncated: bool
+    note: str
+
+
+MAX_CLAIM_SOURCE_PAPERS = 10
+MAX_CLAIM_SOURCE_BLOCKS = 40
+MAX_CLAIM_SOURCE_CHARS = 40_000
+
+
+def _claim_sources(
+    db: Session, project_id: uuid.UUID, citations: list
+) -> tuple[dict[str, dict], dict[str, str], dict[uuid.UUID, tuple[str | None, str]]]:
+    """Bounded support text per citation key: title, abstract and current parsed blocks.
+
+    Only rows from this project are read. A missing or superseded paper contributes whatever
+    text still exists, and absence produces an explicit unsupported result downstream rather
+    than invented evidence.
+    """
+    by_key: dict[str, dict] = {}
+    papers: dict[uuid.UUID, tuple[str | None, str]] = {}
+    for citation in citations[:MAX_CLAIM_SOURCE_PAPERS]:
+        if not isinstance(citation, dict) or not isinstance(citation.get("key"), str):
+            continue
+        key = citation["key"]
+        by_key[key] = citation
+        try:
+            paper_id = uuid.UUID(str(citation.get("paper_id")))
+        except (TypeError, ValueError):
+            continue
+        if paper_id in papers:
+            continue
+        paper = db.scalar(
+            select(Paper).where(Paper.id == paper_id, Paper.project_id == project_id)
+        )
+        if paper is None:
+            papers[paper_id] = (None, "")
+            continue
+        parts = [paper.title or "", paper.abstract or ""]
+        try:
+            block_id = uuid.UUID(str(citation.get("block_id")))
+        except (TypeError, ValueError):
+            block_id = None
+        if block_id is not None:
+            block = db.scalar(
+                select(PaperBlock).where(
+                    PaperBlock.id == block_id, PaperBlock.project_id == project_id
+                )
+            )
+            if block is not None:
+                parts.append(block.text)
+        if paper.current_version_id is not None:
+            parsed = db.scalar(
+                select(PaperVersion.current_parse_job_id).where(
+                    PaperVersion.id == paper.current_version_id
+                )
+            )
+            if parsed is not None:
+                for block in db.scalars(
+                    select(PaperBlock)
+                    .where(
+                        PaperBlock.parse_job_id == parsed,
+                        PaperBlock.project_id == project_id,
+                    )
+                    .order_by(PaperBlock.seq)
+                    .limit(MAX_CLAIM_SOURCE_BLOCKS)
+                ):
+                    parts.append(block.text)
+        support = "\n".join(part for part in parts if part.strip())
+        papers[paper_id] = (paper.title, support[:MAX_CLAIM_SOURCE_CHARS])
+    support_by_key = {
+        key: papers[uuid.UUID(str(row.get("paper_id")))][1]
+        for key, row in by_key.items()
+        if str(row.get("paper_id")) in {str(ident) for ident in papers}
+    }
+    return by_key, support_by_key, papers
+
+
+@project_router.post(
+    "/{manuscript_id}/versions/{version_no}/claim-check", response_model=ClaimCheckOut
+)
+def claim_check(
+    project_id: uuid.UUID,
+    manuscript_id: uuid.UUID,
+    response: Response,
+    version_no: int = Path(ge=1, le=2147483647),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ClaimCheckOut:
+    """Deterministic lexical support for every saved ``[[cite:key]]`` claim sentence.
+
+    No model is called and nothing is stored. Viewers and archived projects may read it.
+    """
+    require_project(db, user, project_id)
+    manuscript = db.scalar(
+        select(Manuscript)
+        .join(ResearchQuestion, ResearchQuestion.id == Manuscript.question_id)
+        .where(Manuscript.id == manuscript_id, ResearchQuestion.project_id == project_id)
+    )
+    if manuscript is None:
+        raise not_found("manuscript")
+    response.headers["Cache-Control"] = PRIVATE
+    version = db.scalar(
+        select(ManuscriptVersion)
+        .options(undefer(ManuscriptVersion.content))
+        .where(
+            ManuscriptVersion.manuscript_id == manuscript.id,
+            ManuscriptVersion.version_no == version_no,
+        )
+    )
+    if version is None:
+        raise not_found("manuscript version")
+    content = version.content if isinstance(version.content, dict) else {}
+    outline_value = content.get("outline")
+    outline: str = outline_value if isinstance(outline_value, str) else ""
+    draft_value = content.get("draft")
+    draft: str = draft_value if isinstance(draft_value, str) else ""
+    raw_citations = content.get("citations")
+    citations = [
+        item for item in raw_citations if isinstance(item, dict)
+    ] if isinstance(raw_citations, list) else []
+    note = (
+        "按引用句与文献标题、摘要及已解析原文的词项重叠做确定性检查；"
+        "这不是模型语义判断，也不证明原文支持该论断。"
+    )
+    if not outline.strip() and not draft.strip():
+        return ClaimCheckOut(
+            manuscript_id=manuscript.id,
+            question_id=manuscript.question_id,
+            version_no=version.version_no,
+            available=False,
+            reason="当前稿件版本没有可检查的大纲或草稿",
+            claims=[],
+            total_claims=0,
+            truncated=False,
+            note=note,
+        )
+    by_key, support, papers = _claim_sources(db, project_id, citations)
+    result = check_citation_support(outline, draft, by_key, support)
+    claims = []
+    for item in result.claims:
+        row = by_key.get(item.key, {})
+        try:
+            paper_id = uuid.UUID(str(row.get("paper_id")))
+        except (TypeError, ValueError):
+            paper_id = None
+        claims.append(
+            ClaimSupportOut(
+                section=item.section,
+                section_title=item.section_title,
+                sentence_index=item.sentence_index,
+                key=item.key,
+                sentence=item.sentence,
+                start=item.start,
+                end=item.end,
+                status=item.status,
+                matched_terms=list(item.matched_terms),
+                claim_term_count=item.claim_term_count,
+                coverage=item.coverage,
+                evidence=[
+                    ClaimEvidenceOut(term=term.term, start=term.start, end=term.end)
+                    for term in item.evidence
+                ],
+                reason=item.reason,
+                truncated=item.truncated,
+                paper_id=paper_id,
+                paper_title=papers.get(paper_id, (None, ""))[0] if paper_id else None,
+            )
+        )
+    return ClaimCheckOut(
+        manuscript_id=manuscript.id,
+        question_id=manuscript.question_id,
+        version_no=version.version_no,
+        available=True,
+        reason=None,
+        claims=claims,
+        total_claims=result.total_claims,
+        truncated=result.truncated,
+        note=result.note,
     )
 
 

@@ -40,6 +40,23 @@ type FormatResult = {
   reason: string | null; findings: FormatFinding[]; total_findings: number; truncated: boolean;
   coverage: FormatCoverage[];
 };
+type ClaimEvidence = { term: string; start: number; end: number };
+type ClaimSupport = {
+  section: string; section_title: string; sentence_index: number; key: string;
+  sentence: string; start: number; end: number;
+  status: "supported" | "weak" | "unsupported";
+  matched_terms: string[]; claim_term_count: number; coverage: number;
+  evidence: ClaimEvidence[]; reason: string | null; truncated: boolean;
+  paper_id: string | null; paper_title: string | null;
+};
+type ClaimCheck = {
+  manuscript_id: string; question_id: string; version_no: number; available: boolean;
+  reason: string | null; claims: ClaimSupport[]; total_claims: number; truncated: boolean;
+  note: string;
+};
+const CLAIM_STATUS_LABEL: Record<ClaimSupport["status"], string> = {
+  supported: "有词项支持", weak: "支持较弱", unsupported: "未找到支持",
+};
 const LIMIT = 10;
 const BLOCK_LIMIT = 100;
 const MAX_CHAPTERS = 40;
@@ -470,6 +487,86 @@ function Compare({ base, before, after }: { base: string; before: number; after:
   </section>;
 }
 
+function ClaimCheckPanel({ projectId, version }: { projectId: string; version: Version }) {
+  const [result, setResult] = useState<ClaimCheck | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+
+  async function run() {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await sendJson<ClaimCheck>(
+        `/projects/${projectId}/manuscripts/${version.manuscript_id}/versions/${version.version_no}/claim-check`,
+        "POST",
+        {},
+      ));
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section aria-label="引用论断检查" className="stack" data-testid="claim-check-panel">
+    <div className="row">
+      <strong>引用论断检查</strong>
+      <button type="button" data-testid="claim-check-run" disabled={busy} onClick={() => void run()}>
+        {busy ? "正在检查" : "检查引用句"}
+      </button>
+      <span className="muted small">第 {version.version_no} 版；确定性词项检查，不调用模型。</span>
+    </div>
+    {error && <ErrorNotice error={error} onRetry={() => void run()} />}
+    {result && !result.available && (
+      <p data-testid="claim-check-unavailable">{result.reason}</p>
+    )}
+    {result?.available && <>
+      <p className="muted small" data-testid="claim-check-note">{result.note}</p>
+      {result.claims.length === 0
+        ? <p data-testid="claim-check-empty">没有带 [[cite:键]] 的引用句。</p>
+        : <ul className="stack">
+          {result.claims.map((claim, index) => (
+            <li className="stack" key={`${claim.section}:${claim.sentence_index}:${claim.key}:${index}`}
+              data-testid="claim-check-item" data-status={claim.status}
+              data-key={claim.key}>
+              <div className="row-between">
+                <span className="badge" data-testid="claim-check-status" data-status={claim.status}>
+                  {CLAIM_STATUS_LABEL[claim.status]}
+                </span>
+                <span className="muted small">
+                  {claim.section_title} · 第 {claim.sentence_index + 1} 句 · [[cite:{claim.key}]]
+                  {claim.paper_title ? ` · ${claim.paper_title}` : ""}
+                </span>
+              </div>
+              <p>{claim.sentence}</p>
+              <span className="muted small">
+                词项覆盖 {(claim.coverage * 100).toFixed(0)}%（{claim.matched_terms.length}/
+                {claim.claim_term_count}）
+                {claim.truncated ? " · 句子过长，只检查了前 1000 字符" : ""}
+                {claim.reason ? ` · ${claim.reason}` : ""}
+              </span>
+              {claim.evidence.length > 0 && (
+                <div className="muted small" data-testid="claim-check-evidence">
+                  证据词：
+                  {claim.evidence.map((item) => (
+                    <span key={`${item.term}:${item.start}`}>
+                      「{item.term}」@{item.start}–{item.end}{" "}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>}
+      {result.truncated && (
+        <p data-testid="claim-check-truncated">
+          仅显示前 {result.claims.length} 条，共 {result.total_claims} 条。
+        </p>
+      )}
+    </>}
+  </section>;
+}
+
 function FormatCheck({ projectId, version }: { projectId: string; version: Version }) {
   const [result, setResult] = useState<FormatResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -579,6 +676,7 @@ export function Manuscript({ projectId, questionId, canWrite, onSaved }: {
         </select></label>}
         {compareWith && current && compareWith !== current && <Compare key={`${compareWith}:${current}`} base={base} before={compareWith} after={current} />}
         <FormatCheck key={latest.version_no} projectId={projectId} version={latest} />
+        <ClaimCheckPanel key={`claim-check-${latest.version_no}`} projectId={projectId} version={latest} />
         <ManuscriptRichDoc
           key={`rich-doc-${latest.version_no}`}
           projectId={projectId}

@@ -1,6 +1,7 @@
 """PDF import, versions, located blocks and parse-job control."""
 
 import logging
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -8,18 +9,22 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
-from researchos import bibliography, citations, events, reading, storage
-from researchos.config import get_settings
+from researchos import bibliography, citations, events, ocr, reading, storage
+from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.jobs import PARSE_KIND, enqueue_parse
+from researchos.literature import sources as literature_sources
 from researchos.literature.ids import normalize_arxiv_id, normalize_doi
+from researchos.literature.parsers import parse_crossref_work
+from researchos.literature.types import BadResponse
 from researchos.models import (
     ACTIVE_JOB_STATUSES,
     BlockTranslation,
@@ -43,9 +48,9 @@ from researchos.schemas import (
     JobOut,
     PaperOut,
     PaperPatch,
+    PapersPage,
     PaperStructure,
     PaperStructureItem,
-    PapersPage,
     SelectionGeometry,
     SelectionGeometryItem,
     VersionOut,
@@ -66,6 +71,39 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["papers"])
 
 STATUSES = "^(queued|running|succeeded|failed|cancelled)$"
 STRUCTURE_LIMIT = 300
+DOI_TIMEOUT_SECONDS = 5.0
+_TITLE_NOISE = re.compile(r"[^0-9a-z一-鿿]+", re.IGNORECASE)
+
+
+class OcrBoxOut(BaseModel):
+    text: str
+    confidence: float
+    # [x0, y0, x1, y1] normalized to the page, origin top-left.
+    box: list[float]
+
+
+class OcrPageOut(BaseModel):
+    paper_id: uuid.UUID
+    version_id: uuid.UUID
+    page: int
+    page_count: int | None
+    boxes: list[OcrBoxOut]
+
+
+class DoiFieldCheckOut(BaseModel):
+    field: Literal["doi", "title", "year"]
+    expected: str | None
+    actual: str | None
+    # None means the field could not be compared (one side is missing), not that it matched.
+    match: bool | None
+
+
+class VerifyDoiOut(BaseModel):
+    paper_id: uuid.UUID
+    doi: str
+    status: Literal["verified", "mismatch", "not_found", "unavailable"]
+    checked: list[DoiFieldCheckOut]
+    message: str
 
 
 def _latest_job(db: Session, version_id: uuid.UUID | None) -> Job | None:
@@ -616,6 +654,181 @@ def get_file(
     )
 
 
+def _normalized_title(value: str | None) -> str:
+    return _TITLE_NOISE.sub("", (value or "").casefold())
+
+
+@router.get("/papers/{paper_id}/ocr", response_model=OcrPageOut)
+def get_page_ocr(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    page: int = Query(ge=1, le=100_000),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> OcrPageOut:
+    """OCR word boxes for one page of the current PDF version (READ-08).
+
+    Viewers may call it because it changes nothing. The binary is checked before the file is
+    touched, and absence is an explicit 503 rather than an empty result. Nothing is cached.
+    """
+    require_project(db, user, project_id)
+    paper = _load_paper(db, project_id, paper_id)
+    if paper.current_version_id is None:
+        raise ApiError(409, "no_current_version", "this paper has no current PDF version")
+    version = _load_version(db, project_id, paper_id, paper.current_version_id)
+    if version.page_count is not None and page > version.page_count:
+        raise ApiError(
+            422,
+            "invalid_page",
+            "the page is outside this PDF",
+            {"page_count": version.page_count},
+        )
+    if ocr.tesseract_binary() is None:
+        raise ApiError(
+            503,
+            "ocr_unavailable",
+            "OCR is unavailable because the tesseract binary is not installed",
+        )
+    target = storage.temp_dir() / f"ocr-{uuid.uuid4()}.pdf"
+    try:
+        local = storage.materialize_pdf(
+            version.storage_key, target, version.size_bytes, version.sha256
+        )
+        boxes = ocr.ocr_page(local, page)
+    except ocr.OcrUnavailable as error:
+        raise ApiError(503, "ocr_unavailable", str(error)) from error
+    except ocr.OcrError as error:
+        raise ApiError(502, "ocr_failed", str(error)) from error
+    finally:
+        target.unlink(missing_ok=True)
+    return OcrPageOut(
+        paper_id=paper.id,
+        version_id=version.id,
+        page=page,
+        page_count=version.page_count,
+        boxes=[
+            OcrBoxOut(text=item.text, confidence=item.confidence, box=item.box)
+            for item in boxes
+        ],
+    )
+
+
+@router.post("/papers/{paper_id}/verify-doi", response_model=VerifyDoiOut)
+def verify_doi(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> VerifyDoiOut:
+    """Compare the stored DOI, title and year with Crossref (WRITE-08).
+
+    Only the real upstream message is reported; a failed or missing lookup never invents
+    metadata. The query is a single bounded GET with redirects disabled (the source helper).
+    """
+    require_project(db, user, project_id, "member")
+    paper = _load_paper(db, project_id, paper_id)
+    normalized = normalize_doi(paper.doi)
+    if normalized is None:
+        if paper.doi is None or not paper.doi.strip():
+            raise ApiError(422, "no_doi", "this paper has no DOI to verify")
+        raise ApiError(422, "invalid_doi", "the stored DOI is not shaped like a DOI")
+
+    request = literature_sources.build_lookup(settings, "crossref", normalized)
+    timeout = min(settings.search_source_timeout_seconds, DOI_TIMEOUT_SECONDS)
+    try:
+        result = literature_sources.fetch(request, timeout)
+    except (
+        literature_sources.FetchTimeout,
+        literature_sources.FetchUnavailable,
+        BadResponse,
+    ) as error:
+        return VerifyDoiOut(
+            paper_id=paper.id,
+            doi=normalized,
+            status="unavailable",
+            checked=[],
+            message=f"无法连接 Crossref：{type(error).__name__}",
+        )
+    if result.status == 404:
+        return VerifyDoiOut(
+            paper_id=paper.id,
+            doi=normalized,
+            status="not_found",
+            checked=[],
+            message="Crossref 没有登记这个 DOI。",
+        )
+    if result.status != 200:
+        return VerifyDoiOut(
+            paper_id=paper.id,
+            doi=normalized,
+            status="unavailable",
+            checked=[],
+            message=f"Crossref 返回了 HTTP {result.status}。",
+        )
+    try:
+        record = parse_crossref_work(result.body)
+    except BadResponse as error:
+        return VerifyDoiOut(
+            paper_id=paper.id,
+            doi=normalized,
+            status="unavailable",
+            checked=[],
+            message=f"无法读取 Crossref 响应：{error}",
+        )
+
+    actual_doi = normalize_doi(record.doi)
+    doi_match = actual_doi == normalized
+    expected_title, actual_title = paper.title, record.title
+    title_match = (
+        None
+        if not (expected_title or "").strip() or not (actual_title or "").strip()
+        else _normalized_title(expected_title) == _normalized_title(actual_title)
+    )
+    year_match = (
+        None
+        if paper.year is None or record.year is None
+        else paper.year == record.year
+    )
+    checked = [
+        DoiFieldCheckOut(
+            field="doi", expected=normalized, actual=record.doi, match=doi_match
+        ),
+        DoiFieldCheckOut(
+            field="title",
+            expected=expected_title,
+            actual=actual_title,
+            match=title_match,
+        ),
+        DoiFieldCheckOut(
+            field="year",
+            expected=str(paper.year) if paper.year is not None else None,
+            actual=str(record.year) if record.year is not None else None,
+            match=year_match,
+        ),
+    ]
+    if not doi_match:
+        message = "Crossref 返回的 DOI 与本地记录不一致。"
+    elif title_match is False:
+        message = "DOI 一致，但 Crossref 的标题与本地记录不同（本地记录可能过时或被手工修改）。"
+    elif year_match is False:
+        message = "DOI 一致，但 Crossref 的年份与本地记录不同（本地记录可能过时）。"
+    else:
+        message = "Crossref 返回的 DOI、标题与年份与本地记录一致。"
+    status: Literal["verified", "mismatch"] = (
+        "verified"
+        if doi_match and title_match is not False and year_match is not False
+        else "mismatch"
+    )
+    return VerifyDoiOut(
+        paper_id=paper.id,
+        doi=normalized,
+        status=status,
+        checked=checked,
+        message=message,
+    )
+
+
 @router.get("/papers/{paper_id}/versions/{version_id}/figures", response_model=FiguresOut)
 def get_figures(
     project_id: uuid.UUID,
@@ -757,7 +970,12 @@ def get_structure(
     title = case((PaperBlock.kind == "section_header", func.left(PaperBlock.text, 240)))
     rows = db.execute(
         select(
-            PaperBlock.id, PaperBlock.seq, PaperBlock.kind, title, PaperBlock.page_no, PaperBlock.bbox
+            PaperBlock.id,
+            PaperBlock.seq,
+            PaperBlock.kind,
+            title,
+            PaperBlock.page_no,
+            PaperBlock.bbox,
         )
         .where(
             PaperBlock.paper_version_id == version.id,

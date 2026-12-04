@@ -385,6 +385,200 @@ def _citation_findings(all_lines: list[_Line], bound_keys: set[str]) -> list[Fin
     return findings
 
 
+# --- deterministic citation support (WRITE-08) -------------------------------------------
+#
+# This is lexical support, not a semantic proof. It deliberately has no model dependency:
+# a citation claim is compared only with the words in the cited paper's stored metadata and
+# parsed text. The thresholds are fixed so the same version and sources give the same result.
+
+ClaimStatus = Literal["supported", "weak", "unsupported"]
+MAX_CLAIM_RECORDS = 100
+MAX_CLAIM_SENTENCE_CHARS = 1000
+MAX_EVIDENCE_TERMS = 8
+# Long Latin terms and CJK bigrams are the only content terms; short function words are noise.
+_CLAIM_LATIN = re.compile(r"[a-z0-9]{4,}")
+_CLAIM_CJK = re.compile(r"[一-鿿]{2,}")
+_CLAIM_STOP = frozenset(
+    """
+    that this with from have been were which their there these those also into using
+    based study paper method methods approach result results data dataset our we they
+    than such more can may not does did was are is the and for
+    """.split()
+)
+_CLAIM_CJK_STOP = frozenset(
+    "我们 本文 研究 方法 结果 数据 问题 一个 以及 可以 通过 进行 相关 不同 这些 那些 "
+    "因此 但是 而且 如果 由于 对于 其中 这种".split()
+)
+
+
+@dataclass(frozen=True)
+class EvidenceTerm:
+    term: str
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class CitationClaim:
+    section: str
+    section_title: str
+    sentence_index: int
+    key: str
+    sentence: str
+    start: int
+    end: int
+    status: ClaimStatus
+    matched_terms: tuple[str, ...]
+    claim_term_count: int
+    coverage: float
+    evidence: tuple[EvidenceTerm, ...]
+    reason: str | None
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class ClaimCheckResult:
+    claims: tuple[CitationClaim, ...]
+    total_claims: int
+    truncated: bool
+    note: str
+
+
+def split_claim_sentences(text: str) -> list[tuple[str, int, int]]:
+    """Sentence text with half-open offsets in ``text``; citation markers stay in place."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for match in re.finditer(r"[。！？!?；;]|\n|(?<=\.)(?=\s)", text):
+        spans.append((start, match.end()))
+        start = match.end()
+    if start < len(text):
+        spans.append((start, len(text)))
+    rows: list[tuple[str, int, int]] = []
+    for left, right in spans:
+        raw = text[left:right]
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        lead = len(raw) - len(raw.lstrip())
+        trail = len(raw) - len(raw.rstrip())
+        rows.append((stripped, left + lead, right - trail))
+    return rows
+
+
+def claim_terms(text: str) -> list[str]:
+    """Deterministic content terms, de-duplicated in first-occurrence order."""
+    folded = CITE.sub(" ", text).casefold()
+    terms: list[str] = []
+    seen: set[str] = set()
+    for term in _CLAIM_LATIN.findall(folded):
+        if term in _CLAIM_STOP or term in seen:
+            continue
+        seen.add(term)
+        terms.append(term)
+    for run in _CLAIM_CJK.findall(folded):
+        for index in range(len(run) - 1):
+            term = run[index : index + 2]
+            if term in _CLAIM_CJK_STOP or term in seen:
+                continue
+            seen.add(term)
+            terms.append(term)
+    return terms
+
+
+def _evidence(support: str, terms: Sequence[str]) -> tuple[list[str], list[EvidenceTerm]]:
+    folded = support.casefold()
+    matched: list[str] = []
+    evidence: list[EvidenceTerm] = []
+    for term in terms:
+        start = folded.find(term)
+        if start < 0:
+            continue
+        matched.append(term)
+        if len(evidence) < MAX_EVIDENCE_TERMS:
+            evidence.append(EvidenceTerm(term=term, start=start, end=start + len(term)))
+    return matched, evidence
+
+
+def _claim_status(
+    matched: int, total: int, support_present: bool
+) -> tuple[ClaimStatus, float, str | None]:
+    if not support_present:
+        return "unsupported", 0.0, "source_unavailable"
+    if total == 0:
+        return "unsupported", 0.0, "no_content_terms"
+    coverage = matched / total
+    if matched >= 2 and coverage >= 0.6:
+        return "supported", coverage, None
+    if matched >= 1 and coverage >= 0.25:
+        return "weak", coverage, None
+    return "unsupported", coverage, "no_term_overlap"
+
+
+def check_citation_support(
+    outline: str,
+    draft: str,
+    keys: Mapping[str, Mapping[str, object]],
+    support: Mapping[str, str],
+    limit: int = MAX_CLAIM_RECORDS,
+) -> ClaimCheckResult:
+    """Check every ``[[cite:key]]`` claim sentence against lexically overlapping source text.
+
+    ``keys`` maps citation keys to the stored citation record; ``support`` maps keys to the
+    bounded title/abstract/parsed text of that paper. Unbound keys and unavailable sources are
+    reported explicitly and never given invented evidence.
+    """
+    rows: list[CitationClaim] = []
+    for section, section_title, text in (
+        ("outline", "大纲", outline if isinstance(outline, str) else ""),
+        ("draft", "草稿", draft if isinstance(draft, str) else ""),
+    ):
+        for index, (sentence, start, end) in enumerate(split_claim_sentences(text)):
+            markers = list(CITE.finditer(sentence))
+            if not markers:
+                continue
+            truncated = len(sentence) > MAX_CLAIM_SENTENCE_CHARS
+            analyzed = sentence[:MAX_CLAIM_SENTENCE_CHARS]
+            terms = claim_terms(analyzed)
+            for marker in markers:
+                key = marker.group(1)
+                bound = key in keys
+                source_text = support.get(key, "") if bound else ""
+                matched, evidence = _evidence(source_text, terms)
+                status, coverage, reason = _claim_status(
+                    len(matched), len(terms), bool(source_text.strip())
+                )
+                if not bound:
+                    status, reason = "unsupported", "unbound_key"
+                rows.append(
+                    CitationClaim(
+                        section=section,
+                        section_title=section_title,
+                        sentence_index=index,
+                        key=key,
+                        sentence=sentence,
+                        start=start,
+                        end=end,
+                        status=status,
+                        matched_terms=tuple(matched),
+                        claim_term_count=len(terms),
+                        coverage=round(coverage, 4),
+                        evidence=tuple(evidence),
+                        reason=reason,
+                        truncated=truncated,
+                    )
+                )
+    cap = max(0, limit)
+    return ClaimCheckResult(
+        claims=tuple(rows[:cap]),
+        total_claims=len(rows),
+        truncated=len(rows) > cap,
+        note=(
+            "按引用句与文献标题、摘要及已解析原文的词项重叠做确定性检查；"
+            "这不是模型语义判断，也不证明原文支持该论断。"
+        ),
+    )
+
+
 def lint_manuscript(
     title: str,
     outline: str,

@@ -1,5 +1,6 @@
 """Project-scoped, manually maintained literature comparison cells."""
 
+import re
 import uuid
 from datetime import datetime
 from typing import Literal, cast
@@ -20,6 +21,8 @@ from researchos.models import (
     Paper,
     PaperBlock,
     PaperVersion,
+    ResearchHypothesis,
+    ResearchQuestion,
     User,
 )
 from researchos.related_work import generate as generate_related_work
@@ -134,6 +137,28 @@ class TrendTimeline(BaseModel):
     empty_reason: Literal["no_papers", "no_years"] | None
 
 
+def _source_state(
+    raw: dict,
+    version_id: uuid.UUID | None,
+    parse_job: uuid.UUID | None,
+    known: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID, str]],
+) -> EvidenceStatus:
+    """Shared by the matrix view and the sentence endpoint; never trusts stored fields."""
+    block = known.get(uuid.UUID(raw["block_id"]))
+    expected = (
+        uuid.UUID(raw["version_id"]),
+        uuid.UUID(raw["parse_job_id"]),
+        raw["content_hash"],
+    )
+    if block != expected:
+        return "missing"
+    if raw["version_id"] != str(version_id):
+        return "superseded_version"
+    if raw["parse_job_id"] != str(parse_job):
+        return "superseded_parse"
+    return "current"
+
+
 def _output(
     cell: LiteratureMatrixCell,
     version_id: uuid.UUID | None,
@@ -143,27 +168,304 @@ def _output(
     source = None
     raw = cell.source
     if raw is not None:
-        block = known.get(uuid.UUID(raw["block_id"]))
-        expected = (
-            uuid.UUID(raw["version_id"]),
-            uuid.UUID(raw["parse_job_id"]),
-            raw["content_hash"],
+        source = CellSource(
+            **raw, status=_source_state(raw, version_id, parse_job, known)
         )
-        state: EvidenceStatus
-        if block != expected:
-            state = "missing"
-        elif raw["version_id"] != str(version_id):
-            state = "superseded_version"
-        elif raw["parse_job_id"] != str(parse_job):
-            state = "superseded_parse"
-        else:
-            state = "current"
-        source = CellSource(**raw, status=state)
     return CellOut(
         dimension=cell.dimension,
         text=cell.text,
         version=cell.version,
         source=source,
+    )
+
+
+_SENTENCE_END = re.compile(r"[。！？!?；;]|\n|(?<=\.)(?=\s)")
+_LATIN_TERM = re.compile(r"[a-z0-9]{3,}")
+_CJK_RUN = re.compile(r"[一-鿿]{2,}")
+_STOP_TERMS = frozenset(
+    """
+    the and for with that this from are was were have has into using based study paper
+    method methods approach results result data dataset our we their they these those
+    can may also more than such not
+    """.split()
+)
+_CJK_STOP = frozenset(
+    "我们 本文 研究 方法 结果 数据 问题 一个 以及 可以 通过 进行 相关 不同 这些 那些".split()
+)
+MAX_SENTENCE_CLAIMS = 3
+MAX_QUESTION_ROWS = 200
+MAX_HYPOTHESIS_ROWS = 400
+
+
+class MatrixClaimOut(BaseModel):
+    claim_id: uuid.UUID
+    kind: Literal["question", "hypothesis"]
+    text: str
+    # Project-page anchor; stored rows have no standalone detail route in the web app.
+    link: str
+    score: int
+
+
+class MatrixSentenceOut(BaseModel):
+    index: int
+    text: str
+    # Half-open character offsets into the block text, not the cell text.
+    start: int
+    end: int
+    claims: list[MatrixClaimOut]
+    claim_reason: str | None = None
+
+
+class CellSentencesOut(BaseModel):
+    paper_id: uuid.UUID
+    dimension: str
+    cell_version: int
+    text: str
+    source_status: Literal["located", "stale"]
+    source_reason: str | None
+    block_id: uuid.UUID | None
+    page_no: int | None
+    block_start: int | None
+    sentences: list[MatrixSentenceOut]
+    reason: str | None
+    claims_reason: str | None
+
+
+def _sentence_spans(text: str, base: int = 0):
+    """Sentence text with exact half-open offsets; punctuation stays in its sentence."""
+    start = 0
+    for match in _SENTENCE_END.finditer(text):
+        end = match.end()
+        yield text[start:end], base + start, base + end
+        start = end
+    if start < len(text):
+        yield text[start:], base + start, base + len(text)
+
+
+def _claim_terms(text: str) -> list[str]:
+    folded = text.casefold()
+    terms: list[str] = []
+    seen: set[str] = set()
+    for term in _LATIN_TERM.findall(folded):
+        if term in _STOP_TERMS or term in seen:
+            continue
+        seen.add(term)
+        terms.append(term)
+    for run in _CJK_RUN.findall(folded):
+        for index in range(len(run) - 1):
+            term = run[index : index + 2]
+            if term in _CJK_STOP or term in seen:
+                continue
+            seen.add(term)
+            terms.append(term)
+    return terms
+
+
+def _claim_candidates(db: Session, project_id: uuid.UUID):
+    questions = db.scalars(
+        select(ResearchQuestion)
+        .where(ResearchQuestion.project_id == project_id)
+        .order_by(ResearchQuestion.created_at, ResearchQuestion.id)
+        .limit(MAX_QUESTION_ROWS)
+    )
+    hypotheses = db.scalars(
+        select(ResearchHypothesis)
+        .join(ResearchQuestion, ResearchQuestion.id == ResearchHypothesis.question_id)
+        .where(ResearchQuestion.project_id == project_id)
+        .order_by(ResearchHypothesis.created_at, ResearchHypothesis.id)
+        .limit(MAX_HYPOTHESIS_ROWS)
+    )
+    rows = [
+        (
+            str(question.id),
+            "question",
+            question.question,
+            set(_claim_terms(question.question)),
+        )
+        for question in questions
+    ]
+    rows.extend(
+        (
+            str(hypothesis.id),
+            "hypothesis",
+            hypothesis.statement,
+            set(_claim_terms(hypothesis.statement)),
+        )
+        for hypothesis in hypotheses
+    )
+    return rows
+
+
+def _mapped_claims(
+    sentence: str, candidates: list[tuple[str, str, str, set[str]]], project_id: uuid.UUID
+) -> tuple[list[MatrixClaimOut], str | None]:
+    terms = set(_claim_terms(sentence))
+    if not terms:
+        return [], "no_content_terms"
+    scored = []
+    for ident, kind, text, candidate_terms in candidates:
+        score = len(terms & candidate_terms)
+        if score:
+            scored.append((score, kind, ident, text))
+    if not scored:
+        return [], "no_term_overlap"
+    scored.sort(key=lambda row: (-row[0], row[1], row[2]))
+    link = f"/projects/{project_id}#project-questions"
+    return (
+        [
+            MatrixClaimOut(
+                claim_id=uuid.UUID(ident),
+                kind=cast(Literal["question", "hypothesis"], kind),
+                text=text,
+                link=link,
+                score=score,
+            )
+            for score, kind, ident, text in scored[:MAX_SENTENCE_CLAIMS]
+        ],
+        None,
+    )
+
+
+@router.get("/{paper_id}/{dimension}/sentences", response_model=CellSentencesOut)
+def get_cell_sentences(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    dimension: str,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> CellSentencesOut:
+    """Locate one matrix cell in its stored block and map it to stored claims (MATRIX-05).
+
+    The cell text is matched literally and deterministically. A stale source still shows the
+    stored block text when the block row survives, but it is labelled stale and never rebound
+    to a new version or parse. Claim mapping is lexical overlap with stored questions and
+    hypotheses only; it is not a claim that the source supports the statement.
+    """
+    require_project(db, user, project_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    paper = db.scalar(
+        select(Paper).where(Paper.id == paper_id, Paper.project_id == project_id)
+    )
+    if paper is None:
+        raise not_found("paper")
+    cell = db.get(LiteratureMatrixCell, (paper.id, dimension))
+    if cell is None:
+        raise not_found("matrix cell")
+
+    empty = CellSentencesOut(
+        paper_id=paper.id,
+        dimension=cell.dimension,
+        cell_version=cell.version,
+        text=cell.text,
+        source_status="stale",
+        source_reason=None,
+        block_id=None,
+        page_no=None,
+        block_start=None,
+        sentences=[],
+        reason=None,
+        claims_reason=None,
+    )
+    raw = cell.source
+    if not isinstance(raw, dict):
+        return empty.model_copy(update={"source_reason": "no_source", "reason": "no_source"})
+    try:
+        block_id = uuid.UUID(str(raw["block_id"]))
+    except (KeyError, ValueError):
+        return empty.model_copy(
+            update={"source_reason": "invalid_source", "reason": "invalid_source"}
+        )
+    block = db.scalar(
+        select(PaperBlock).where(
+            PaperBlock.id == block_id, PaperBlock.project_id == project_id
+        )
+    )
+    known = (
+        {block.id: (block.paper_version_id, block.parse_job_id, block.content_hash)}
+        if block is not None
+        else {}
+    )
+    try:
+        state = _source_state(
+            raw,
+            paper.current_version_id,
+            db.scalar(
+                select(PaperVersion.current_parse_job_id).where(
+                    PaperVersion.id == paper.current_version_id
+                )
+            )
+            if paper.current_version_id is not None
+            else None,
+            known,
+        )
+    except (KeyError, ValueError):
+        return empty.model_copy(
+            update={"source_reason": "invalid_source", "reason": "invalid_source"}
+        )
+    source_status: Literal["located", "stale"] = (
+        "located" if state == "current" else "stale"
+    )
+    source_reason = None if state == "current" else state
+    if block is None:
+        return empty.model_copy(
+            update={
+                "source_reason": source_reason,
+                "reason": "source_block_missing",
+            }
+        )
+
+    found = block.text.find(cell.text)
+    if found < 0:
+        return empty.model_copy(
+            update={
+                "source_reason": source_reason,
+                "block_id": block.id,
+                "page_no": block.page_no,
+                "reason": "cell_text_not_found",
+            }
+        )
+
+    candidates = _claim_candidates(db, project_id)
+    sentences: list[MatrixSentenceOut] = []
+    any_claims = False
+    for index, (raw_sentence, start, end) in enumerate(
+        _sentence_spans(cell.text, found)
+    ):
+        text = raw_sentence.strip()
+        if not text:
+            continue
+        lead = len(raw_sentence) - len(raw_sentence.lstrip())
+        trail = len(raw_sentence) - len(raw_sentence.rstrip())
+        start += lead
+        end -= trail
+        claims, claim_reason = _mapped_claims(text, candidates, project_id)
+        any_claims = any_claims or bool(claims)
+        sentences.append(
+            MatrixSentenceOut(
+                index=index,
+                text=text,
+                start=start,
+                end=end,
+                claims=claims,
+                claim_reason=claim_reason,
+            )
+        )
+    return CellSentencesOut(
+        paper_id=paper.id,
+        dimension=cell.dimension,
+        cell_version=cell.version,
+        text=cell.text,
+        source_status=source_status,
+        source_reason=source_reason,
+        block_id=block.id,
+        page_no=block.page_no,
+        block_start=found,
+        sentences=sentences,
+        reason=None if sentences else "no_sentences",
+        claims_reason=(
+            None if any_claims else ("no_claims" if not candidates else "no_term_overlap")
+        ),
     )
 
 

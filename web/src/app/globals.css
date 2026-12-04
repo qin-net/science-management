@@ -350,6 +350,61 @@ button.danger {
   cursor: text;
 }
 
+.pdf-ocr-box {
+  position: absolute;
+  border: 1px dashed rgba(244, 63, 94, 0.85);
+  background: rgba(244, 63, 94, 0.08);
+  pointer-events: none;
+  overflow: hidden;
+  line-height: 1.1;
+}
+
+.pdf-ocr-box span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: 100%;
+  padding: 0 2px;
+  color: rgba(190, 18, 60, 0.95);
+  background: rgba(255, 255, 255, 0.82);
+  font-size: 6px;
+  white-space: nowrap;
+}
+
+.note-wysiwyg {
+  min-height: 4.5rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note-wysiwyg:focus {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.note-wysiwyg h1,
+.note-wysiwyg h2,
+.note-wysiwyg h3,
+.note-wysiwyg h4,
+.note-wysiwyg h5,
+.note-wysiwyg h6 {
+  margin: 0.2rem 0;
+  font-size: 1rem;
+}
+
+.note-wysiwyg ul {
+  margin: 0.2rem 0;
+  padding-left: 1.3rem;
+}
+
+.note-wysiwyg code {
+  font-size: 0.92em;
+}
+
 .block-page-label {
   position: sticky;
   top: -12px;
