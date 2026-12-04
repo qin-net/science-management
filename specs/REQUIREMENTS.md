@@ -204,7 +204,7 @@
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
 | AUDIT-01 | 第 2 节基础设施，约第 116 行：Browser | P1 | 进行中 | specs/browser-worker.md：项目成员可按 URL 发起隔离上下文的 Playwright 读取，校验 http/https、私网/元数据主机与允许域名，返回最终 URL、正文、UTC 抓取时间、截图和来源对象；失败为结构化「无内容」；下载仅暂存并经既有 PDF 管线显式导入；本地静态检查通过，远端验收待补。 |
-| AUDIT-02 | 第 4.2 节阅读助手及第 19 节：论文问答 | P0 | 进行中 | 论文问答的调用账本、权限与原文定位已验收。PaperQA2 三轮真实网关请求逐次记账（specs/007、045）。其他阅读助手需求见 READ-11 至 READ-20。 |
+| AUDIT-02 | 第 4.2 节阅读助手及第 19 节：论文问答 | P0 | 进行中 | 论文问答的调用账本、权限与原文定位已验收。PaperQA2 三轮真实网关请求逐次记账（specs/007、045）。2026-12-04：文献分析流改由真实 `langgraph` 编译 `StateGraph` 编排，节点为 search_local → decide → (draft/search_public/finalize) → validate_evidence → finalize；公开 API、`model_calls` 账本、权限、预算、外发围栏和引用校验不变（specs/langgraph-orchestration）。本地隔离 PostgreSQL + 假模型/假 Crossref 下 `tests/test_literature_analysis.py`、`tests/test_analysis_eval.py`、`tests/test_langgraph_orchestration.py` 共 33 通过。其他阅读助手需求见 READ-11 至 READ-20。 |
 | AUDIT-03 | 第 6.3 节，第 562 行：拖拽节点配置实验流程 | P2 | 进行中 | specs/lab-flow-dag.md：React Flow 拖拽/连线/参数表单，环路与端口类型校验、不可变版本、Runner job 编译与失败节点重试；本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | AUDIT-04 | 第 8.1 节，第 747–751 行：五种 PPT 风格 | P1 | 完成 | 极简学术、深色科技、Nature、IEEE、现代商务，远端 S025 均有实际可编辑 PPTX 和 XML 验证。 |
 | AUDIT-05 | 第 10.1、12.4 节：组会安排、Schedule Meetings | P1–P2 | 进行中 | specs/010、meeting-recurrence、meeting-calendar-export：时区/DST、周期场次物化与改期取消、下一次组会倒计时、ICS 日历导出与日历/Gantt 视图；本地静态检查通过，远端验收待补。 |

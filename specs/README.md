@@ -145,6 +145,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | [analysis-eval-contract.md](./analysis-eval-contract.md) | P1：文献 Agent 工具选择与证据评测契约 |
+| [langgraph-orchestration.md](./langgraph-orchestration.md) | P1：文献分析流由真实 LangGraph `StateGraph` 编排（AUDIT-02） |
 | [claim-evidence-contract.md](./claim-evidence-contract.md) | P1：稿件论断与原文证据契约（WRITE-08） |
 | [home-metrics-contract.md](./home-metrics-contract.md) | P0：驾驶舱进度与阅读覆盖契约（HOME-01/06） |
 | [home-writing-progress.md](./home-writing-progress.md) | P1：工作区写作进度（HOME-04） |
