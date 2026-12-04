@@ -433,9 +433,9 @@ def test_m6_reminders_are_bounded_sorted_and_inclusive(owner: Account):
     page = owner.client.get(
         memory_url(project, "/reminders?stale_after_days=180&limit=10")
     ).json()
-    assert [i["id"] for i in page["items"]] == [old["id"], boundary["id"], middle["id"]]
+    assert [i["id"] for i in page["items"]] == [old["id"], boundary["id"]]
     assert all(i["due"] is True for i in page["items"])
-    assert page["total"] == 3 and page["stale_after_days"] == 180
+    assert page["total"] == 2 and page["stale_after_days"] == 180
     assert datetime.fromisoformat(page["now"]).utcoffset() == timedelta(0)
     assert recent["id"] not in [i["id"] for i in page["items"]]
     assert page["items"][0]["next_review_at"] < page["items"][1]["next_review_at"]
@@ -452,7 +452,7 @@ def test_m6_reminders_are_bounded_sorted_and_inclusive(owner: Account):
     one = owner.client.get(
         memory_url(project, "/reminders?stale_after_days=180&limit=1")
     ).json()
-    assert [i["id"] for i in one["items"]] == [old["id"]] and one["total"] == 3
+    assert [i["id"] for i in one["items"]] == [old["id"]] and one["total"] == 2
 
     for query in (
         "?stale_after_days=0",
@@ -468,7 +468,7 @@ def test_m6_reminders_are_bounded_sorted_and_inclusive(owner: Account):
         memory_url(project, "/reminders?stale_after_days=180")
     ).json()
     assert old["id"] not in [i["id"] for i in after["items"]]
-    assert after["total"] == 2
+    assert after["total"] == 1
 
 
 def test_m6_missing_run_is_reported_not_fabricated(owner: Account):

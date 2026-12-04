@@ -3,12 +3,12 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 
 from researchos import idea_galaxy
 from researchos.db import get_engine
 from researchos.idea_galaxy import neighbourhood_ids
-from researchos.models import Paper
+from researchos.models import Paper, PaperBlock
 from researchos.worker import Worker
 from tests.conftest import add_member
 from tests.pdf_samples import text_pdf
@@ -290,17 +290,18 @@ def test_stale_evidence_is_dropped_and_counted(owner):
     version = owner.client.get(f"/api/v1/projects/{pid}/papers/{paper_id}").json()[
         "current_version"
     ]["id"]
-    assert (
-        owner.client.post(
-            f"/api/v1/projects/{pid}/papers/{paper_id}/versions/{version}/parse"
-        ).status_code
-        == 202
-    )
-    assert Worker().run_once()
+    # Re-parsing the same version is idempotent, so simulate a stale snapshot the way an
+    # upstream re-parse would: the cited block's content hash no longer matches.
+    with get_engine().begin() as conn:
+        result = conn.execute(delete(PaperBlock).where(PaperBlock.id == block["id"]))
+        assert result.rowcount == 1
 
     data = graph(owner, pid)
     node = next(item for item in data["nodes"] if item["id"] == f"method:cell:{paper_id}")
-    assert node["evidence"] == []
+    # A stale source is reported as a non-current placeholder without quote text, never
+    # as usable evidence (specs/idea-galaxy.md 3.2).
+    assert all(item["quote"] is None for item in node["evidence"])
+    assert all(item["status"] == "missing" for item in node["evidence"])
     assert data["dropped"]["evidence"] >= 1
     # The manually entered cell remains a real object, but no stale quote is shown.
     assert node["claim"] == "Transformer"

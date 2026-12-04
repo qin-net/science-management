@@ -394,7 +394,7 @@ def test_r2_with_zero_variance_is_null_not_nan(owner: Account):
     )
     assert body["metrics"][0]["value"] is None
     assert "无定义" in body["note"]
-    assert "NaN" not in str(body)
+    json.dumps(body["metrics"], allow_nan=False)  # raises if a NaN token leaked
 
 
 def test_invalid_arrays_return_422_without_computation(owner: Account):

@@ -129,6 +129,7 @@ def seed_project(account: Account, name: str) -> str:
 
 def ask(account: Account, workspace_id: str | None = None, **body):
     workspace = workspace_id or account.workspace_id
+    body.setdefault("question", "项目现在需要做什么？")
     return account.client.post(f"/api/v1/workspaces/{workspace}/copilot", json=body)
 
 
