@@ -3,7 +3,7 @@
 - 日期：2026-12-04
 - 代码：`main` @ `5981417`（集成合并 `97be5ca`，分支 `integration/round-thirteen` 的 `8993f47..3e68c41`）
 - 远端验收机：`212.64.14.155`（3.6 GB RAM，40 GB 磁盘，验收窗口 1130 MiB / 875 s）
-- 结论：**后端与迁移验收通过；浏览器全量回归因验收机无法在窗口内完成 Next.js 生产构建而未跑完；重型外部服务未常驻部署。**
+- 结论：**backend-a/b/c 覆盖的后端与迁移验收通过；DVC、Temporal、LightRAG、Graphiti 四组测试未在验收机运行（未装对应 extra）；浏览器全量回归因验收机无法在窗口内完成 Next.js 生产构建而未跑完；重型外部服务未常驻部署。**
 
 ## 1. 本轮目标与范围
 
@@ -42,6 +42,7 @@
 | backend-b | 26 个后端测试文件 + `alembic downgrade 0057 → upgrade head → check` | `303 passed`；`0058-0066 downgrade, re-upgrade and drift check passed`；`BACKEND_EXIT=0`；`WINDOW_EXIT=0` |
 | backend-c | 本轮 OSS 接入测试：`test_media_asr_tts`、`test_paperagent`、`test_jupyter_runner`、`test_presenton`、`test_ragflow`、`test_oidc`、`test_mlflow_tracking`、`test_langgraph_orchestration`、`test_redis_coordination` | `83 passed`；`BACKEND_EXIT=0`；`WINDOW_EXIT=0` |
 | browser-a | 10 个 Playwright spec（写作、LaTeX、质量报告、协作、参考文献、双语等） | **失败**：`Service reached runtime time limit. Stopping.`；停在上游 `next build` 的 `Creating an optimized production build ...`，15 分钟后被 875 s 单元时限终止。非测试断言失败。 |
+| 未运行 | `test_dvc_versioning.py`、`test_temporal_workflows.py`、`test_lightrag_retrieval.py`、`test_graphiti_temporal.py` | 验收机未安装 `dvc`、`temporalio`、`lightrag-hku`、`graphiti-core/neo4j` extras，因此没有随 backend-c 执行。这四组测试在集成分支上编写并声称本地通过，但合并后未在验收机重跑。 |
 
 说明：backend-a 日志里还有一次更早的 `JavaScript heap out of memory`，来自 384 MiB 下的 typecheck 尝试；给 typecheck 单独放宽到 640 MiB 后通过，最终结果以上表为准。
 
@@ -56,7 +57,7 @@
 
 1. **浏览器全量回归**：需要在能容纳 Next.js 生产构建的机器上执行。当前验收机在 1130 MiB / 875 s 下构建即被终止。命令：`backend/.venv/bin/python scripts/e2e.py <specs...> --workers=1`。
 2. **HOME-07**：时间轴已能从里程碑活动打开当时版本；其他类型活动的对象/版本回查仍未实现。
-3. **重型服务未常驻部署**：RAGFlow、JupyterHub、Presenton、WhisperX/FunASR/CosyVoice 模型、Graphiti/Neo4j、DVC/Temporal 服务端、真实 PaperAgent 执行镜像，均只完成客户端接入与本地假服务/真实 HTTP 契约验收；未在 3.6 GB 远端常驻。
+3. **重型服务未常驻部署**：RAGFlow、JupyterHub、Presenton、WhisperX/FunASR/CosyVoice 模型、Graphiti/Neo4j、DVC/Temporal 服务端、真实 PaperAgent 执行镜像，均只完成客户端接入与本地假服务/真实 HTTP 契约验收；未在 3.6 GB 远端常驻。其中 DVC/Temporal/LightRAG/Graphiti 的测试文件未在合并后的验收机重跑，审查时应优先在装了对应 extra 的环境复跑。
 4. **PaperAgent 许可证**：上游仓库无 LICENSE，代码不复制、不分发。所有者口头授权后，由 `scripts/fetch-paperagent.sh` 拉取固定提交 `275ef880dcd9da68d0e10afca629cadbed3219c8` 到 `data/coordination/vendor/paperagent`，仅作为外部服务运行。
 5. **认证依赖**：`authlib` 固定为 `>=1.3,<1.9`。1.9+ 会在存在 `httpx2` 时改走 httpx2 传输，而 Starlette TestClient 的流对象不满足 httpx2 的 `SyncByteStream`，导致 OIDC 测试 500；测试中已兼容 httpx2 的 MockTransport，但版本上限仍需保留。
 6. **迁移编号**：本轮把并发分支的 0062/0063 重排为 0063–0066，当前唯一 head 为 `0066`；改动迁移前先跑 `alembic heads` 与降级/升级/漂移检查。
