@@ -1,10 +1,12 @@
-"""Read-only research knowledge graph assembled from stored project objects (BRAIN-01/03/04).
+"""Read-only research knowledge graph assembled from stored project objects.
 
-The graph is computed per request. Nothing is inferred by a model and nothing is persisted.
-Nodes exist only for real rows in this project; edges exist only where a stored reference
-(foreign key, JSON id list, or a manually entered matrix cell) resolves to another real row.
-References that are missing, foreign or of an unsupported type are counted as dropped
-evidence instead of being guessed.
+Covers BRAIN-01/03/04 (graph, relations, table), BRAIN-02 (manuscript draft nodes and
+explicit experiment references) and BRAIN-08 (graph search and graph-relation retrieval
+evidence). The graph is computed per request. Nothing is inferred by a model and nothing
+is persisted. Nodes exist only for real rows in this project; edges exist only where a
+stored reference (foreign key, JSON id list, or a manually entered matrix cell) resolves
+to another real row. References that are missing, foreign or of an unsupported type are
+counted as dropped evidence instead of being guessed.
 """
 
 import hashlib
@@ -18,16 +20,20 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, undefer
 
+from researchos import graph_retrieval
 from researchos.db import get_db
-from researchos.errors import not_found
+from researchos.errors import ApiError, not_found
 from researchos.models import (
     Decision,
     ExperimentInputVersion,
     ExperimentRun,
     LiteratureMatrixCell,
+    Manuscript,
+    ManuscriptVersion,
     Meeting,
     Note,
     Paper,
+    PaperVersion,
     ProjectMemory,
     ResearchHypothesis,
     ResearchPlan,
@@ -43,14 +49,18 @@ PRIVATE = "private, no-store"
 NODE_CAP = 300
 EDGE_CAP = 600
 EXPANSION_NODE_CAP = 200
+SEARCH_NODE_CAP = 50
+RELATION_BUDGET = 4000
+RELATION_LIMIT = 24
 MAX_DEPTH = 3
 TITLE_CHARS = 160
 DETAIL_CHARS = 500
 QUOTE_CHARS = 500
+MAX_DRAFT_REFERENCES = 50
 
 NodeType = Literal[
     "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
-    "question", "hypothesis", "technique",
+    "question", "hypothesis", "technique", "draft",
 ]
 Relation = Literal[
     "支持", "反驳", "改进", "派生", "验证", "复用", "对比", "冲突", "依赖"
@@ -67,6 +77,7 @@ NODE_TYPES: tuple[tuple[NodeType, str], ...] = (
     ("question", "问题"),
     ("hypothesis", "假设"),
     ("technique", "技术"),
+    ("draft", "草稿"),
 )
 RELATIONS: tuple[Relation, ...] = (
     "支持", "反驳", "改进", "派生", "验证", "复用", "对比", "冲突", "依赖",
@@ -165,6 +176,38 @@ class GraphResponse(BaseModel):
     expansion: ExpansionInfo | None
 
 
+class RelationHitOut(BaseModel):
+    """One graph-ranked block span and the stored relations that selected it."""
+
+    paper_id: uuid.UUID
+    paper_title: str | None
+    version_id: uuid.UUID
+    block_id: uuid.UUID
+    page_no: int
+    seq: int
+    start: int
+    end: int
+    text: str
+    score: float
+    reason: str
+
+
+class RelationHitCounts(BaseModel):
+    hits: int
+    papers: int
+
+
+class GraphRelationsResponse(BaseModel):
+    project_id: uuid.UUID
+    generated_at: datetime
+    query: str
+    hits: list[RelationHitOut]
+    counts: RelationHitCounts
+    limit: int
+    budget: int
+    notes: str
+
+
 class _MutableNode(BaseModel):
     id: str
     type: NodeType
@@ -203,7 +246,7 @@ def _link(project_id: uuid.UUID, object_type: str, object_id: uuid.UUID) -> str:
     base = f"/projects/{project_id}"
     if object_type == "paper":
         return f"{base}/papers/{object_id}"
-    if object_type in {"research_question", "research_hypothesis"}:
+    if object_type in {"research_question", "research_hypothesis", "manuscript_version"}:
         return f"{base}#project-questions"
     if object_type in {"experiment_run", "experiment_input_version", "literature_matrix_cell"}:
         return f"{base}#project-experiments"
@@ -406,6 +449,79 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
                     _prov("research_plan_version", version.id, "hypotheses"),
                 )
 
+    # BRAIN-02: the latest stored manuscript version of each question is a draft node.
+    # Its title and detail come from saved content; citations are only drawn when they
+    # resolve to a paper row of this project, and unresolved refs are counted as dropped.
+    paper_by_citation_key = {
+        paper.citation_key: paper for paper in papers if paper.citation_key
+    }
+    manuscript_rows = db.execute(
+        select(Manuscript, ManuscriptVersion, ResearchQuestion)
+        .join(ResearchQuestion, ResearchQuestion.id == Manuscript.question_id)
+        .join(
+            ManuscriptVersion,
+            (ManuscriptVersion.manuscript_id == Manuscript.id)
+            & (ManuscriptVersion.version_no == Manuscript.latest_version),
+        )
+        .where(ResearchQuestion.project_id == project_id)
+        .options(undefer(ManuscriptVersion.content))
+        .order_by(Manuscript.question_id, Manuscript.id)
+    ).all()
+    for manuscript, version, question in manuscript_rows:
+        content = version.content if isinstance(version.content, dict) else {}
+        base = str(content.get("title") or question.question).strip() or "（未命名草稿）"
+        title = f"{base} 草稿 v{version.version_no}"
+        detail = content.get("outline") or content.get("draft") or None
+        draft_node = builder.node(
+            "draft", manuscript.id, title, str(detail) if detail else None,
+            version.created_at, version.created_at,
+            _prov("manuscript_version", version.id, "content"),
+        )
+        question_node = f"question:{question.id}"
+        if question_node in builder.nodes:
+            builder.edge(
+                draft_node, question_node, "派生",
+                _prov("manuscript_version", version.id, "content"),
+            )
+        else:
+            builder.drop("missing_target", draft_node, question_node)
+
+        references: list[tuple[str, object]] = []
+        for field_name, key in (
+            ("content.citations", "citations"),
+            ("content.references", "references"),
+            ("content.citation_keys", "citation_keys"),
+        ):
+            items = content.get(key)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                references.append((field_name, item))
+                if len(references) >= MAX_DRAFT_REFERENCES:
+                    break
+            if len(references) >= MAX_DRAFT_REFERENCES:
+                break
+        for field_name, item in references[:MAX_DRAFT_REFERENCES]:
+            raw = (
+                item.get("paper_id") or item.get("id")
+                if isinstance(item, dict)
+                else item
+            )
+            paper_id = _parse_uuid(raw)
+            if paper_id is None and isinstance(raw, str):
+                matched = paper_by_citation_key.get(raw)
+                paper_id = matched.id if matched else None
+            target = f"paper:{paper_id}" if paper_id else ""
+            if paper_id is None:
+                builder.drop("invalid_reference", draft_node, str(raw))
+            elif target not in builder.nodes:
+                builder.drop("missing_target", draft_node, target)
+            else:
+                builder.edge(
+                    draft_node, target, "依赖",
+                    _prov("manuscript_version", version.id, field_name),
+                )
+
     notes = list(
         db.scalars(
             select(Note)
@@ -482,6 +598,9 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
                 _prov("experiment_input_version", item.id, "name"),
             )
 
+    # Plan rows loaded above are the latest stored version of each plan; this lets an
+    # explicit record.plan_id become a dependency on the plan's real question node.
+    plan_question = {plan.id: plan.question_id for plan, _version in plan_rows}
     runs = list(
         db.scalars(
             select(ExperimentRun)
@@ -514,6 +633,38 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
                 builder.drop("unsupported_entity_type", f"experiment:{run.id}", target)
             else:
                 builder.drop("missing_target", f"experiment:{run.id}", target)
+        # RunInput forbids undeclared fields, so these ids cannot be written through the
+        # current API. Legacy/directly-stored records may still carry an explicit ref; we
+        # draw it only when it resolves inside this project, otherwise it is counted.
+        for field_name, relation in (
+            ("hypothesis_id", "验证"),
+            ("question_id", "依赖"),
+            ("plan_id", "依赖"),
+        ):
+            if field_name not in record:
+                continue
+            reference = _parse_uuid(record.get(field_name))
+            if reference is None:
+                builder.drop(
+                    "invalid_reference", f"experiment:{run.id}", str(record.get(field_name))
+                )
+                continue
+            if field_name == "hypothesis_id":
+                target = f"hypothesis:{reference}"
+            elif field_name == "question_id":
+                target = f"question:{reference}"
+            else:
+                question_id = plan_question.get(reference)
+                target = f"question:{question_id}" if question_id else ""
+            if not target or target not in builder.nodes:
+                builder.drop(
+                    "missing_target", f"experiment:{run.id}", target or f"plan:{reference}"
+                )
+                continue
+            builder.edge(
+                f"experiment:{run.id}", target, relation,
+                _prov("experiment_run", run.id, f"record.{field_name}"),
+            )
 
     cells = list(
         db.scalars(
@@ -585,6 +736,7 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
         "datasets": sum(1 for item in inputs if item.kind == "dataset"),
         "method_cells": len(cells),
         "memories": len(memories),
+        "manuscripts": len(manuscript_rows),
     }
     return builder
 
@@ -792,6 +944,80 @@ def _response(
     )
 
 
+def _search_response(db: Session, project_id: uuid.UUID, query: str) -> GraphResponse:
+    """A bounded graph of nodes whose stored title or detail contains ``query``."""
+    builder = _build(db, project_id)
+    needle = query.casefold()
+    matched = [
+        node
+        for node in builder.nodes.values()
+        if needle in node.title.casefold()
+        or (node.detail is not None and needle in node.detail.casefold())
+    ]
+    matched.sort(key=_node_sort_key)
+    truncated = len(matched) > SEARCH_NODE_CAP
+    selected_nodes = matched[:SEARCH_NODE_CAP]
+    selected_ids = {node.id for node in selected_nodes}
+    selected_edges = sorted(
+        (
+            edge
+            for edge in builder.edges.values()
+            if edge.source in selected_ids and edge.target in selected_ids
+        ),
+        key=_edge_sort_key,
+    )
+    if len(selected_edges) > EDGE_CAP:
+        selected_edges = selected_edges[:EDGE_CAP]
+        truncated = True
+    dropped = sum(builder.dropped.values())
+    coverage = GraphCoverage(
+        source_objects=builder.source_objects,
+        candidate_edges=len(selected_edges) + dropped,
+        accepted_edges=len(selected_edges),
+        dropped_edges=dropped,
+        dropped_by_reason=dict(sorted(builder.dropped.items())),
+        truncated=truncated,
+        node_cap=SEARCH_NODE_CAP,
+        edge_cap=EDGE_CAP,
+        notes=(
+            "Case-insensitive substring search over stored node titles and details. "
+            "Only edges whose two ends match are shown; dropped evidence from the full "
+            "graph assembly is reported unchanged."
+        ),
+    )
+    return GraphResponse(
+        project_id=project_id,
+        generated_at=datetime.now(UTC),
+        empty=not selected_nodes,
+        nodes=[_public_node(builder, node) for node in selected_nodes],
+        edges=[_public_edge(edge) for edge in selected_edges],
+        table=_table(selected_nodes, selected_edges),
+        node_types=[TypeSpec(type=name, label=label) for name, label in NODE_TYPES],
+        relation_types=[RelationSpec(relation=name, label=name) for name in RELATIONS],
+        counts=GraphCounts(nodes=len(selected_nodes), edges=len(selected_edges), table_rows=0),
+        coverage=coverage,
+        expansion=None,
+    )
+
+
+def _parsed_papers(
+    db: Session, project_id: uuid.UUID
+) -> list[tuple[Paper, PaperVersion]]:
+    """Every paper whose current version has a successful parse (for relations)."""
+    return list(
+        db.execute(
+            select(Paper, PaperVersion)
+            .join(PaperVersion, PaperVersion.id == Paper.current_version_id)
+            .where(
+                Paper.project_id == project_id,
+                PaperVersion.project_id == project_id,
+                PaperVersion.current_parse_job_id.is_not(None),
+            )
+            .order_by(Paper.created_at, Paper.id)
+        ).all()
+    )
+
+
 def _finish(response: GraphResponse) -> GraphResponse:
     response.counts.table_rows = len(response.table)
     return response
@@ -809,6 +1035,81 @@ def get_graph(
     require_project(db, user, project_id)
     response.headers["Cache-Control"] = PRIVATE
     return _finish(_response(db, project_id, node_id=node_id, depth=depth))
+
+
+@router.get("/search", response_model=GraphResponse)
+def search_graph(
+    project_id: uuid.UUID,
+    response: Response,
+    q: str = Query(min_length=1, max_length=200),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> GraphResponse:
+    """BRAIN-04: bounded case-insensitive node search over stored titles/details."""
+    require_project(db, user, project_id)
+    query = q.strip()
+    if not query:
+        raise ApiError(422, "empty_query", "q must not be empty")
+    response.headers["Cache-Control"] = PRIVATE
+    return _finish(_search_response(db, project_id, query))
+
+
+@router.get("/relations", response_model=GraphRelationsResponse)
+def graph_relations(
+    project_id: uuid.UUID,
+    response: Response,
+    q: str = Query(min_length=1, max_length=200),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> GraphRelationsResponse:
+    """BRAIN-08 evidence: graph-ranked block spans for one query (read-only debug view)."""
+    require_project(db, user, project_id)
+    query = q.strip()
+    if not query:
+        raise ApiError(422, "empty_query", "q must not be empty")
+    usable = _parsed_papers(db, project_id)
+    hits = graph_retrieval.rank_blocks(
+        db,
+        project_id,
+        usable,
+        query,
+        budget=RELATION_BUDGET,
+        limit=RELATION_LIMIT,
+    )
+    papers = {paper.id: paper for paper, _version in usable}
+    response.headers["Cache-Control"] = PRIVATE
+    return GraphRelationsResponse(
+        project_id=project_id,
+        generated_at=datetime.now(UTC),
+        query=query,
+        hits=[
+            RelationHitOut(
+                paper_id=papers[hit.block.paper_version_id].id,
+                paper_title=papers[hit.block.paper_version_id].title,
+                version_id=hit.block.paper_version_id,
+                block_id=hit.block.id,
+                page_no=hit.block.page_no,
+                seq=hit.block.seq,
+                start=hit.start,
+                end=hit.end,
+                text=hit.text,
+                score=hit.score,
+                reason=hit.reason,
+            )
+            for hit in hits
+        ],
+        counts=RelationHitCounts(
+            hits=len(hits),
+            papers=len({hit.block.paper_version_id for hit in hits}),
+        ),
+        limit=RELATION_LIMIT,
+        budget=RELATION_BUDGET,
+        notes=(
+            "Only stored rows are used: literal block terms, manually entered matrix "
+            "methods, question/hypothesis text, manuscript citations and notes anchored "
+            "to papers. No model, network or inferred edge is involved."
+        ),
+    )
 
 
 @router.get("/nodes/{node_id}", response_model=GraphResponse)

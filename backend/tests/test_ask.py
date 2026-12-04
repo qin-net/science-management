@@ -14,7 +14,13 @@ from researchos.db import get_engine
 from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
 from tests.fake_model import ModelReply, answer, message_reply
-from tests.pdf_samples import scanned_pdf, text_pdf, unicode_annotation_pdf
+from tests.pdf_samples import (
+    FACT,
+    pdf_with_late_fact,
+    scanned_pdf,
+    text_pdf,
+    unicode_annotation_pdf,
+)
 
 
 def ask_url(project_id: str) -> str:
@@ -567,6 +573,33 @@ def test_u3_reader_rejects_invalid_stale_or_foreign_selection_before_sending(own
     stale = owner.client.post(path, json=body)
     assert stale.status_code == 422 and stale.json()["error"]["code"] == "invalid_selection"
     assert model_api.calls == [] and calls_in_db() == []
+
+
+def test_brain08_graph_fallback_answers_when_context_is_too_large(owner, model_api, settings):
+    project = owner.new_project()["id"]
+    uploaded = owner.upload(project, pdf_with_late_fact())
+    assert uploaded.status_code == 202, uploaded.text
+    assert Worker().run_once()
+    settings.set(
+        model_context_chars=95,
+        private_embedding_model_dir="",
+        lightrag_enabled=False,
+    )
+
+    reply_with(model_api, [{"text": "Orion reached 71 percent.", "block_numbers": [1]}])
+    response = ask(owner, project, "What percentage did Orion achieve?")
+    assert response.status_code == 200, response.text
+    assert response.json()["retrieved"] is True
+    sent = sent_blocks(model_api)
+    assert len(sent) == 1 and FACT in sent[0].text
+    evidence = response.json()["segments"][0]["evidence"][0]
+    assert evidence["text"] == FACT
+    assert evidence["range"] == [0, len(FACT)]
+
+    # With no stored graph match the previous refusal is preserved.
+    refused = ask(owner, project, "zzz nonexistent")
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "context_too_large"
 
 
 def test_u2_history_counts_against_context_budget(owner, model_api, settings):

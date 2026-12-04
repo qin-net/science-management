@@ -15,7 +15,7 @@ import styles from "./BrainGraph.module.css";
 
 type NodeType =
   | "paper" | "method" | "experiment" | "dataset" | "note"
-  | "decision" | "meeting" | "question" | "hypothesis" | "technique";
+  | "decision" | "meeting" | "question" | "hypothesis" | "technique" | "draft";
 type Relation = "支持" | "反驳" | "改进" | "派生" | "验证" | "复用" | "对比" | "冲突" | "依赖";
 
 type Provenance = {
@@ -80,11 +80,12 @@ type GraphResponse = {
 
 const TYPE_ORDER: NodeType[] = [
   "paper", "method", "experiment", "dataset", "note",
-  "decision", "meeting", "question", "hypothesis", "technique",
+  "decision", "meeting", "question", "hypothesis", "technique", "draft",
 ];
 const TYPE_LABELS: Record<NodeType, string> = {
   paper: "论文", method: "方法", experiment: "实验", dataset: "数据集", note: "笔记",
   decision: "决策", meeting: "会议", question: "问题", hypothesis: "假设", technique: "技术",
+  draft: "草稿",
 };
 const OBJECT_LABELS: Record<string, string> = {
   paper: "论文",
@@ -97,6 +98,7 @@ const OBJECT_LABELS: Record<string, string> = {
   experiment_run: "实验运行",
   experiment_input_version: "实验输入版本",
   literature_matrix_cell: "文献矩阵单元格",
+  manuscript_version: "稿件版本",
 };
 const REASON_LABELS: Record<string, string> = {
   missing_target: "目标已删除或不属于本项目",
@@ -109,7 +111,8 @@ function provenanceHref(projectId: string, source: Provenance): string {
   if (source.object_type === "paper") return `${base}/papers/${source.object_id}`;
   if (source.object_type === "literature_matrix_cell") return `${base}/papers/${source.object_id}`;
   if (source.object_type === "research_question" || source.object_type === "research_hypothesis"
-    || source.object_type === "research_plan_version") return `${base}#project-questions`;
+    || source.object_type === "research_plan_version"
+    || source.object_type === "manuscript_version") return `${base}#project-questions`;
   if (source.object_type === "note") return `${base}#notes`;
   if (source.object_type === "decision") return `${base}#project-decisions`;
   if (source.object_type === "meeting") return `${base}#project-meetings`;
@@ -246,13 +249,45 @@ export function BrainGraphPanel({ projectId }: { projectId: string }) {
   const [expanded, setExpanded] = useState<GraphResponse | null>(null);
   const [expanding, setExpanding] = useState(false);
   const [expandError, setExpandError] = useState<ApiFailure | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [searchResults, setSearchResults] = useState<GraphResponse | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<ApiFailure | null>(null);
 
-  const view = expanded ?? resource.data;
+  const view = expanded ?? searchResults ?? resource.data;
   const flow = useMemo(
     () => (view ? arrange(view.nodes, view.edges) : { nodes: [], edges: [] }),
     [view],
   );
   const selectedNode = view?.nodes.find((node) => node.id === selected) ?? null;
+
+  async function search() {
+    const query = searchText.trim();
+    if (!query) {
+      setSearchResults(null);
+      setSearchError(null);
+      return;
+    }
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const params = new URLSearchParams({ q: query });
+      const next = await api<GraphResponse>(`/projects/${projectId}/brain-graph/search?${params}`);
+      setExpanded(null);
+      setSearchResults(next);
+    } catch (failure) {
+      setSearchError(failure as ApiFailure);
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  function clearSearch() {
+    setSearchText("");
+    setSearchResults(null);
+    setSearchError(null);
+    setExpanded(null);
+  }
 
   async function expand() {
     if (!selected) return;
@@ -286,6 +321,7 @@ export function BrainGraphPanel({ projectId }: { projectId: string }) {
             onClick={() => setMode("table")}>列表视图</button>
           <button type="button" onClick={() => {
             reset();
+            clearSearch();
             void resource.reload();
           }}>刷新图谱</button>
         </div>
@@ -294,6 +330,70 @@ export function BrainGraphPanel({ projectId }: { projectId: string }) {
         节点与关系只来自本项目已保存的对象和引用；模型推断、文本相似度与未持久化的外部引文边不会出现。
         节点上限 {view?.coverage.node_cap ?? 300}，关系上限 {view?.coverage.edge_cap ?? 600}。
       </p>
+      <div className={styles.searchRow} role="search">
+        <label htmlFor="brain-graph-search">搜索图谱</label>
+        <input id="brain-graph-search" type="search" value={searchText}
+          placeholder="按节点标题或详情搜索"
+          data-testid="brain-graph-search-input"
+          onChange={(event) => {
+            const value = event.target.value;
+            setSearchText(value);
+            if (!value.trim()) {
+              setSearchResults(null);
+              setSearchError(null);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              void search();
+            }
+          }} />
+        <button type="button" onClick={() => void search()}
+          disabled={searching || !searchText.trim()}
+          data-testid="brain-graph-search-submit">
+          {searching ? "正在搜索…" : "搜索"}
+        </button>
+        {searchResults && (
+          <button type="button" onClick={clearSearch} data-testid="brain-graph-search-clear">
+            清除搜索
+          </button>
+        )}
+      </div>
+      {searchError && (
+        <div data-testid="brain-graph-search-error">
+          <ErrorNotice error={searchError} onRetry={() => void search()} />
+        </div>
+      )}
+      {searchResults && (
+        <div data-testid="brain-graph-search-results">
+          <p className="muted small">
+            搜索“{searchText.trim()}”：
+            {searchResults.nodes.length === 0
+              ? "没有匹配的节点。"
+              : `找到 ${searchResults.counts.nodes} 个匹配节点（最多 ${searchResults.coverage.node_cap} 个）。`}
+            {searchResults.coverage.truncated ? " 结果已达到上限。" : ""}
+          </p>
+          {searchResults.nodes.length > 0 && (
+            <ul className="list small" aria-label="搜索结果">
+              {searchResults.nodes.map((node) => (
+                <li key={node.id}>
+                  <button type="button" className={styles.rowButton}
+                    aria-pressed={selected === node.id}
+                    data-testid="brain-graph-search-result"
+                    data-node-id={node.id}
+                    onClick={() => {
+                      setSelected(node.id);
+                      setMode("graph");
+                    }}>
+                    {node.type_label} · {node.title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {resource.loading && <Loading label="正在加载科研图谱…" />}
       {resource.error && (
         <div data-testid="brain-graph-error">
