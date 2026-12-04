@@ -6,11 +6,13 @@
 
 ## 当前状态
 
-需求映射共 152 项：21 项「完成」、130 项「进行中」、1 项「阻塞」（WRITE-05，PaperAgent 无许可证）。P0 的 24 项中 13 项完成、11 项进行中。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
+需求映射共 152 项：21 项「完成」、131 项「进行中」、0 项「阻塞」。PaperAgent（WRITE-05）经所有者授权后改为固定提交的外部服务接入，不再阻塞。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
+
+第 19 轮集成把文档推荐但此前未接的开源能力落到了代码：OIDC/Keycloak（Authlib PKCE）、LangGraph、MLflow、LightRAG/Graphiti/RAGFlow、FunASR/WhisperX/CosyVoice、DVC、Temporal、Redis 协调、JupyterHub、Presenton 与 PaperAgent 外部服务适配；重型服务在未配置时一律显式返回 unavailable，不伪造结果。远端验收（212.64.14.155）已完成后端三轮：206 + 303 + 83 个测试通过，0058→0066 降级/升级与迁移漂移检查通过。浏览器回归在同一 1130 MiB / 875 s 窗口内连 Next.js 生产构建都无法完成（15 分钟时因单元运行时限被停止），因此 Chromium 全量回归仍未在远端跑完；前端已在本机真实数据库 + 真实 API 上逐页验证（截图见交付说明）。
 
 | 已实现并有检查 | 未实现或未验证 |
 | --- | --- |
-| 注册、登录、退出；Workspace 成员角色与科研授权：student/advisor/admin/owner/external，显式 view/edit/run/share/manage 能力，外部协作者 UTC 有效期（[TEAM-02/03 规格](specs/team-roles-shared-views.md)） | OIDC/Keycloak、账号恢复、邀请邮件 |
+| 注册、登录、退出；OIDC/Keycloak 单点登录（Authlib 授权码 + PKCE、JWKS 与 nonce/state 校验，本地密码登录保留）；Workspace 成员角色与科研授权：student/advisor/admin/owner/external，显式 view/edit/run/share/manage 能力，外部协作者 UTC 有效期（[TEAM-02/03 规格](specs/team-roles-shared-views.md)、[OIDC 规格](specs/keycloak-oidc.md)） | 账号恢复、管理员停用、邀请邮件 |
 | 项目创建、编辑、归档。项目资料入口关联目标、背景、假设、文献、实验和组会，可直接查看稿件及下载归档成果。共享文献视图只引用工作区内已授权文献，搜索不越界。 | 项目级权限（同 Workspace 成员可见全部项目） |
 | PDF 上传、校验、去重、版本、元数据和可选私有 S3（[存储配置](specs/041-p0-s3-paper-storage.md)） | 机构订阅全文下载 |
 | 文献检索融合、DOI/arXiv 去重，按摘要、DOI 和来源被引次数筛选。支持本地 E5 和逐次启用的远端 BGE-M3 重排。[specs/040](specs/040-p0-literature-ranking.md) | 其他来源与多轮检索 |
@@ -149,8 +151,8 @@ data/       本地数据库与上传文件（不入库）
 - 上传走原始请求体而非 multipart，一次请求只能传一个文件（D-011）。
 - 默认 PDFium 不重建章节或表格结构。图表定位依赖可识别的图注和图形对象；无区域时只显示图注。扫描件和加密 PDF 会明确失败，不会生成空结果。
 - 块定位的真实论文样例只有一篇，其余用例使用生成的 PDF。
-- 上游接入、版本和许可证见 `third_party.lock.yaml`。Docling 的初始实验见 `specs/spikes/`，PaperQA2 适配见 specs/045。Presenton 只核对过版本与许可证，PaperAgent 仓库未发现许可证。
-- 本机没有 Docker，因此依赖 Docker 的候选（如 Presenton）未验证。
+- 上游接入、版本和许可证见 `third_party.lock.yaml`。Docling 的初始实验见 `specs/spikes/`，PaperQA2 适配见 specs/045。Presenton 已按 HTTP 客户端接入并提供 compose 配置。PaperAgent 上游仓库仍未提供 LICENSE，代码不复制、不分发；只有所有者口头授权时，才通过 `scripts/fetch-paperagent.sh` 拉取固定提交 `275ef88` 作为外部服务运行。
+- 本机未启动 Docker，Presenton、RAGFlow、JupyterHub 等 compose 服务只做了静态配置检查与真实 HTTP 假服务验收；重型 ASR/TTS、Graphiti/Neo4j、DVC/Temporal 服务端也未在 3.6 GB 内存的远端常驻部署。
 
 ## 项目文献分析 Agent
 
@@ -172,8 +174,8 @@ data/       本地数据库与上传文件（不入库）
 
 ## 下一步
 
-1. 把 130 项「进行中」按远端验收证据升级为「完成」；逐项缺口见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md)。
+1. 把 131 项「进行中」按远端验收证据升级为「完成」；Chromium 全量回归需要一台能容纳 Next.js 构建的验收机，逐项缺口见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md)。
 2. 补齐任务图覆盖：编号 047 的多份规格尚未进图，HOME-07 也还没有后续节点（`python scripts/spec_graph.py --check`）。
 3. 组会排期（AUDIT-05）：补远端对时区/DST、周期场次、改期撤销提醒和 ICS 导出的验收。
-4. 按需接入文档推荐但仍只有接口或配置位的开源能力：LangGraph、Keycloak/OIDC、MLflow、FunASR/WhisperX 等；接入前先补评估样例和许可记录。
-5. 生产部署验证：OIDC、项目级权限、私有 S3、GROBID 与 ASR 服务、远端 CI 验收环境；Docling 默认化及 OCR/表格/公式质量评估仍待做。
+4. 重型开源服务的实际部署：Presenton/RAGFlow/JupyterHub compose、WhisperX/FunASR/CosyVoice 模型、Graphiti + Neo4j、DVC/Temporal 服务端与真实 PaperAgent 运行镜像；当前代码路径均已接入并有本地假服务/真实 HTTP 验收，但未在远端常驻。
+5. 生产部署验证：OIDC、项目级权限、私有 S3、GROBID 与 ASR 服务、可容纳前端构建的远端 CI 验收环境；Docling 默认化及 OCR/表格/公式质量评估仍待做。
