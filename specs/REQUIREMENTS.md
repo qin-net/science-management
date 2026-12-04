@@ -3,7 +3,7 @@
 来源：`ResearchOS开发文档.md` 第 3–11、20 节的功能编号。状态词定义见 [README](./README.md)。
 只有验收证据齐备才能标“完成”。`scripts/check_requirements.py` 校验本表覆盖全部功能 ID。
 
-> 2026-12-04 第 19 轮集成快照：152 项中 21 完成 / 131 进行中 / 0 阻塞。131 项「进行中」中，22 项仍有明确的未实现子项（清单见报告 4.1），其余主要是已实现但验收证据未齐备。远端后端验收（206 + 303 + 83 个测试、迁移降级/升级/漂移检查）已通过；浏览器全量回归受验收机 1130 MiB / 875 s 窗口限制未跑完。组件、命令、证据路径与逐项缺口见 [第 19 轮集成报告](./round-nineteen-integration-report.md)。
+> 2026-12-04 第 20 轮缺口收尾快照：152 项中 21 完成 / 131 进行中 / 0 阻塞。第 19 轮报告列出的 22 项代码缺口已在本轮补齐；131 项「进行中」现在主要缺远端 PostgreSQL/Chromium 验收证据。第 19 轮远端后端验收（206 + 303 + 83 个测试、迁移降级/升级/漂移检查）仍有效；浏览器全量回归受验收机 1130 MiB / 875 s 窗口限制未跑完。逐项实现、测试与限制见 [第 20 轮缺口收尾报告](./round-twenty-gap-report.md)，历史快照见 [第 19 轮集成报告](./round-nineteen-integration-report.md)。
 
 ## HOME 科研驾驶舱
 
@@ -21,7 +21,7 @@
 | HOME-10 | 组会倒计时 | P0 | 进行中 | 项目页登记组会，首页显示下一次组会和还剩多久（specs/010）；带时区周期、改期与取消（specs/meeting-recurrence）；日历导出已实现（specs/meeting-calendar-export）；提醒通知与录音纪要已有实现。新增 `POST /projects/{id}/meetings/import-ics`：导入 UTC 单次 VEVENT，按标题+开始时间去重，拒绝 RRULE/TZID/全天事件；`test_ics_import_creates_one_off_events_and_skips_duplicates` 本地通过，远端验收待补。 |
 | HOME-11 | 投稿倒计时 | P1 | 进行中 | 项目页手动维护投稿目标（名称、绝对截止时刻、显示时区、日期来源、核实时间），首页显示下一次投稿与剩余时间（specs/submission-deadline）。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | HOME-12 | 科研能力画像 | P3 | 进行中 | 首页只读画像接口按查看者计算阅读、笔记、写作、任务、实验与组会/周报六个维度，逐项返回分子/分母、数据窗口、最小样本和规则，样本不足明确标数据不足（specs/research-capability-profile）。本地静态检查通过，远端验收待补。 |
-| HOME-13 | Research Pulse 风险/机会 | P2 | 进行中 | specs/research-pulse.md：首页只读脉搏接口按活动项目确定性计算任务/里程碑逾期、14 天重复实验失败、14 天停滞、14 天内投稿和多任务涌现六类风险信号，带规则 ID、严重级别、UTC 事实与证据链接；可选模型解释只基于已计算事实，无模型/失败/输出越界时回退，反馈仅存浏览器会话。新增 `kind=risk|opportunity` 与三类机会规则：7 天内本人阅读 ≥3 篇（`reading_momentum`）、30 天内投稿且已有草稿（`manuscript_submission_window`）、30 天内被 ≥2 次运行复用的数据集（`reusable_dataset`）；风险排序保持不变，机会排在风险之后。`test_research_pulse.py` 本地 30 项通过，远端 PostgreSQL/Chromium 验收待补。 |
+| HOME-13 | Research Pulse 风险/机会 | P2 | 进行中 | specs/research-pulse.md：首页只读脉搏接口按活动项目确定性计算任务/里程碑逾期、14 天重复实验失败、14 天停滞、14 天内投稿和多任务涌现六类风险信号，带规则 ID、严重级别、UTC 事实与证据链接；可选模型解释只基于已计算事实，无模型/失败/输出越界时回退，反馈仅存浏览器会话。新增 `kind=risk/opportunity` 与三类机会规则：7 天内本人阅读 ≥3 篇（`reading_momentum`）、30 天内投稿且已有草稿（`manuscript_submission_window`）、30 天内被 ≥2 次运行复用的数据集（`reusable_dataset`）；风险排序保持不变，机会排在风险之后。`test_research_pulse.py` 与 `test_project_analytics.py` 本地 30 项通过，远端 PostgreSQL/Chromium 验收待补。 |
 
 ## LIT 文献检索
 
@@ -52,7 +52,7 @@
 | READ-05 | 参考文献与正文引文识别 | P1 | 进行中 | `specs/read-citations.md`：按当前 PDF 版本的解析块识别参考文献条目与正文编号/作者-年份标记，确定性匹配并报告未匹配与未引用，证据保留块/页码/区间；DOI 仅标注未核验。可选 GROBID TEI，失败回退并标注模式。本地静态检查与用例已写，远端验收待补。 |
 | READ-06 | 段落翻译 | P0 | 完成 | `specs/012` 与 `specs/014` 第 7 节：按块翻译、内容哈希复用、项目术语表、术语变动后标过时并只重译受影响的块；真实模型经中转实测成功路径与上游 429（012 7.6、014 7.6）。限制：长页、跨行的句子和术语未实测，按子串命中 |
 | READ-07 | 全文双语对照 | P1 | 进行中 | `specs/read-bilingual.md`：按当前版本解析块逐行对齐原文与译文，复用内容哈希缓存、项目术语与过时标记；缺失译文按预算分批生成，进度与部分失败如实显示，空白/扫描块标无文本。本地静态检查通过，远端验收待补。 |
-| READ-08 | 高亮批注与阅读笔记 | P0 | 进行中 | 项目和文献笔记、块级与区间批注见 specs/003、011。PDFium 字符框、画布同块拖选、保存后精确高亮和换版跳转见 specs/043。笔记 Markdown 格式、工具栏与预览见 specs/reading-notes-format-contract.md。跨页解析文本选区、同页画布跨块拖选及逐段重定位见 specs/reading-cross-block-contract.md。新增切片待远端验收。所见即所得编辑和 OCR 字符框待交付。 |
+| READ-08 | 高亮批注与阅读笔记 | P0 | 进行中 | 项目和文献笔记、块级与区间批注见 specs/003、011。PDFium 字符框、画布同块拖选、保存后精确高亮和换版跳转见 specs/043。笔记 Markdown 格式、工具栏与预览见 specs/reading-notes-format-contract.md。跨页解析文本选区、同页画布跨块拖选及逐段重定位见 specs/reading-cross-block-contract.md。新增所见即所得笔记编辑（contentEditable 实时渲染、加粗/斜体/代码/列表/标题工具栏、源码回退，仍保存 Markdown）与 `GET /papers/{id}/ocr?page=N`（pypdfium2 渲染 + tesseract TSV 词框，缺少二进制明确 503）；`test_ocr.py` 与 `tsc --noEmit` 本地通过，远端验收待补。 |
 | READ-09 | 语音朗读 | P1 | 进行中 | `specs/reading-speech.md`：阅读器按文本块调用浏览器 `speechSynthesis`，单条播放、开始新块取消旧块、暂停/继续/停止、0.75–1.5 倍语速；卸载、路由离开、换版和翻页即停止，不支持时显示提示。本地类型检查与纯逻辑用例通过，远端 Chromium 验收待补。 |
 | READ-10 | 引用导出 | P0 | 进行中 | 已验收稳定引用键、BibTeX、RIS、APA 7 与 GB/T 7714（2025、2015）文本。Zotero 官方导入实现可读回两种文件的标题、作者、年和 DOI（specs/006 第 8–9 节）。EndNote 桌面导入及 LaTeX 编译待实测。 |
 | READ-11 | 核心贡献总结 | P0 | 进行中 | 单篇版本缓存与项目内 1–4 篇带出处总结已在远端通过 API 和 Chromium；逐篇保留结果及失败重试，支持原版证据和笔记。真实长文及模型错误验收待补。 |
@@ -75,20 +75,20 @@
 | MATRIX-02 | 自定义维度 | P1 | 进行中 | 项目自定义维度 API/UI/测试已实现，待远端验收；见 specs/matrix-custom-dimensions.md §7 |
 | MATRIX-03 | 趋势与技术演进时间线 | P1 | 进行中 | specs/matrix-trend-timeline：按真实文献年份分桶，方法/数据集标签与首次出现来自人工填写的矩阵单元格；样本上限 300、未知年份与截断显式提示。本地类型检查与编译通过，远端 PostgreSQL 与 Chromium 验收待补 |
 | MATRIX-04 | Related Work 初稿 | P1 | 进行中 | specs/matrix-related-work.md：按 2–8 篇所选文献和 1–8 个维度，只用矩阵单元格确定性装配或经模型合成初稿；引用键来自项目引用键或 DOI/arXiv 派生，服务端校验单元格与引用键并丢弃/计数；模型未配置或输出不合法时回退模板；生成只读，追加复用既有稿件接口与确认。本地 compileall、需求映射与 tsc 通过，远端验收待补 |
-| MATRIX-05 | 原文溯源 | P1 | 进行中 | specs/019：按原始文献版本和解析块记录证据，区分换版、重解析和删除；specs/021 矩阵单元格已可打开原文块；句子跳转和 Claim 映射未做 |
+| MATRIX-05 | 原文溯源 | P1 | 进行中 | specs/019：按原始文献版本和解析块记录证据，区分换版、重解析和删除；specs/021 矩阵单元格已可打开原文块。新增 `GET /literature-matrix/{paper_id}/{dimension}/sentences`：返回单元格文本在存储块中的精确半开区间、逐句 offset、located/stale 状态及来源链接，并把项目内研究问题/假设按词面重合映射为 Claim（每题最多 3 条，显式说明无映射原因）；`test_matrix_sentences.py` 本地通过，远端验收待补。 |
 
 ## BRAIN 知识与记忆
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
 | BRAIN-01 | 方向/问题/论文/作者/方法/数据集图谱 | P1 | 进行中 | specs/brain-research-graph.md：从真实存储对象组装问题/假设/论文/方法/实验/数据集/笔记/决策/会议节点，带出处与 dropped 统计；作者/方向无一等表，本轮不建节点。另有可选的 specs/graphiti-temporal-graph.md 时态图谱适配器，与确定性只读图谱分接口，不混入推断边；真实 Neo4j 验收待补 |
-| BRAIN-02 | 假设/实验/参数/结果/笔记/组会/草稿节点 | P1 | 进行中 | 结构化研究假设及可证伪条件已实现（specs/022）；假设已接入统一图谱（specs/brain-research-graph.md），实验关联与草稿节点尚未覆盖 |
+| BRAIN-02 | 假设/实验/参数/结果/笔记/组会/草稿节点 | P1 | 进行中 | 结构化研究假设及可证伪条件已实现（specs/022）；假设已接入统一图谱（specs/brain-research-graph.md）。新增 `draft/草稿` 节点：取稿件最新版本标题/所属问题，派生到研究问题，并为内容中显式引用的项目文献画依赖边；实验记录中的显式 `hypothesis_id/question_id/plan_id` 仅在可解析时画验证/依赖边，无法解析的引用计入 dropped 而不猜测。`test_brain_graph.py` 本地通过，远端验收待补。 |
 | BRAIN-03 | 提出/引用/改进/反驳/验证/依赖/复现/支持/冲突 | P1 | 进行中 | specs/brain-research-graph.md：关系词表限定为支持/反驳/改进/派生/验证/复用/对比/冲突/依赖；仅从已存储引用生成，弱证据计入 dropped；远端验收待补 |
-| BRAIN-04 | 2D 图谱、列表、搜索 | P1 | 进行中 | specs/brain-research-graph.md：项目页 2D Graph 与可访问表格、节点出处/引文、有界深度展开与返回全图；搜索未做，远端验收待补 |
+| BRAIN-04 | 2D 图谱、列表、搜索 | P1 | 进行中 | specs/brain-research-graph.md：项目页 2D Graph 与可访问表格、节点出处/引文、有界深度展开与返回全图。新增 `GET /projects/{id}/brain-graph/search?q=`：对已存储标题/详情做大小写不敏感子串匹配，最多 50 个节点，仅保留匹配节点之间的边，返回同一 GraphResponse；前端增加搜索框、结果列表和选中跳转。`test_search_is_bounded_case_insensitive_and_permission_scoped` 本地通过，远端验收待补。 |
 | BRAIN-05 | 3D 知识星图 | P3 | 进行中 | specs/brain-star-map.md：复用 `GET /projects/{id}/brain-graph` 的节点/关系与权限过滤，react-force-graph 提供 3D/2D 与列表切换、类型颜色、节点详情/证据/关系路径、1–3 层展开与显示上限，减弱动效/无 WebGL 回退；本地静态检查通过，远端验收待补 |
 | BRAIN-06 | 用户记忆 | P0 | 完成 | `specs/017` 第 7 节：方向、偏好按用户私有，可手写、编辑、删除；模型推断的标来源与依据项目，编辑或确认后变成用户声明；自然语言检索带上记忆；真实模型实测一次。限制：其他模型功能暂不使用（D-030） |
 | BRAIN-07 | 项目记忆 | P1 | 进行中 | specs/brain-project-memory-decisions.md：项目内事实/背景/偏好/约束的显式 CRUD、乐观并发、归档只读与有界上下文接口；远端验收待补 |
-| BRAIN-08 | 知识记忆 | P1 | 进行中 | 项目内私有全文索引和知识查询可返回版本化原文与分数（specs/044）。可选 specs/lightrag-retrieval.md 用真实 lightrag-hku 在已解析块上建立项目级索引，查询映射回 paper/version/block 并在问答中超预算时回退；禁用或空索引保持原路径。真实 E5 与生产验收待补。；specs/ragflow-retrieval 新增默认关闭的 RAGFlow 后端：按项目同步解析块、触发解析、检索并把命中映射回 paper/version/block；未配置 503。图关系检索未接入（specs/044）。 |
+| BRAIN-08 | 知识记忆 | P1 | 进行中 | 项目内私有全文索引和知识查询可返回版本化原文与分数（specs/044）。可选 specs/lightrag-retrieval.md 用真实 lightrag-hku 在已解析块上建立项目级索引，查询映射回 paper/version/block 并在问答中超预算时回退；禁用或空索引保持原路径。specs/ragflow-retrieval 新增默认关闭的 RAGFlow 后端；未配置 503。新增 `researchos/graph_retrieval.py`：用字面查询词、文献矩阵 method、问题/假设/稿件引用和笔记锚点对已解析块排序，在上下文超预算且 LightRAG 无命中或私有嵌入关闭时作为问答回退，仍以普通带 span 的 Source 返回；`GET /brain-graph/relations?q=` 暴露只读证据。`test_brain08_graph_fallback_answers_when_context_is_too_large` 本地通过，远端验收待补。 |
 | BRAIN-09 | 实验记忆 | P2 | 进行中 | specs/brain-experiment-memory.md：复用 0044 项目记忆行，关联真实实验运行与版本，显式确认与长期复查提醒；本地静态检查通过，远端验收待补 |
 | BRAIN-10 | 决策记忆与长期提醒 | P1 | 进行中 | specs/brain-project-memory-decisions.md：决策 CRUD、显式复查 PATCH、项目与工作区到期提醒查询（无后台任务/通知）；远端验收待补 |
 | BRAIN-11 | 论文之间结论矛盾 | P3 | 进行中 | specs/brain-conflict-checks.md：显式选择 2–10 篇已解析论文，模型网关只提出候选；每条候选须带两篇不同论文的逐字引文并经服务端文本块核对，无法核对丢弃并计数；候选固定标「待人工确认」且不是事实。未配置/上游异常/非法输出有显式错误，无付费调用。本地静态检查通过，远端验收待补 |
@@ -107,7 +107,7 @@
 | WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 进行中 | [paperagent-integration](./paperagent-integration.md)：上游无 LICENSE（D-010 仍禁止复制/分发）；所有者授权后以固定提交 `275ef88` 的外部服务接入。项目级运行、附件上传、WebSocket 提交、有界轮询、真实状态/结果导入与 SHA-256 来源、暂停、viewer/归档权限和未配置/不可达显式状态已实现；本地 10 个后端用例、迁移漂移与 tsc 通过。完整服务需 OpenSandbox 与执行镜像，且不在 1130M 验收窗口内运行；真实服务端到端验收待补。 |
 | WRITE-06 | 大纲、相关工作、方法、实验章节 | P1 | 进行中 | specs/024 已实现人工大纲和草稿版本；人工切片浏览器已通过；章节结构待做 |
 | WRITE-07 | 学术表达润色/中英翻译 | P1 | 进行中 | specs/writing-polish 已实现选区润色/中英翻译、术语与引用标记校验、客户端替换；远端验收待补 |
-| WRITE-08 | 引用真实性检查 | P1 | 进行中 | specs/024：校验键及项目内原文版本、标注出处失效；未做 DOI 或论断语义验证 |
+| WRITE-08 | 引用真实性检查 | P1 | 进行中 | specs/024：校验键及项目内原文版本、标注出处失效。新增 `POST /papers/{id}/verify-doi`：通过 Crossref 比较 DOI/标题/年份，返回 verified/mismatch/not_found/unavailable，网络或解析失败绝不编造；新增 `POST /manuscripts/{id}/versions/{n}/claim-check`：对每个 `[[cite:key]]` 论断句与所引文献标题、摘要、引用块及当前解析文本做确定性词面覆盖，返回 supported/weak/unsupported 与证据 offset。`test_doi_verification.py`、`test_claim_check.py` 本地通过，远端验收待补。 |
 | WRITE-09 | 结构、逻辑、创新论证、全文一致性 | P2 | 进行中 | specs/write-quality-report.md：七条确定性规则、可选模型逻辑/创新审查、原文引文逐条校验与丢弃计数、稳定 ID 和位置；不输出分数或录用概率。本地静态检查通过，远端验收待补。 |
 | WRITE-10 | 实验数据一致性 | P2 | 进行中 | specs/write-experiment-consistency.md：按稿件版本核对比较运算符数字断言、GFM 表格单元格与排序、跨章节数字及图表编号；可选模型只给逐字证据的定性矛盾并被逐条校验，不输出分数。BRAIN-13 首切片已核对已登记指标、样本量与图表引用（specs/brain-conflict-checks.md）；确认状态仅存浏览器，本地静态检查通过，远端验收待补 |
 | WRITE-11 | 图表/格式规范检查 | P1 | 进行中 | specs/manuscript-format-check.md：确定性规则、只读项目级接口和写作面板；远端 pytest/Chromium 验收待执行 |
@@ -132,7 +132,7 @@
 | LAB-09 | Python 沙箱/Docker 环境 | P2 | 进行中 | specs/lab-notebook-runner.md：通用 Bridge 保留；specs/jupyterhub-runner.md 直连 Jupyter Server（约 768M）或完整 Hub（1.5–2G，可选 profile），不运行 shell/命令，仅执行 notebook 单元格；spawn 5xx/超时/未知 job 不伪造成功。本地假 Hub/Server 真实 httpx/websockets 测试通过，远端真实部署验收待补。 |
 | LAB-10 | Git 版本管理 | P2 | 进行中 | specs/lab-code-workspace 已实现变更集、diff、恢复与标准 Git 补丁导出及外部接缝；本地静态检查通过，远端验收待补 |
 | LAB-11 | GPU 资源管理 | P2 | 进行中 | specs/lab-notebook-runner.md：按项目登记 GPU 容量，FIFO 排队、超容量/禁用资源拒绝、取消后补位；本地静态检查通过，远端验收待补。 |
-| LAB-12 | 参数配置、日志、训练监控、结果存储 | P2 | 进行中 | 已可登记外部结果、参数，并追加带哈希的附件（specs/032、034），未接运行器、日志和监控 |
+| LAB-12 | 参数配置、日志、训练监控、结果存储 | P2 | 进行中 | 已可登记外部结果、参数，并追加带哈希的附件（specs/032、034）。新增真实 HTTP 实验运行桥（复用 `NOTEBOOK_RUNNER_URL`/token，默认仍为 unavailable）：`POST /experiment-runs/{id}/execute` 提交 `researchos.runner.job.v1`，`GET .../execution` 轮询状态与日志，`GET .../logs` 读取有界日志；状态/日志保存在 `experiment_runs.record.execution`，无桥接时明确 503。`test_experiment_execution.py` 本地通过，远端验收待补。 |
 | LAB-13 | 数据分析、统计检验与科学图表 | P2 | 进行中 | 已登记指标、按名称和单位对比及同尺度横条图（specs/036），隔离数据库与 Chromium 验收通过；已实现 Welch/Mann–Whitney 检验、Cohen's d 与固定种子 bootstrap 置信区间（specs/experiment-statistics）。新增 Holm–Bonferroni 多重比较校正，接口返回 `adjusted_p_value`，实验区显示「校正后 p（Holm）」；`test_holm_bonferroni_is_monotone_and_skips_missing_values` 本地通过，远端验收待补。 |
 | LAB-14 | 超参搜索/贝叶斯优化/多目标优化 | P2 | 进行中 | specs/lab-automl-search.md：Optuna TPE/NSGA-II，未安装时确定性网格回退并标记 engine=fallback，trial 只来自已测值或已登记运行；本地静态检查通过，远端验收待补。 |
 | LAB-15 | AutoML | P3 | 进行中 | specs/lab-automl-search.md：只生成有界候选配置与固定优先级选择，不训练模型、不评估候选质量；本地静态检查通过，远端验收待补。 |
@@ -141,7 +141,7 @@
 | LAB-18 | 自动实验循环 | P3 | 进行中 | specs/lab-flow-dag.md：有预算与次数上限的循环提交编译后的 Runner job；执行器不可用时显式停止为 unavailable 并记录原因，不伪造成功。通知 scan/deliver 循环已提供真实 Temporal 持久 workflow、activities、超时/重试/取消与进程内回退（specs/temporal-workflows.md）；实验 flow 循环仍用现有 Runner。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | LAB-19 | 实验数字孪生节点图 | P2 | 进行中 | specs/lab-flow-dag.md：同一 React Flow DAG，只读展示运行时绑定的真实版本与逐节点记录；新草稿不改变旧运行。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | LAB-20 | 节点输入输出/资源/耗时/失败原因 | P2 | 进行中 | specs/lab-flow-dag.md：每节点输入、输出、资源、耗时、失败/阻塞原因与证据 ID 来自 experiment_flow_run_nodes；未执行节点不显示成功。本地静态检查通过，远端验收待补。 |
-| LAB-21 | 数据集和环境版本 | P2 | 进行中 | 项目内不可变数据集与环境版本元数据可登记、关联外部运行，未引用版本可删除（specs/033）；项目实验数据集/附件/评测修订可用真实 DVC 本地仓库（`no_scm`）导出并记录 hash/pointer，`dvc.api.read` 离线读回（specs/dvc-versioning.md）；未做环境快照与实际复跑验证 |
+| LAB-21 | 数据集和环境版本 | P2 | 进行中 | 项目内不可变数据集与环境版本元数据可登记、关联外部运行，未引用版本可删除（specs/033）；项目实验数据集/附件/评测修订可用真实 DVC 本地仓库（`no_scm`）导出并记录 hash/pointer，`dvc.api.read` 离线读回（specs/dvc-versioning.md）。新增 `POST .../environment-snapshot`：把关联数据集/环境 id、名称、版本、sha256、来源、参数、种子、提交以及安全的 Python/平台子集写为规范 JSON 并记录 SHA-256；新增 `POST .../rerun`：新建独立运行行复用相同输入与参数并记录 `rerun_of`，原运行不变，可选提交到 LAB-12 运行桥。`test_experiment_execution.py` 本地通过，远端验收待补。 |
 | LAB-22 | 拖拽节点配置实验流程 | P2 | 进行中 | specs/lab-flow-dag.md：React Flow 拖拽/连线/参数表单，校验环路、端口类型、必填参数与大小；不可变版本、乐观并发、Runner job 编译与失败节点重试。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 
 ## MEET 组会
@@ -197,9 +197,9 @@
 | EXTRA-05 | Idea Galaxy | P3 | 进行中 | 项目内有界图谱组装问题/假设/方法/技术节点与有来源的边，支持按节点展开，只读且不调用模型（specs/idea-galaxy）；本地静态检查待补，远端验收待补 |
 | EXTRA-06 | Paper-to-Code | P3 | 进行中 | 本地静态检查通过，远端验收待补（specs/extra-paper-code） |
 | EXTRA-07 | Research Debate | P3 | 进行中 | 项目页多角色中文辩论，证据来自已解析原文、笔记与研究假设，服务端逐字校验引文并计数（specs/extra-debate）；本地静态检查通过，远端验收待补 |
-| EXTRA-08 | Reproducibility Check | P2 | 进行中 | 实验输入、结果和文件哈希可导出为清单（specs/035）；未做复现检查或复跑 |
+| EXTRA-08 | Reproducibility Check | P2 | 进行中 | 实验输入、结果和文件哈希可导出为清单（specs/035）。新增 `POST /experiment-runs/{id}/reproduce`：对照当前库内输入标签与存储附件 SHA-256，返回 reproducible/drift/incomplete 及逐项 present/missing/changed，明确 `execution_claimed=false`；`rerun=true` 仅在无漂移且成员权限下创建 LAB-21 复跑行。`test_reproduction_check.py` 本地通过，远端验收待补。 |
 | EXTRA-09 | Academic Digital Twin | P3 | 进行中 | 只读行为模式、专长覆盖与工作节奏，带证据 id（specs/extra-twin）；本地静态检查通过，远端验收待补 |
-| EXTRA-10 | 一键科研成果交付 | P1–P2 | 进行中 | 组会周报 TXT/PPTX ZIP，含版本、SHA-256、来源范围和缺件标记（specs/027）；同项目固定周报版本可归档并重新下载（specs/029）；其他成果格式待做 |
+| EXTRA-10 | 一键科研成果交付 | P1–P2 | 进行中 | 组会周报 TXT/PPTX ZIP，含版本、SHA-256、来源范围和缺件标记（specs/027）；同项目固定周报版本可归档并重新下载（specs/029）。新增 `GET /projects/{id}/delivery-pack`：在内存中打包最新稿件 DOCX、最新周报归档 ZIP、每个实验运行 manifest、文献矩阵 CSV 与 `manifest.json`（成员、大小、SHA-256、生成时间、缺件项），100 MiB/200 成员/100 运行/1000 单元上限；`test_delivery_pack.py` 本地通过，远端验收待补。 |
 
 ## AUDIT 审计补项
 

@@ -9,6 +9,7 @@
 | [DEVELOPMENT-DAG.md](./DEVELOPMENT-DAG.md) | 子任务依赖、冲突、并行批次、会话和合并步骤 |
 | [task-graph.toml](./task-graph.toml) | 可供 `scripts/spec_graph.py` 验证和 dry-run 的子任务清单 |
 | [round-nineteen-integration-report.md](./round-nineteen-integration-report.md) | 第 19 轮 OSS 集成：组件清单、远端验收证据、未完成项与审查顺序 |
+| [round-twenty-gap-report.md](./round-twenty-gap-report.md) | 第 20 轮缺口收尾：22 项未实现子项的实现、测试、限制与远端验收建议 |
 | [000-foundation.md](./000-foundation.md) | 阶段 0：工程底座 |
 | [001-p0-workspace-paper-import.md](./001-p0-workspace-paper-import.md) | P0.1 / P0.2：工作区与 PDF 导入纵向切片 |
 | [002-p0-literature-search.md](./002-p0-literature-search.md) | P0.3：文献检索（arXiv、OpenAlex、Crossref）与元数据导入 |
