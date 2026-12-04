@@ -16,8 +16,10 @@ dependencies = [
     "pypdfium2>=5.14.0",
     "sqlalchemy>=2.1",
     "uvicorn[standard]>=0.54.0",
-    # Jupyter Server has no HTTP execute endpoint; the kernel channel is the documented
-    # WebSocket messaging protocol. The sync client is used only for notebook cells.
+    # Jupyter Server has no HTTP execute endpoint; the kernel channel is the
+    # documented WebSocket messaging protocol. PaperAgent also submits its research
+    # message over the upstream WebSocket contract. The sync client is used only for
+    # notebook cells.
     "websockets>=17.0",
 ]
 
@@ -68,6 +70,8 @@ dev = [
     "mypy>=1.13",
     "pgserver>=0.1.4",
     "pypdf>=6.21.4",
+    # The PaperAgent fake service accepts multipart attachment uploads like upstream.
+    "python-multipart>=0.0.33",
     "pytest>=9.2.0",
     "rispy>=0.10.0",
     "ruff>=0.17.3",

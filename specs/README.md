@@ -103,6 +103,7 @@
 | [code-test-runs.md](./code-test-runs.md) | P2：通过外部 Runner 执行项目已有测试并记录 TestRun（AUDIT-06 / `code.test`） |
 | [agent-evaluation.md](./agent-evaluation.md) | P2–P3：五类任务的可冻结评测集、显式结果、确定性评分、报告与同版本前后比较（AUDIT-09） |
 | [mlflow-tracking.md](./mlflow-tracking.md) | P2：可选的真实 MLflow 评测/实验追踪，本地文件存储、标签发现与显式 disabled/unavailable 状态（AUDIT-09 续） |
+| [paperagent-integration.md](./paperagent-integration.md) | P1：PaperAgent 外部固定提交自主研究服务、项目绑定运行、真实状态/结果导入与来源（WRITE-05） |
 | [research-time-machine.md](./research-time-machine.md) | P2：研究时间机器，只读事件回看与版本快照（EXTRA-02） |
 | [read-citations.md](./read-citations.md) | P1：参考文献条目、正文引文识别与确定性匹配，可选 GROBID（READ-05） |
 | [project-outcomes.md](./project-outcomes.md) | P2：论文发表与成果登记、状态历史与 DOI/链接（WRITE-16） |

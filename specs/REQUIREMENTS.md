@@ -102,7 +102,7 @@
 | WRITE-02 | 批注与共同编辑 | P2 | 进行中 | 版本级批注线程（服务端校验原文区间）、回复/解决/作者编辑，以及每稿件 Yjs 文档房间、事件日志、轮询回退和版本化快照已实现（specs/write-collab-comments）；本地静态检查通过，远端验收待补。 |
 | WRITE-03 | LaTeX 编辑与 PDF 预览 | P1 | 进行中 | specs/manuscript-latex.md：Monaco LaTeX 源码编辑、不可变版本、带行列的确定性 lint、编译适配器未配置时显式 compiler_unavailable，不伪造 PDF；本地静态检查通过，远端验收待补。 |
 | WRITE-04 | BibTeX/公式补全/模板切换 | P1 | 进行中 | specs/manuscript-latex.md：BibTeX 键只读项目真实文献，公式片段与模板来自固定已测目录，模板切换使用显式参数映射与前导预览；本地静态检查通过，远端验收待补。 |
-| WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 阻塞 | PaperAgent 无许可证，见 D-010；LangGraph 组装路线待 P1.4 |
+| WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 进行中 | [paperagent-integration](./paperagent-integration.md)：上游无 LICENSE（D-010 仍禁止复制/分发）；所有者授权后以固定提交 `275ef88` 的外部服务接入。项目级运行、附件上传、WebSocket 提交、有界轮询、真实状态/结果导入与 SHA-256 来源、暂停、viewer/归档权限和未配置/不可达显式状态已实现；本地 10 个后端用例、迁移漂移与 tsc 通过。完整服务需 OpenSandbox 与执行镜像，且不在 1130M 验收窗口内运行；真实服务端到端验收待补。 |
 | WRITE-06 | 大纲、相关工作、方法、实验章节 | P1 | 进行中 | specs/024 已实现人工大纲和草稿版本；人工切片浏览器已通过；章节结构待做 |
 | WRITE-07 | 学术表达润色/中英翻译 | P1 | 进行中 | specs/writing-polish 已实现选区润色/中英翻译、术语与引用标记校验、客户端替换；远端验收待补 |
 | WRITE-08 | 引用真实性检查 | P1 | 进行中 | specs/024：校验键及项目内原文版本、标注出处失效；未做 DOI 或论断语义验证 |

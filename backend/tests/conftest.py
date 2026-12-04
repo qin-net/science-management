@@ -72,6 +72,11 @@ os.environ.update(
     # Empty: READ-05 tests replace the client with a local fake; no real GROBID is contacted.
     GROBID_BASE_URL="",
     GROBID_TIMEOUT_SECONDS="2",
+    # PaperAgent tests start their own local HTTP/WebSocket fake; never a real service.
+    PAPERAGENT_BASE_URL="",
+    PAPERAGENT_EMAIL="",
+    PAPERAGENT_PASSWORD="",
+    PAPERAGENT_TOKEN="",
     LOG_LEVEL="INFO",
     # The literature sources are a local fake (tests/fake_upstream.py), never the internet.
     ARXIV_BASE_URL=f"{UPSTREAM.url}/arxiv",

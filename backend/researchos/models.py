@@ -3529,3 +3529,102 @@ class RagflowDocument(Base):
     status: Mapped[str] = mapped_column(String(16), default="parsed")
     created_at: Mapped[datetime] = timestamp()
     updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+class PaperAgentRun(Base):
+    """One external PaperAgent work bound to a project (specs/paperagent-integration.md).
+
+    The row is append-oriented: status and last-seen values change, but the question,
+    attachment hashes, external work id and upstream commit are provenance and are never
+    rewritten by a later run. No paper text is stored here; only real output imports are.
+    """
+
+    __tablename__ = "paperagent_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('starting','created','running','paused','completed','failed',"
+            "'unavailable')",
+            name="ck_paperagent_run_status",
+        ),
+        CheckConstraint("char_length(title) between 1 and 200", name="ck_paperagent_run_title"),
+        CheckConstraint(
+            "char_length(question) between 1 and 20000", name="ck_paperagent_run_question"
+        ),
+        CheckConstraint(
+            "external_work_id is null or char_length(external_work_id) between 1 and 128",
+            name="ck_paperagent_run_work_id",
+        ),
+        CheckConstraint(
+            "char_length(upstream_commit) = 40", name="ck_paperagent_run_commit"
+        ),
+        CheckConstraint(
+            "error_code is null or char_length(error_code) <= 64",
+            name="ck_paperagent_run_error_code",
+        ),
+        CheckConstraint(
+            "error_message is null or char_length(error_message) <= 500",
+            name="ck_paperagent_run_error_message",
+        ),
+        Index("ix_paperagent_runs_project_created", "project_id", "created_at", "id"),
+        Index("ix_paperagent_runs_project_status", "project_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    external_work_id: Mapped[str | None] = mapped_column(String(128))
+    title: Mapped[str] = mapped_column(String(200))
+    question: Mapped[str] = mapped_column(Text)
+    manuscript_question_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("research_questions.id")
+    )
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id"))
+    status: Mapped[str] = mapped_column(String(16), default="starting")
+    upstream_commit: Mapped[str] = mapped_column(String(64))
+    # Filename, SHA-256 and byte size only. Attachment bytes are sent to the external work
+    # and are not duplicated in ResearchOS storage.
+    attachments: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class PaperAgentOutput(Base):
+    """A bounded, verified copy of a real file returned by PaperAgent.
+
+    Imports are additive: an existing ``(run_id, path)`` row is never overwritten. The stored
+    SHA-256 is computed from the bytes received from the external service, not from a
+    caller-supplied value.
+    """
+
+    __tablename__ = "paperagent_outputs"
+    __table_args__ = (
+        UniqueConstraint("run_id", "path", name="uq_paperagent_output_path"),
+        CheckConstraint("kind in ('file','paper')", name="ck_paperagent_output_kind"),
+        CheckConstraint(
+            "char_length(filename) between 1 and 255", name="ck_paperagent_output_filename"
+        ),
+        CheckConstraint(
+            "char_length(path) between 1 and 500", name="ck_paperagent_output_path_length"
+        ),
+        CheckConstraint("char_length(sha256) = 64", name="ck_paperagent_output_sha"),
+        CheckConstraint(
+            "size_bytes between 0 and 104857600", name="ck_paperagent_output_size"
+        ),
+        Index("ix_paperagent_outputs_run_created", "run_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paperagent_runs.id", ondelete="CASCADE")
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    imported_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    filename: Mapped[str] = mapped_column(String(255))
+    path: Mapped[str] = mapped_column(String(500))
+    kind: Mapped[str] = mapped_column(String(16), default="file")
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    source_modified_at: Mapped[float | None] = mapped_column(Float)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = timestamp()

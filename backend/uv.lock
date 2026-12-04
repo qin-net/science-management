@@ -4892,6 +4892,7 @@ dev = [
     { name = "pgserver" },
     { name = "pypdf" },
     { name = "pytest" },
+    { name = "python-multipart" },
     { name = "rispy" },
     { name = "ruff" },
 ]
@@ -4947,6 +4948,7 @@ dev = [
     { name = "pgserver", specifier = ">=0.1.4" },
     { name = "pypdf", specifier = ">=6.21.4" },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "python-multipart", specifier = ">=0.0.33" },
     { name = "rispy", specifier = ">=0.10.0" },
     { name = "ruff", specifier = ">=0.17.3" },
 ]

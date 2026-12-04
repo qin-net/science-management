@@ -1,0 +1,401 @@
+"""External PaperAgent integration: real sockets, explicit states, no fabricated outputs.
+
+The fake service in ``tests/fake_paperagent.py`` is a real HTTP/WebSocket server. No test
+downloads or executes upstream PaperAgent.
+"""
+
+import base64
+import hashlib
+
+import pytest
+
+from researchos.paperagent import UPSTREAM_COMMIT
+from tests.conftest import add_member
+from tests.fake_paperagent import FakePaperAgent
+
+BASE = "/api/v1/projects/{pid}/paperagent"
+
+
+def _base(pid: str) -> str:
+    return BASE.format(pid=pid)
+
+
+def _start(account, pid, *, question="研究问题：验证方法", attachments=None, **extra):
+    body = {"question": question, **extra}
+    if attachments is not None:
+        body["attachments"] = [
+            {
+                "filename": name,
+                "content_base64": base64.b64encode(content).decode("ascii"),
+            }
+            for name, content in attachments
+        ]
+    return account.client.post(_base(pid) + "/runs", json=body)
+
+
+def _status(account, pid):
+    return account.client.get(_base(pid) + "/status")
+
+
+def _runs(account, pid):
+    return account.client.get(_base(pid) + "/runs")
+
+
+def _run(account, pid, run_id):
+    return account.client.get(f"{_base(pid)}/runs/{run_id}")
+
+
+def _outputs(account, pid, run_id):
+    return account.client.get(f"{_base(pid)}/runs/{run_id}/outputs")
+
+
+def _import(account, pid, run_id, **body):
+    return account.client.post(f"{_base(pid)}/runs/{run_id}/import", json=body)
+
+
+def _pause(account, pid, run_id):
+    return account.client.post(f"{_base(pid)}/runs/{run_id}/pause")
+
+
+@pytest.fixture(scope="module")
+def paperagent_server():
+    server = FakePaperAgent().start()
+    yield server
+    server.stop()
+
+
+@pytest.fixture
+def service(paperagent_server, settings):
+    paperagent_server.reset()
+    settings.set(
+        paperagent_base_url=paperagent_server.url,
+        paperagent_email=paperagent_server.email,
+        paperagent_password=paperagent_server.password,
+        paperagent_token="",
+        paperagent_auto_register=False,
+        paperagent_timeout_seconds=2,
+        paperagent_message_timeout_seconds=0.5,
+        paperagent_poll_interval_seconds=0.01,
+        paperagent_poll_max_attempts=3,
+        paperagent_attachment_max_bytes=1024 * 1024,
+        paperagent_attachments_max_total_bytes=4 * 1024 * 1024,
+        paperagent_attachments_max_files=10,
+        paperagent_output_max_bytes=1024 * 1024,
+        paperagent_output_max_files=10,
+        paperagent_import_max_total_bytes=4 * 1024 * 1024,
+    )
+    return paperagent_server
+
+
+def _unconfigured(settings):
+    settings.set(
+        paperagent_base_url="",
+        paperagent_email="",
+        paperagent_password="",
+        paperagent_token="",
+    )
+
+
+def test_unconfigured_is_explicit_and_creates_no_run(owner, settings):
+    _unconfigured(settings)
+    pid = owner.new_project()["id"]
+    status = _status(owner, pid)
+    assert status.status_code == 200, status.text
+    assert status.headers["cache-control"] == "private, no-store"
+    body = status.json()
+    assert body["configured"] is False and body["enabled"] is False
+    assert body["upstream_commit"] == UPSTREAM_COMMIT
+
+    started = _start(owner, pid)
+    assert started.status_code == 503, started.text
+    assert started.json()["error"]["code"] == "paperagent_not_configured"
+    assert _runs(owner, pid).json()["total"] == 0
+
+
+def test_unreachable_is_persisted_without_fake_outputs(owner, settings):
+    settings.set(
+        paperagent_base_url="http://127.0.0.1:9",
+        paperagent_email="",
+        paperagent_password="",
+        paperagent_token="not-a-real-token",
+        paperagent_timeout_seconds=0.5,
+        paperagent_message_timeout_seconds=0.2,
+        paperagent_poll_max_attempts=2,
+    )
+    pid = owner.new_project()["id"]
+    started = _start(owner, pid)
+    assert started.status_code == 503, started.text
+    error = started.json()["error"]
+    assert error["code"] == "paperagent_unreachable"
+    run_id = error["details"]["run_id"]
+
+    runs = _runs(owner, pid).json()
+    assert runs["total"] == 1
+    item = runs["items"][0]
+    assert item["id"] == run_id
+    assert item["status"] == "unavailable"
+    assert item["external_work_id"] is None
+    assert item["error_code"] == "paperagent_unreachable"
+
+    outputs = _outputs(owner, pid, run_id)
+    assert outputs.status_code == 200
+    assert outputs.json()["upstream_available"] is False
+    assert outputs.json()["files"] == [] and outputs.json()["imported"] == []
+    assert outputs.json()["error_code"] == "paperagent_not_started"
+
+    imported = _import(owner, pid, run_id, include_paper=True)
+    assert imported.status_code == 409
+    assert imported.json()["error"]["code"] == "paperagent_not_started"
+
+
+def test_start_uploads_attachments_and_polls_to_completion(owner, service):
+    pid = owner.new_project()["id"]
+    content = "temperature,yield\n180,0.71\n"
+    started = _start(
+        owner,
+        pid,
+        question="请分析温度对产率的影响并生成论文",
+        attachments=[("data.csv", content.encode())],
+    )
+    assert started.status_code == 201, started.text
+    assert started.headers["cache-control"] == "private, no-store"
+    run = started.json()
+    assert run["status"] == "running"
+    assert run["reachable"] is True
+    assert run["upstream_commit"] == UPSTREAM_COMMIT
+    work_id = run["external_work_id"]
+    assert work_id and work_id.startswith("work-")
+    assert run["attachments"][0]["filename"] == "data.csv"
+    assert run["attachments"][0]["sha256"] == hashlib.sha256(content.encode()).hexdigest()
+    assert run["attachments"][0]["size_bytes"] == len(content)
+
+    assert service.works[work_id].messages == ["请分析温度对产率的影响并生成论文"]
+    assert service.works[work_id].attachments["data.csv"] == content.encode()
+    assert service.status_calls[work_id] >= 1
+
+    # Real files and a real generated-paper document now exist upstream.
+    service.add_file(work_id, "outputs/research/results.csv", b"model,rmse\nlinear,0.12\n")
+    service.add_file(work_id, "outputs/research/paper.md", b"# Generated paper\n")
+    service.add_file(work_id, "code/analysis.py", b"print('real output')\n")
+    service.complete(work_id)
+    service.works[work_id].paper = {
+        "sections": [{"key": "abstract", "text": "A real generated abstract."}],
+        "outline": [{"key": "abstract"}],
+    }
+
+    refreshed = _run(owner, pid, run["id"])
+    assert refreshed.status_code == 200
+    assert refreshed.json()["status"] == "completed"
+    assert refreshed.json()["research"] is not None
+
+    outputs = _outputs(owner, pid, run["id"])
+    assert outputs.status_code == 200
+    listed = outputs.json()
+    assert listed["upstream_available"] is True
+    by_path = {item["path"]: item for item in listed["files"]}
+    assert by_path["outputs/research/results.csv"]["size_bytes"] == len(
+        b"model,rmse\nlinear,0.12\n"
+    )
+    assert by_path["outputs/research/paper.md"]["modified"] == 1_700_000_000.0
+    assert all(item["imported"] is False for item in listed["files"])
+
+    imported = _import(owner, pid, run["id"], include_paper=True)
+    assert imported.status_code == 200, imported.text
+    result = imported.json()
+    imported_paths = {item["path"]: item for item in result["imported"]}
+    assert (
+        imported_paths["outputs/research/results.csv"]["sha256"]
+        == hashlib.sha256(b"model,rmse\nlinear,0.12\n").hexdigest()
+    )
+    assert imported_paths["paper/document.json"]["kind"] == "paper"
+    assert imported_paths["paper/document.json"]["filename"] == "paper.json"
+
+    again = _import(owner, pid, run["id"], include_paper=True)
+    assert again.status_code == 200
+    assert again.json()["imported"] == []
+    assert again.json()["skipped_existing"] >= 1
+
+    output_id = imported_paths["outputs/research/results.csv"]["id"]
+    download = owner.client.get(f"{_base(pid)}/runs/{run['id']}/outputs/{output_id}/download")
+    assert download.status_code == 200
+    assert download.headers["cache-control"] == "private, no-store"
+    assert download.content == b"model,rmse\nlinear,0.12\n"
+
+
+def test_polling_is_bounded_and_reports_the_real_failure(owner, service):
+    service.message_behavior = "never_start"
+    pid = owner.new_project()["id"]
+    started = _start(owner, pid)
+    assert started.status_code == 502, started.text
+    assert started.json()["error"]["code"] == "paperagent_task_not_started"
+    work_id = next(iter(service.works))
+    assert service.status_calls[work_id] == 3  # exactly PAPERAGENT_POLL_MAX_ATTEMPTS
+    runs = _runs(owner, pid).json()["items"]
+    assert runs[0]["status"] == "failed"
+    assert runs[0]["error_code"] == "paperagent_task_not_started"
+    assert runs[0]["external_work_id"] == work_id
+
+
+def test_upstream_message_rejection_and_auth_failure_are_surfaced(owner, service, settings):
+    service.message_behavior = "error"
+    pid = owner.new_project()["id"]
+    rejected = _start(owner, pid)
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["code"] == "paperagent_message_rejected"
+    assert service.message_error in rejected.json()["error"]["message"]
+
+    # A configured bearer token that upstream does not accept is a real auth failure, not a
+    # pretend run.
+    service.reset()
+    settings.set(
+        paperagent_token="wrong-token",
+        paperagent_email="",
+        paperagent_password="",
+    )
+    started = _start(owner, pid)
+    assert started.status_code == 502, started.text
+    assert started.json()["error"]["code"] == "paperagent_auth_failed"
+    item = _runs(owner, pid).json()["items"][0]
+    assert item["status"] == "failed" and item["error_code"] == "paperagent_auth_failed"
+
+
+def test_failed_task_and_empty_workspace_never_fabricate_a_paper(owner, service):
+    pid = owner.new_project()["id"]
+    started = _start(owner, pid)
+    assert started.status_code == 201, started.text
+    run = started.json()
+    work_id = run["external_work_id"]
+
+    empty = _import(owner, pid, run["id"], include_paper=True)
+    assert empty.status_code == 409
+    assert empty.json()["error"]["code"] == "paperagent_no_outputs"
+
+    service.fail_task(work_id, "upstream model gateway returned 502")
+    refreshed = _run(owner, pid, run["id"])
+    assert refreshed.status_code == 200
+    body = refreshed.json()
+    assert body["status"] == "failed"
+    assert body["error_code"] == "paperagent_task_failed"
+    assert "upstream model gateway returned 502" in body["error_message"]
+
+    outputs = _outputs(owner, pid, run["id"]).json()
+    assert outputs["files"] == [] and outputs["imported"] == []
+
+
+def test_references_must_belong_to_the_project(owner, service):
+    pid = owner.new_project()["id"]
+    other = owner.new_project()["id"]
+    question = owner.client.post(
+        f"/api/v1/projects/{other}/research-questions",
+        json={"question": "Other project question"},
+    ).json()
+    task = owner.client.post(
+        f"/api/v1/projects/{other}/tasks", json={"title": "Other project task"}
+    ).json()
+
+    assert _start(owner, pid, manuscript_question_id=question["id"]).status_code == 404
+    assert _start(owner, pid, task_id=task["id"]).status_code == 404
+
+    own_question = owner.client.post(
+        f"/api/v1/projects/{pid}/research-questions",
+        json={"question": "Own project question"},
+    ).json()
+    own_task = owner.client.post(
+        f"/api/v1/projects/{pid}/tasks", json={"title": "Own project task"}
+    ).json()
+    accepted = _start(owner, pid, manuscript_question_id=own_question["id"], task_id=own_task["id"])
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["manuscript_question_id"] == own_question["id"]
+    assert accepted.json()["task_id"] == own_task["id"]
+
+
+def test_attachment_validation(owner, service):
+    pid = owner.new_project()["id"]
+    duplicate = _start(
+        owner,
+        pid,
+        attachments=[("same.csv", b"a"), ("same.csv", b"b")],
+    )
+    assert duplicate.status_code == 422
+    assert duplicate.json()["error"]["code"] == "paperagent_attachment_invalid"
+
+    good = _start(
+        owner,
+        pid,
+        attachments=[("good.csv", b"a,b\n1,2\n")],
+    )
+    assert good.status_code == 201, good.text
+
+    bad_base64 = owner.client.post(
+        _base(pid) + "/runs",
+        json={
+            "question": "q",
+            "attachments": [{"filename": "bad.csv", "content_base64": "****"}],
+        },
+    )
+    assert bad_base64.status_code == 422
+    assert bad_base64.json()["error"]["code"] == "paperagent_attachment_invalid"
+
+    # Pydantic rejects a path in the filename before any upstream call.
+    nested = owner.client.post(
+        _base(pid) + "/runs",
+        json={
+            "question": "q",
+            "attachments": [{"filename": "nested/data.csv", "content_base64": "YQ=="}],
+        },
+    )
+    assert nested.status_code == 422
+    assert nested.json()["error"]["code"] == "validation_error"
+
+
+def test_permissions_archived_and_private_headers(owner, outsider, service):
+    project = owner.new_project()
+    pid = project["id"]
+    started = _start(owner, pid)
+    assert started.status_code == 201, started.text
+    run_id = started.json()["id"]
+    viewer = add_member(owner, "viewer")
+
+    for account, status in ((viewer, 200), (outsider, 404)):
+        assert _status(account, pid).status_code == status
+        assert _runs(account, pid).status_code == status
+        assert _run(account, pid, run_id).status_code == status
+        assert _outputs(account, pid, run_id).status_code == status
+
+    assert viewer.client.post(_base(pid) + "/runs", json={"question": "x"}).status_code == 403
+    assert outsider.client.post(_base(pid) + "/runs", json={"question": "x"}).status_code == 404
+    assert _pause(viewer, pid, run_id).status_code == 403
+    assert _import(viewer, pid, run_id, include_paper=False).status_code == 403
+
+    listing = viewer.client.get(_base(pid) + "/runs")
+    assert listing.headers["cache-control"] == "private, no-store"
+
+    archived = owner.client.patch(
+        f"/api/v1/projects/{pid}",
+        json={"status": "archived", "expected_version": project["version"]},
+    )
+    assert archived.status_code == 200, archived.text
+    assert _runs(owner, pid).status_code == 200
+    assert _run(owner, pid, run_id).status_code == 200
+    assert _start(owner, pid).status_code == 409
+    assert _pause(owner, pid, run_id).status_code == 409
+    assert _import(owner, pid, run_id, include_paper=False).status_code == 409
+
+
+def test_pause_returns_the_upstream_state(owner, service):
+    pid = owner.new_project()["id"]
+    started = _start(owner, pid)
+    assert started.status_code == 201
+    run_id = started.json()["id"]
+    paused = _pause(owner, pid, run_id)
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["status"] == "paused"
+    assert service.calls["pause"] == 1
+
+    service.reset()
+    service.pause_behavior = "ineffective"
+    started = _start(owner, pid)
+    assert started.status_code == 201
+    ineffective = _pause(owner, pid, started.json()["id"])
+    assert ineffective.status_code == 409
+    assert ineffective.json()["error"]["code"] == "paperagent_pause_ineffective"

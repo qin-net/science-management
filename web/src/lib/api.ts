@@ -273,6 +273,23 @@ const MESSAGES: Record<string, string> = {
   agent_eval_run_finished: "这次评测运行已经结束，不能再提交结果或重复结束",
   agent_eval_result_conflict: "这个用例已有不同的显式结果；如需修改，请新建一次评测运行",
   agent_eval_not_comparable: "两次运行必须使用同一冻结数据集版本、相同样本数和相同已提交用例集合",
+  paperagent_not_configured: "服务器尚未配置 PaperAgent 外部研究服务，未创建任何运行",
+  paperagent_unreachable: "PaperAgent 服务当前不可达；没有生成或导入任何伪造结果",
+  paperagent_auth_failed: "PaperAgent 拒绝了当前服务凭据，请检查服务端配置",
+  paperagent_attachment_invalid: "附件不合法：请检查文件名、重复项、base64 内容或大小上限",
+  paperagent_attachment_exists: "PaperAgent 工作区已有同名附件，请改名后重试",
+  paperagent_message_rejected: "PaperAgent 拒绝了这次研究问题，服务端已记录真实失败原因",
+  paperagent_task_not_started: "PaperAgent 未在限制的轮询次数内创建任务，本次运行已失败",
+  paperagent_task_failed: "PaperAgent 研究任务失败，原因以服务端返回为准",
+  paperagent_output_not_found: "所选文件不在 PaperAgent 工作区，请刷新结果列表",
+  paperagent_no_outputs: "PaperAgent 还没有可导入的文件或生成的论文，未导入任何内容",
+  paperagent_import_too_large: "所选结果超过一次导入的大小或数量上限",
+  paperagent_not_started: "这次运行没有创建外部工作，无法读取或导入结果",
+  paperagent_run_finished: "这次 PaperAgent 运行已经结束",
+  paperagent_pause_ineffective: "PaperAgent 没有真正暂停任务，请查看服务端状态",
+  paperagent_http_error: "PaperAgent 返回了 HTTP 错误，已记录真实状态码",
+  paperagent_protocol_error: "PaperAgent 返回了无法解析的响应",
+  paperagent_response_too_large: "PaperAgent 返回内容超过服务端大小上限",
 };
 
 export function describeCode(code: string | null, fallback?: string | null): string {

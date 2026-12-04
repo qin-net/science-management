@@ -234,6 +234,33 @@ class Settings(BaseSettings):
     mlflow_enabled: bool = False
     mlflow_tracking_uri: str = (REPO_ROOT / "data" / "mlflow").resolve().as_uri()
     mlflow_experiment_name: str = "researchos"
+    # PaperAgent autonomous-research service (specs/paperagent-integration.md). It is an
+    # external, separately deployed service pinned to an upstream commit. Empty base URL or
+    # missing credentials means the feature is explicitly unavailable; nothing is faked.
+    paperagent_base_url: str = ""
+    paperagent_email: str = ""
+    paperagent_password: SecretStr = SecretStr("")
+    paperagent_token: SecretStr = SecretStr("")
+    paperagent_username: str = "ResearchOS"
+    paperagent_auto_register: bool = False
+    paperagent_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    paperagent_message_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    paperagent_poll_interval_seconds: float = Field(default=1.0, ge=0, le=30)
+    paperagent_poll_max_attempts: int = Field(default=5, ge=1, le=120)
+    paperagent_attachment_max_bytes: int = Field(
+        default=10 * 1024 * 1024, gt=0, le=50 * 1024 * 1024
+    )
+    paperagent_attachments_max_total_bytes: int = Field(
+        default=25 * 1024 * 1024, gt=0, le=100 * 1024 * 1024
+    )
+    paperagent_attachments_max_files: int = Field(default=10, ge=1, le=20)
+    paperagent_output_max_bytes: int = Field(
+        default=20 * 1024 * 1024, gt=0, le=100 * 1024 * 1024
+    )
+    paperagent_output_max_files: int = Field(default=50, ge=1, le=200)
+    paperagent_import_max_total_bytes: int = Field(
+        default=100 * 1024 * 1024, gt=0, le=500 * 1024 * 1024
+    )
 
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.

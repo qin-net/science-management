@@ -5369,3 +5369,159 @@ class GraphitiEpisodeListOut(BaseModel):
     status: Literal["ok"]
     group_id: str
     episodes: list[dict]
+# --- PaperAgent external autonomous research (specs/paperagent-integration.md) -------------
+
+
+class PaperAgentAttachmentIn(Strict):
+    filename: str = Field(min_length=1, max_length=255)
+    # The browser sends the real file bytes as base64 JSON. The API decodes, hashes and
+    # forwards them; it never invents content.
+    content_base64: str = Field(min_length=1, max_length=40_000_000)
+
+    @field_validator("filename")
+    @classmethod
+    def _attachment_name(cls, value: str) -> str:
+        if any(char in value for char in "/\\"):
+            raise ValueError("attachment filename must not contain path separators")
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("attachment filename must not contain control characters")
+        name = value.strip()
+        if not name or name in {".", ".."}:
+            raise ValueError("attachment filename is invalid")
+        return name
+
+
+class PaperAgentRunIn(Strict):
+    question: str = Field(min_length=1, max_length=20000)
+    title: str | None = Field(default=None, max_length=200)
+    manuscript_question_id: uuid.UUID | None = None
+    task_id: uuid.UUID | None = None
+    attachments: list[PaperAgentAttachmentIn] = Field(default_factory=list, max_length=20)
+
+    @field_validator("question")
+    @classmethod
+    def _question(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("question must not contain NUL")
+        value = value.strip()
+        if not value:
+            raise ValueError("question must not be blank")
+        return value
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "\x00" in value:
+            raise ValueError("title must not contain NUL")
+        value = value.strip()
+        return value or None
+
+
+class PaperAgentStatusOut(BaseModel):
+    configured: bool
+    enabled: bool
+    credentials_configured: bool
+    base_url_configured: bool
+    upstream_commit: str
+    message: str
+
+
+class PaperAgentAttachmentOut(BaseModel):
+    filename: str
+    sha256: str
+    size_bytes: int
+
+
+class PaperAgentRunOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    external_work_id: str | None
+    title: str
+    question: str
+    manuscript_question_id: uuid.UUID | None
+    task_id: uuid.UUID | None
+    status: str
+    upstream_commit: str
+    attachments: list[PaperAgentAttachmentOut] = Field(default_factory=list)
+    last_seen_at: datetime | None
+    error_code: str | None
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime
+    # Present on status reads. ``None`` means this response did not contact upstream.
+    reachable: bool | None = None
+    task: dict | None = None
+    research: dict | None = None
+
+
+class PaperAgentRunPage(Strict):
+    items: list[PaperAgentRunOut]
+    total: int
+
+
+class PaperAgentFileOut(BaseModel):
+    path: str
+    name: str
+    size_bytes: int
+    modified: float | None = None
+    category: str
+    imported: bool = False
+    sha256: str | None = None
+
+
+class PaperAgentOutputOut(BaseModel):
+    id: uuid.UUID
+    filename: str
+    path: str
+    kind: str
+    sha256: str
+    size_bytes: int
+    source_modified_at: float | None
+    created_at: datetime
+
+
+class PaperAgentOutputsOut(BaseModel):
+    run_id: uuid.UUID
+    upstream_available: bool
+    error_code: str | None = None
+    error_message: str | None = None
+    files: list[PaperAgentFileOut] = Field(default_factory=list)
+    imported: list[PaperAgentOutputOut] = Field(default_factory=list)
+
+
+class PaperAgentImportIn(Strict):
+    paths: list[str] | None = Field(default=None, max_length=200)
+    include_paper: bool = False
+
+    @field_validator("paths")
+    @classmethod
+    def _paths(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for raw in value:
+            if not isinstance(raw, str):
+                raise ValueError("each path must be a string")
+            path = raw.strip()
+            if (
+                not path
+                or len(path) > 500
+                or path.startswith("/")
+                or "\\" in path
+                or "\x00" in path
+                or any(part in {"", ".", ".."} for part in path.split("/"))
+            ):
+                raise ValueError("path must be a safe project-relative file path")
+            if path not in cleaned:
+                cleaned.append(path)
+        if not cleaned:
+            raise ValueError("provide at least one path")
+        return cleaned
+
+
+class PaperAgentImportOut(Strict):
+    run_id: uuid.UUID
+    imported: list[PaperAgentOutputOut]
+    skipped_existing: int

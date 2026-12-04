@@ -17,6 +17,11 @@
 /.spike/
 /.playwright/
 
+# External PaperAgent deployment state (no upstream source is ever vendored)
+/data/paperagent-src/
+/deploy/paperagent/.sandbox.env
+/deploy/paperagent/pa_data/
+
 # Python
 __pycache__/
 *.py[cod]
