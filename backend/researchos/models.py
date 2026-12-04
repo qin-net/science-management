@@ -1240,6 +1240,9 @@ class ExperimentInputVersion(Base):
     version: Mapped[str] = mapped_column(String(100))
     source: Mapped[str] = mapped_column(Text)
     sha256: Mapped[str | None] = mapped_column(String(64))
+    # DVC pointer/hash for an exported dataset version (specs/dvc-versioning.md). Null when
+    # the row was registered without DVC.
+    dvc_metadata: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class ExperimentArtifact(Base):
@@ -1257,6 +1260,8 @@ class ExperimentArtifact(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
     content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    # DVC pointer/hash after the attachment is exported to the local DVC repo.
+    dvc_metadata: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class ExperimentProtocol(Base):
@@ -3249,6 +3254,8 @@ class AgentEvalDatasetRevision(Base):
     case_count: Mapped[int] = mapped_column(Integer)
     input_sha256: Mapped[str] = mapped_column(String(64))
     note: Mapped[str | None] = mapped_column(String(500))
+    # DVC pointer/hash when this frozen revision was exported (specs/dvc-versioning.md).
+    dvc_metadata: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = timestamp()
 
 

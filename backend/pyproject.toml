@@ -42,6 +42,8 @@ langgraph = ["langgraph>=0.2"]
 optuna = ["optuna>=3.6"]
 paperqa = ["paper-qa==2026.8.12"]
 redis = ["redis>=5"]
+dvc = ["dvc>=3.50"]
+temporal = ["temporalio>=1.20"]
 # Optional OSS retrieval backends (specs/lightrag-retrieval.md). Neither is imported
 # unless its feature flag is on and the extra is installed.
 lightrag = ["lightrag-hku>=1.0"]

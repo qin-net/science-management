@@ -1,0 +1,62 @@
+# Local-only Temporal stack for the durable notification workflow (specs/temporal-workflows.md).
+# Not a production topology: one history shard, small buffers, no TLS/authorization.
+#
+#   docker compose -f docker-compose.temporal.yml up -d
+#   # Temporal API: localhost:7233, UI: http://localhost:8233
+#
+# Keep this file out of the default developer stack; Temporal remains optional.
+services:
+  temporal-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_DB: temporal
+    command:
+      - postgres
+      - -c
+      - shared_buffers=16MB
+      - -c
+      - max_connections=50
+    volumes:
+      - temporal-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal -d temporal"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 192m
+
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    depends_on:
+      temporal-postgres:
+        condition: service_healthy
+    environment:
+      - DB=postgres12
+      - DB_PORT=5432
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=temporal
+      - POSTGRES_SEEDS=temporal-postgres
+      # Low-memory local mode: one history shard and the bundled development config.
+      - NUM_HISTORY_SHARDS=1
+      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
+      - SERVICES=frontend:history:matching:worker
+    ports:
+      - "7233:7233"
+    mem_limit: 512m
+
+  temporal-ui:
+    image: temporalio/ui:2.31.3
+    depends_on:
+      - temporal
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_UI_PORT=8080
+      - TEMPORAL_CORS_ORIGINS=http://localhost:3000
+    ports:
+      - "8233:8080"
+    mem_limit: 128m
+
+volumes:
+  temporal-postgres-data:

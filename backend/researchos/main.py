@@ -26,6 +26,7 @@ from researchos.api import (
     debate,
     delivery_archives,
     digital_twin,
+    dvc,
     experiment_artifacts,
     experiment_consistency,
     experiment_data,
@@ -237,6 +238,7 @@ def create_app() -> FastAPI:
         ragflow,
         write_collab,
         write_submission,
+        dvc,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
         if module is lab_notebook:

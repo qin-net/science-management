@@ -93,6 +93,20 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_starttls: bool = True
 
+    # Dataset/artifact versioning with DVC (specs/dvc-versioning.md). Disabled by default so a
+    # deployment without the optional extra keeps the existing database-backed behavior. The
+    # repository lives on local disk and needs no remote (and no git server) in local mode.
+    dvc_enabled: bool = False
+    dvc_repo_dir: Path = REPO_ROOT / "data" / "dvc"
+
+    # Durable notification workflow with Temporal (specs/temporal-workflows.md). The workflow is
+    # used only when both the switch is on and a host is set; otherwise the in-process bounded
+    # loop remains the fallback. Never default to a cloud endpoint.
+    temporal_enabled: bool = False
+    temporal_host: str = ""
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "researchos-notifications"
+
     # Literature search (specs/002). Base URLs exist so tests and e2e can point at a local
     # upstream; production keeps the defaults.
     openalex_api_key: str = ""

@@ -136,10 +136,10 @@
 | LAB-15 | AutoML | P3 | 进行中 | specs/lab-automl-search.md：只生成有界候选配置与固定优先级选择，不训练模型、不评估候选质量；本地静态检查通过，远端验收待补。 |
 | LAB-16 | 主动学习 | P3 | 进行中 | specs/lab-automl-search.md：对用户提交的未标注条目做确定性不确定性/覆盖度排序与启发式标签，不训练模型；本地静态检查通过，远端验收待补。 |
 | LAB-17 | 预算控制与实验预警 | P2 | 进行中 | specs/lab-automl-search.md：按真实 trial 账本求和，登记前预检超限整批拒绝，跨越 80%/100% 阈值留下预警；本地静态检查通过，远端验收待补。 |
-| LAB-18 | 自动实验循环 | P3 | 进行中 | specs/lab-flow-dag.md：有预算与次数上限的循环提交编译后的 Runner job；执行器不可用时显式停止为 unavailable 并记录原因，不伪造成功。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
+| LAB-18 | 自动实验循环 | P3 | 进行中 | specs/lab-flow-dag.md：有预算与次数上限的循环提交编译后的 Runner job；执行器不可用时显式停止为 unavailable 并记录原因，不伪造成功。通知 scan/deliver 循环已提供真实 Temporal 持久 workflow、activities、超时/重试/取消与进程内回退（specs/temporal-workflows.md）；实验 flow 循环仍用现有 Runner。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | LAB-19 | 实验数字孪生节点图 | P2 | 进行中 | specs/lab-flow-dag.md：同一 React Flow DAG，只读展示运行时绑定的真实版本与逐节点记录；新草稿不改变旧运行。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | LAB-20 | 节点输入输出/资源/耗时/失败原因 | P2 | 进行中 | specs/lab-flow-dag.md：每节点输入、输出、资源、耗时、失败/阻塞原因与证据 ID 来自 experiment_flow_run_nodes；未执行节点不显示成功。本地静态检查通过，远端验收待补。 |
-| LAB-21 | 数据集和环境版本 | P2 | 进行中 | 项目内不可变数据集与环境版本元数据可登记、关联外部运行，未引用版本可删除（specs/033）；未做文件、环境快照与实际复跑验证 |
+| LAB-21 | 数据集和环境版本 | P2 | 进行中 | 项目内不可变数据集与环境版本元数据可登记、关联外部运行，未引用版本可删除（specs/033）；项目实验数据集/附件/评测修订可用真实 DVC 本地仓库（`no_scm`）导出并记录 hash/pointer，`dvc.api.read` 离线读回（specs/dvc-versioning.md）；未做环境快照与实际复跑验证 |
 | LAB-22 | 拖拽节点配置实验流程 | P2 | 进行中 | specs/lab-flow-dag.md：React Flow 拖拽/连线/参数表单，校验环路、端口类型、必填参数与大小；不可变版本、乐观并发、Runner job 编译与失败节点重试。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 
 ## MEET 组会
@@ -210,7 +210,7 @@
 | AUDIT-05 | 第 10.1、12.4 节：组会安排、Schedule Meetings | P1–P2 | 进行中 | specs/010、meeting-recurrence、meeting-calendar-export：时区/DST、周期场次物化与改期取消、下一次组会倒计时、ICS 日历导出与日历/Gantt 视图；本地静态检查通过，远端验收待补。 |
 | AUDIT-06 | 第 12.4 节：Run Tests | P2 | 进行中 | specs/code-test-runs 实现项目级 `code.test`：按 commit 选择固定命令，通过外部 Runner bridge 执行并记录 TestRun；未配置 Runner 时明确 unavailable。本地静态检查通过，远端验收待补 |
 | AUDIT-07 | 第 12.4 节：Update Projects | P1 | 进行中 | [project-update-tool](./project-update-tool.md)：本地静态检查通过，远端验收待补 |
-| AUDIT-08 | 第 12.4 节，第 1137 行：Send Notifications | P1 | 进行中 | 已实现通知 Outbox、in-app/fake email 渠道、去重与重试、投递前权限复核、渠道/事件/免打扰/退订偏好、期限撤销、铃铛与偏好 UI（specs/notifications.md）；本地静态检查通过，远端验收待补 |
-| AUDIT-09 | 第 19 节，第 1712 行：Agent 执行优化与评测 | P2–P3 | 进行中 | [agent-evaluation](./agent-evaluation.md)：五类任务的项目级评测数据集按修订冻结输入、用例 SHA-256 与引用/数值/字段/预算确定性检查；运行结果只接受显式提交并按 case key 幂等，报告保存模型/提示词/图/工具/输入版本与样本数，比较同一修订的质量与成本门槛；[mlflow-tracking](./mlflow-tracking.md)：可选 `mlflow-skinny` 真实写入本地文件存储，评测结束与 completed/failed 实验运行记录参数、确定性指标和 JSON 产物，用 `researchos.eval_run_id`/`researchos.experiment_run_id` 标签发现运行，disabled/unavailable 明确返回且不伪造 id；Langfuse/MLflow 原始轨迹导出接缝仍默认 unavailable。本地 17 个评测用例、4 个真实 MLflow 用例及实验运行/统计/进度回归共 51 通过，tsc 与迁移漂移检查通过，远端 Chromium 验收待补。 |
+| AUDIT-08 | 第 12.4 节，第 1137 行：Send Notifications | P1 | 进行中 | 已实现通知 Outbox、in-app/fake email 渠道、去重与重试、投递前权限复核、渠道/事件/免打扰/退订偏好、期限撤销、铃铛与偏好 UI（specs/notifications.md）；可选真实 Temporal 持久 workflow 复用同一幂等扫描/投递函数，未配置时保留原进程内循环（specs/temporal-workflows.md）；本地静态检查通过，远端验收待补 |
+| AUDIT-09 | 第 19 节，第 1712 行：Agent 执行优化与评测 | P2–P3 | 进行中 | [agent-evaluation](./agent-evaluation.md)：五类任务的项目级评测数据集按修订冻结输入、用例 SHA-256 与引用/数值/字段/预算确定性检查；运行结果只接受显式提交并按 case key 幂等，报告保存模型/提示词/图/工具/输入版本与样本数，比较同一修订的质量与成本门槛；[mlflow-tracking](./mlflow-tracking.md)：可选 `mlflow-skinny` 真实写入本地文件存储，评测结束与 completed/failed 实验运行记录参数、确定性指标和 JSON 产物，用 `researchos.eval_run_id`/`researchos.experiment_run_id` 标签发现运行，disabled/unavailable 明确返回且不伪造 id；修订产出由真实 DVC 记录 hash/pointer（specs/dvc-versioning.md）；Langfuse/MLflow 原始轨迹导出接缝仍默认 unavailable。本地 17 个评测用例、4 个真实 MLflow 用例及实验运行/统计/进度回归共 51 通过，tsc 与迁移漂移检查通过，远端 Chromium 验收待补。 |
 | AUDIT-10 | 第 1 节科研生命周期：论文发表 | P2 | 进行中 | specs/project-outcomes.md（WRITE-16）：项目级成果登记、状态流转历史、最终稿版本校验、DOI/链接校验与默认关闭的 DOI 核验连接器；本地静态检查通过，远端验收待补。 |
 | AUDIT-11 | 第 19 节：用户系统 | P0 | 进行中 | 注册、登录、退出、OIDC/Keycloak 单点登录已有（[keycloak-oidc](./keycloak-oidc.md)）：Authlib 授权码+PKCE、JWKS 签名与 iss/aud/exp/sub/nonce/azp 校验、一次性 state 与授权码、`external_identities` 迁移 0062、本地密码登录保留；账号恢复与管理员停用仍未做 |

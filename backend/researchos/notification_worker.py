@@ -1,7 +1,9 @@
 """PostgreSQL outbox worker for in-app and optional email notifications (AUDIT-08).
 
-Run with ``python -m researchos.notification_worker``. The worker scans time-based triggers,
-then delivers a bounded batch. Retries update the same row, so a failed attempt can never
+Run with ``python -m researchos.notification_worker``. In the default in-process mode the
+worker scans time-based triggers, then delivers a bounded batch. When ``TEMPORAL_ENABLED`` is
+true and ``TEMPORAL_HOST`` is set, ``main`` hands the same cycle to the durable Temporal worker
+(researchos.temporal_worker) instead. Retries update the same row, so a failed attempt can never
 create a second in-app notification. Tests use ``FakeEmailAdapter``; SMTP is only constructed
 when ``SMTP_HOST`` is configured.
 """
@@ -268,8 +270,16 @@ class OutboxWorker:
 
 
 def main() -> None:
-    configure_logging(get_settings().log_level)
-    OutboxWorker().run_forever()
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    if settings.temporal_enabled and settings.temporal_host.strip():
+        # Durable mode: one Temporal workflow owns the scan/deliver cycle. The in-process
+        # loop remains the fallback when either switch is unset.
+        from researchos import temporal_worker
+
+        temporal_worker.main()
+        return
+    OutboxWorker(settings).run_forever()
 
 
 if __name__ == "__main__":
