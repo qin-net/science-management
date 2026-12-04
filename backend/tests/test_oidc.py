@@ -12,6 +12,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+
+try:  # authlib 1.8+ prefers the httpx2 transport when it is installed
+    import httpx2
+except ImportError:  # pragma: no cover - legacy httpx-only environment
+    httpx2 = None
+
 from authlib.integrations.httpx_client import OAuth2Client
 from authlib.jose import JsonWebKey, jwt
 from fastapi.testclient import TestClient
@@ -36,6 +42,12 @@ def browser() -> TestClient:
 
 def _b64url(raw: bytes) -> str:
     return urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _response(request, status: int, **kwargs):
+    """Return a response type matching the client that sent the request."""
+    module = httpx2 if httpx2 is not None and type(request).__module__.startswith("httpx2") else httpx
+    return module.Response(status, **kwargs)
 
 
 class FakeIdP:
@@ -87,18 +99,18 @@ class FakeIdP:
         self.requests.append((request.method, str(request.url)))
         path = urlsplit(str(request.url)).path
         if path.endswith("/.well-known/openid-configuration"):
-            return httpx.Response(200, json=self.metadata())
+            return _response(request, 200, json=self.metadata())
         if path.endswith("/protocol/openid-connect/certs"):
-            return httpx.Response(200, json=self.public_jwks())
+            return _response(request, 200, json=self.public_jwks())
         if path.endswith("/protocol/openid-connect/token"):
             form = parse_qs(request.content.decode())
             code = form.get("code", [""])[0]
             if code not in self.codes or code in self.used_codes:
-                return httpx.Response(400, json={"error": "invalid_grant"})
+                return _response(request, 400, json={"error": "invalid_grant"})
             verifier = form.get("code_verifier", [""])[0]
             challenge = _b64url(hashlib.sha256(verifier.encode()).digest())
             if not self.challenge or challenge != self.challenge:
-                return httpx.Response(
+                return _response(request, 
                     400, json={"error": "invalid_grant", "error_description": "PKCE"}
                 )
             self.used_codes.add(code)
@@ -108,7 +120,7 @@ class FakeIdP:
                 self.claims(),
                 signing_key,
             )
-            return httpx.Response(
+            return _response(request, 
                 200,
                 json={
                     "access_token": "not-used-by-researchos",
@@ -117,7 +129,7 @@ class FakeIdP:
                     "id_token": token.decode(),
                 },
             )
-        return httpx.Response(404, json={"error": "not_found"})
+        return _response(request, 404, json={"error": "not_found"})
 
 
 @pytest.fixture
@@ -130,7 +142,8 @@ def idp(monkeypatch, settings) -> FakeIdP:
 
     def oauth_client(**kwargs):
         kwargs.pop("timeout", None)
-        return OAuth2Client(transport=httpx.MockTransport(fake.handler), **kwargs)
+        transport_module = httpx2 if httpx2 is not None else httpx
+        return OAuth2Client(transport=transport_module.MockTransport(fake.handler), **kwargs)
 
     monkeypatch.setattr(oidc, "http_client", http_client)
     monkeypatch.setattr(oidc, "oauth_client", oauth_client)

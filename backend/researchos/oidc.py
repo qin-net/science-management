@@ -17,6 +17,13 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
+try:  # authlib may route its token call through the httpx2 transport
+    import httpx2 as _httpx2
+except ImportError:  # pragma: no cover - httpx2 is an optional transitive dependency
+    _httpx2 = None
+
+_HTTP_ERRORS = (httpx.HTTPError, OSError) + ((_httpx2.HTTPError,) if _httpx2 else ())
+
 from researchos.config import get_settings
 from researchos.errors import ApiError
 
@@ -117,7 +124,7 @@ def discover(issuer: str) -> dict[str, Any]:
     try:
         with http_client() as client:
             response = client.get(discovery_url, headers={"Accept": "application/json"})
-    except (httpx.HTTPError, OSError) as exc:
+    except _HTTP_ERRORS as exc:
         raise ApiError(
             502, "oidc_discovery_unavailable", "identity provider discovery failed"
         ) from exc
@@ -214,7 +221,7 @@ def exchange_code(
             redirect_uri=redirect_uri,
             code_verifier=verifier,
         )
-    except (OAuthError, httpx.HTTPError, OSError, ValueError, KeyError) as exc:
+    except (OAuthError, *_HTTP_ERRORS, ValueError, KeyError) as exc:
         # Never forward the provider's body: it can echo the client secret or code.
         raise ApiError(
             400, "oidc_token_exchange_failed", "the authorization code was rejected"
@@ -233,7 +240,7 @@ def _fetch_jwks(jwks_uri: str) -> dict[str, Any]:
     try:
         with http_client() as client:
             response = client.get(jwks_uri, headers={"Accept": "application/json"})
-    except (httpx.HTTPError, OSError) as exc:
+    except _HTTP_ERRORS as exc:
         raise ApiError(
             502, "oidc_jwks_unavailable", "identity provider keys are unavailable"
         ) from exc
