@@ -1,16 +1,34 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { ErrorNotice } from "@/components/ui";
-import { ApiFailure, sendJson } from "@/lib/api";
+import { api, ApiFailure, sendJson } from "@/lib/api";
+
+type OidcConfig = { enabled: boolean; login_url: string };
 
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sso, setSso] = useState<OidcConfig | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<OidcConfig>("/auth/oidc/config")
+      .then((config) => {
+        if (!cancelled) setSso(config);
+      })
+      .catch(() => {
+        // Password login stays available when the capability probe fails.
+        if (!cancelled) setSso({ enabled: false, login_url: "/api/v1/auth/oidc/start" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -62,6 +80,16 @@ export default function LoginPage() {
           {mode === "login" ? "登录" : "注册"}
         </button>
       </form>
+      {sso?.enabled && (
+        <button
+          type="button"
+          onClick={() => {
+            window.location.assign(sso.login_url);
+          }}
+        >
+          使用 Keycloak 登录
+        </button>
+      )}
       <button
         onClick={() => {
           setMode(mode === "login" ? "register" : "login");

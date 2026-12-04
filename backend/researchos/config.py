@@ -34,6 +34,20 @@ class Settings(BaseSettings):
     allow_registration: bool = True
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    # OpenID Connect SSO (AUDIT-11). Disabled by default, so password login and every
+    # current deployment path are unchanged unless an operator opts in.
+    oidc_enabled: bool = False
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr = SecretStr("")
+    oidc_redirect_uri: str = ""
+    oidc_scopes: str = "openid profile email"
+    oidc_state_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+    oidc_http_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Relative by design: an absolute value would turn a successful login into an open
+    # redirect if the setting were ever populated from an untrusted source.
+    oidc_post_login_redirect: str = "/"
+
     pandoc_binary: str = "pandoc"
     manuscript_xelatex_binary: str = "xelatex"
     # WRITE-03 compile seam. This slice never executes a local TeX binary and has no

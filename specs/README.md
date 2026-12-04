@@ -129,6 +129,7 @@
 | [browser-worker.md](./browser-worker.md) | P1 受约束的 Playwright 网页读取、SSRF 策略、截图与下载导入（AUDIT-01） |
 | [project-update-tool.md](./project-update-tool.md) | P1 统一项目更新、乐观并发、授权策略与待确认提议（AUDIT-07） |
 | [write-experiment-consistency.md](./write-experiment-consistency.md) | WRITE-10：稿件数字、表格、跨章节数字与图表编号的实验数据一致性报告（可选 AI 定性审查） |
+| [keycloak-oidc.md](./keycloak-oidc.md) | P0：Keycloak / OpenID Connect 单点登录，授权码+PKCE、JWKS/ID Token 校验与外部身份表（AUDIT-11） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词

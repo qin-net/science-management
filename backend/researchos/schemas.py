@@ -5222,3 +5222,10 @@ class AgentEvalCompareOut(BaseModel):
     quality_improved: bool
     comparable_quality_metrics: int
     trace_export: dict
+
+
+class OidcConfigOut(BaseModel):
+    """Public capability probe: the login page renders the SSO button only when enabled."""
+
+    enabled: bool
+    login_url: str

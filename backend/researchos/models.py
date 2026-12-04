@@ -3386,3 +3386,62 @@ class AgentEvalResult(Base):
     payload_sha256: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = timestamp()
     updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ExternalIdentity(Base):
+    """A verified external subject linked to one local user (Keycloak/OIDC).
+
+    ``provider`` is the issuer URL, so switching realms cannot silently inherit another
+    realm's subject namespace. The unique pair makes repeated logins idempotent.
+    """
+
+    __tablename__ = "external_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_external_identity_provider_subject"),
+        CheckConstraint(
+            "char_length(provider) between 1 and 255", name="ck_external_identity_provider"
+        ),
+        CheckConstraint(
+            "char_length(subject) between 1 and 255", name="ck_external_identity_subject"
+        ),
+        Index("ix_external_identities_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE")
+    )
+    provider: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class OidcLoginState(Base):
+    """Server-side one-time state/nonce/PKCE transaction for one authorization redirect.
+
+    Keeping this in PostgreSQL rather than a signed cookie makes the state single-use across
+    worker processes: the callback atomically marks it consumed before exchanging the code.
+    """
+
+    __tablename__ = "oidc_login_states"
+    __table_args__ = (
+        CheckConstraint("char_length(state_hash) = 64", name="ck_oidc_state_hash"),
+        CheckConstraint("char_length(nonce) between 1 and 128", name="ck_oidc_state_nonce"),
+        CheckConstraint(
+            "char_length(code_verifier) between 43 and 128", name="ck_oidc_state_verifier"
+        ),
+        CheckConstraint(
+            "char_length(redirect_uri) between 1 and 500", name="ck_oidc_state_redirect"
+        ),
+        Index("ix_oidc_login_states_expires", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    nonce: Mapped[str] = mapped_column(String(128))
+    code_verifier: Mapped[str] = mapped_column(String(128))
+    redirect_uri: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = timestamp()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
