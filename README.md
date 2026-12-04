@@ -8,7 +8,7 @@
 
 需求映射共 152 项：21 项「完成」、131 项「进行中」、0 项「阻塞」。PaperAgent（WRITE-05）经所有者授权后改为固定提交的外部服务接入，不再阻塞。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
 
-第 19 轮集成把文档推荐但此前未接的开源能力落到了代码：OIDC/Keycloak（Authlib PKCE）、LangGraph、MLflow、LightRAG/Graphiti/RAGFlow、FunASR/WhisperX/CosyVoice、DVC、Temporal、Redis 协调、JupyterHub、Presenton 与 PaperAgent 外部服务适配；重型服务在未配置时一律显式返回 unavailable，不伪造结果。远端验收（212.64.14.155）已完成后端三轮：206 + 303 + 83 个测试通过，0058→0066 降级/升级与迁移漂移检查通过。浏览器回归在同一 1130 MiB / 875 s 窗口内连 Next.js 生产构建都无法完成（15 分钟时因单元运行时限被停止），因此 Chromium 全量回归仍未在远端跑完；前端已在本机真实数据库 + 真实 API 上逐页验证（截图见交付说明）。
+第 19 轮集成的完整报告（组件、证据、未完成项、审查顺序）见 [`specs/round-nineteen-integration-report.md`](specs/round-nineteen-integration-report.md)。该轮把文档推荐但此前未接的开源能力落到了代码：OIDC/Keycloak（Authlib PKCE）、LangGraph、MLflow、LightRAG/Graphiti/RAGFlow、FunASR/WhisperX/CosyVoice、DVC、Temporal、Redis 协调、JupyterHub、Presenton 与 PaperAgent 外部服务适配；重型服务在未配置时一律显式返回 unavailable，不伪造结果。远端验收（212.64.14.155）已完成后端三轮：206 + 303 + 83 个测试通过，0058→0066 降级/升级与迁移漂移检查通过。浏览器回归在同一 1130 MiB / 875 s 窗口内连 Next.js 生产构建都无法完成（15 分钟时因单元运行时限被停止），因此 Chromium 全量回归仍未在远端跑完；前端已在本机真实数据库 + 真实 API 上逐页验证（截图见交付说明）。
 
 | 已实现并有检查 | 未实现或未验证 |
 | --- | --- |
