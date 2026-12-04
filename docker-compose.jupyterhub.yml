@@ -1,0 +1,63 @@
+# Optional Jupyter execution stack (LAB-08/LAB-09, specs/jupyterhub-runner.md).
+#
+# The deployment host has a systemd window of MemoryMax=1130M. Do NOT start this stack in
+# API/test windows. Two mutually exclusive paths are provided:
+#
+#   Light direct-server path (recommended on this host, ~768M RSS):
+#     JUPYTER_SERVER_TOKEN=... docker compose -f docker-compose.jupyterhub.yml \
+#       --profile jupyterhub up -d jupyter-server
+#     -> set JUPYTER_SERVER_URL=http://127.0.0.1:8888
+#
+#   Full JupyterHub path (spawner + single-user images, ~1.5-2G and Docker socket access):
+#     JUPYTERHUB_API_TOKEN=... JUPYTERHUB_RUNNER_PASSWORD=... \
+#       docker compose -f docker-compose.jupyterhub.yml --profile jupyterhub-hub up -d
+#     -> set JUPYTERHUB_API_URL=http://127.0.0.1:8000/hub/api and JUPYTERHUB_TOKEN
+#
+# Nothing is started by default: every service has a profile.
+
+services:
+  jupyter-server:
+    profiles: ["jupyterhub"]
+    image: ${JUPYTER_SINGLEUSER_IMAGE:-quay.io/jupyter/base-notebook:2025-01-01}
+    command:
+      - start-notebook.py
+      - --ServerApp.token=${JUPYTER_SERVER_TOKEN:?set JUPYTER_SERVER_TOKEN}
+      - --ServerApp.password=
+      - --ServerApp.allow_origin=*
+      - --ServerApp.disable_check_xsrf=True
+    ports:
+      - "127.0.0.1:8888:8888"
+    environment:
+      JUPYTER_ENABLE_LAB: "yes"
+    mem_limit: 768m
+    cpus: "1.0"
+    restart: unless-stopped
+
+  jupyterhub:
+    profiles: ["jupyterhub-hub"]
+    image: ${JUPYTERHUB_IMAGE:-quay.io/jupyterhub/jupyterhub:5.3.0}
+    # dockerspawner is installed at start so the Hub can create per-user servers.
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        pip install --no-cache-dir dockerspawner==14.1.0 &&
+        jupyterhub -f /srv/jupyterhub/jupyterhub_config.py
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      JUPYTERHUB_API_TOKEN: ${JUPYTERHUB_API_TOKEN:?set JUPYTERHUB_API_TOKEN}
+      JUPYTERHUB_RUNNER_PASSWORD: ${JUPYTERHUB_RUNNER_PASSWORD:-change-me}
+      JUPYTERHUB_USERNAME: ${JUPYTERHUB_USERNAME:-researchos-runner}
+      JUPYTER_SINGLEUSER_IMAGE: ${JUPYTER_SINGLEUSER_IMAGE:-quay.io/jupyter/scipy-notebook:2025-01-01}
+    volumes:
+      - ./deploy/jupyterhub/jupyterhub_config.py:/srv/jupyterhub/jupyterhub_config.py:ro
+      - jupyterhub-data:/srv/jupyterhub/data
+      # DockerSpawner needs the daemon. This is root-equivalent; use a dedicated host.
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 1100m
+    cpus: "1.0"
+    restart: unless-stopped
+
+volumes:
+  jupyterhub-data:

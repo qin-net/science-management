@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from researchos import agent_eval
+from researchos import agent_eval, mlflow_tracking
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -29,7 +29,6 @@ from researchos.models import (
     ManuscriptVersion,
     Meeting,
     PaperVersion,
-    Project,
     ResearchQuestion,
     User,
     utcnow,
@@ -751,6 +750,7 @@ def read_run(
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> AgentEvalRunOut:
     require_project(db, user, project_id)
     run = _run_or_404(db, project_id, run_id)
@@ -759,7 +759,9 @@ def read_run(
         select(func.count()).select_from(AgentEvalResult).where(AgentEvalResult.run_id == run.id)
     )
     response.headers["Cache-Control"] = PRIVATE
-    return _run_out(db, run, revision, int(submitted or 0))
+    out = _run_out(db, run, revision, int(submitted or 0))
+    out.mlflow = mlflow_tracking.eval_run_state(settings, run.id)
+    return out
 
 
 @router.get("/runs/{run_id}/results", response_model=list[AgentEvalResultOut])
@@ -863,6 +865,7 @@ def finish_run(
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> AgentEvalRunOut:
     require_writable_project(db, user, project_id)
     run = _run_or_404(db, project_id, run_id, lock=True)
@@ -877,8 +880,17 @@ def finish_run(
     submitted = db.scalar(
         select(func.count()).select_from(AgentEvalResult).where(AgentEvalResult.run_id == run.id)
     )
+    report = _build_report(db, settings, run, revision)
+    mlflow_info = mlflow_tracking.log_eval_report(
+        settings,
+        project_id=project_id,
+        eval_run_id=run.id,
+        report=report.model_dump(mode="json"),
+    )
     response.headers["Cache-Control"] = PRIVATE
-    return _run_out(db, run, revision, int(submitted or 0))
+    out = _run_out(db, run, revision, int(submitted or 0))
+    out.mlflow = mlflow_info
+    return out
 
 
 # --- report and comparison ---------------------------------------------------------------
@@ -970,6 +982,7 @@ def _build_report(
         cost=cost,
         cases=case_scores,
         trace_export=agent_eval.trace_export_state(settings),
+        mlflow=mlflow_tracking.eval_run_state(settings, run.id),
         caveats=agent_eval.CAVEATS,
         no_single_score=True,
         generated_at=utcnow(),

@@ -508,3 +508,116 @@ def call[Parsed: BaseModel](
         output_tokens=_tokens(usage, "output_tokens"),
         request_id=request_id,
     )
+
+
+def complete_text(
+    settings: Settings,
+    *,
+    system: str | None,
+    user_message: str,
+    schema: dict | None = None,
+) -> str:
+    """One free-form completion through the same gateway, for optional OSS adapters.
+
+    LightRAG and Graphiti need the model's raw text rather than the cited-answer schema
+    handled by :func:`call`. The request still goes to the configured Anthropic-compatible
+    gateway and never to a separate provider key. Tests inject deterministic functions in
+    the adapters, so this path is exercised only when the feature is enabled.
+    """
+    require_configured(settings)
+    body: dict = {
+        "model": settings.model_name,
+        "max_tokens": settings.model_max_output_tokens,
+        "stream": False,
+        "messages": [{"role": "user", "content": user_message}],
+    }
+    if system:
+        body["system"] = system
+    if schema is not None:
+        body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+    headers = {
+        "x-api-key": settings.anthropic_api_key,
+        "anthropic-version": ANTHROPIC_VERSION,
+        "content-type": "application/json",
+    }
+    url = settings.anthropic_base_url.rstrip("/") + "/v1/messages"
+    try:
+        response = httpx.post(
+            url, json=body, headers=headers, timeout=settings.model_timeout_seconds
+        )
+    except httpx.TimeoutException:
+        raise ModelFailure(
+            ApiError(504, "model_timeout", "the model took too long to answer"), "timeout"
+        ) from None
+    except httpx.HTTPError:
+        raise ModelFailure(
+            ApiError(502, "model_unavailable", "the model service could not be reached"),
+            "connection",
+        ) from None
+
+    status = response.status_code
+    request_id = response.headers.get("request-id")
+    if status in (429, 529):
+        raise ModelFailure(
+            ApiError(
+                503,
+                "model_busy",
+                "the model service is busy; try again shortly",
+                {"retry_after": _retry_after(response.headers)},
+            ),
+            f"http_{status}",
+            request_id,
+        )
+    if status in (401, 403) or status >= 500:
+        raise ModelFailure(
+            ApiError(502, "model_unavailable", "the model service is not available"),
+            f"http_{status}",
+            request_id,
+        )
+    if status != 200:
+        raise ModelFailure(
+            ApiError(502, "model_rejected", "the model service rejected the request"),
+            f"http_{status}",
+            request_id,
+        )
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        raise ModelFailure(
+            ApiError(502, "model_bad_output", "the model returned an answer that cannot be used"),
+            "bad_output",
+            request_id,
+        )
+    stop = payload.get("stop_reason")
+    if stop == "refusal":
+        raise ModelFailure(
+            ApiError(422, "model_refused", "the model declined to answer this question"),
+            "refusal",
+            request_id,
+        )
+    if stop != "end_turn":
+        raise ModelFailure(
+            ApiError(502, "model_bad_output", "the model returned an answer that cannot be used"),
+            "bad_output",
+            request_id,
+        )
+    content = payload.get("content")
+    pieces = (
+        [
+            block["text"]
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        if isinstance(content, list)
+        else []
+    )
+    text = "".join(piece for piece in pieces if isinstance(piece, str))
+    if not text:
+        raise ModelFailure(
+            ApiError(502, "model_bad_output", "the model returned an answer that cannot be used"),
+            "bad_output",
+            request_id,
+        )
+    return text

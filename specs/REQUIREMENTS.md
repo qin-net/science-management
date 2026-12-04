@@ -63,7 +63,7 @@
 | READ-18 | 多篇论文对比 | P1 | 进行中 | specs/literature-comparison.md：项目内 2–5 篇文献按矩阵单元格并排对比，值/证据与「未提取」显式，逐维度按已记录的数据集/评价协议/指标/研究对象判断可比性，条件不同标不可比或需人工确认，不排序、不打分、不调用模型；本地静态检查通过，远端验收待补。 |
 | READ-19 | 方法动画/模型结构/算法执行 | P3 | 进行中 | 单篇、指定 PDF 版本；四个标准模板（Transformer 堆叠、CNN 链、训练循环、排序算法）；模型只填字段，服务端校验类型/维度/边并生成几何；逐字证据与字段舍弃计数；unsupported/empty/缓存与 viewer 读取，见 specs/read-method-animation.md。本地静态检查通过；远端 PostgreSQL/Chromium 验收待补。 |
 | READ-20 | 张量维度与公式推导 | P3 | 进行中 | 按 PDF 版本与选中块/公式片段提取符号、张量维度、公式、推导步骤与前提，逐字引文经服务端校验，作者陈述与模型推断分开，无公式显式标未找到（specs/047-p3-tensor-formula.md）。本地静态检查通过，远端验收待补。 |
-| READ-21 | 单篇/多篇论文 AI 问答 | P0 | 完成 | PaperQA2 2026.8.12 接入项目与阅读器问答。验收文献选择、多轮选区、长文原文召回、越权拒绝、无依据和出处定位。合成 PDF 跑通真实 DeepSeek 网关与 Chromium 回归（specs/007、044、045）。 |
+| READ-21 | 单篇/多篇论文 AI 问答 | P0 | 完成 | PaperQA2 2026.8.12 接入项目与阅读器问答。验收文献选择、多轮选区、长文原文召回、越权拒绝、无依据和出处定位。合成 PDF 跑通真实 DeepSeek 网关与 Chromium 回归（specs/007、044、045）。可选 RAGFlow 检索后端见 specs/ragflow-retrieval，不改变现有问答路径。 |
 
 ## MATRIX 文献矩阵
 
@@ -79,14 +79,14 @@
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
-| BRAIN-01 | 方向/问题/论文/作者/方法/数据集图谱 | P1 | 进行中 | specs/brain-research-graph.md：从真实存储对象组装问题/假设/论文/方法/实验/数据集/笔记/决策/会议节点，带出处与 dropped 统计；作者/方向无一等表，本轮不建节点；远端验收待补 |
+| BRAIN-01 | 方向/问题/论文/作者/方法/数据集图谱 | P1 | 进行中 | specs/brain-research-graph.md：从真实存储对象组装问题/假设/论文/方法/实验/数据集/笔记/决策/会议节点，带出处与 dropped 统计；作者/方向无一等表，本轮不建节点。另有可选的 specs/graphiti-temporal-graph.md 时态图谱适配器，与确定性只读图谱分接口，不混入推断边；真实 Neo4j 验收待补 |
 | BRAIN-02 | 假设/实验/参数/结果/笔记/组会/草稿节点 | P1 | 进行中 | 结构化研究假设及可证伪条件已实现（specs/022）；假设已接入统一图谱（specs/brain-research-graph.md），实验关联与草稿节点尚未覆盖 |
 | BRAIN-03 | 提出/引用/改进/反驳/验证/依赖/复现/支持/冲突 | P1 | 进行中 | specs/brain-research-graph.md：关系词表限定为支持/反驳/改进/派生/验证/复用/对比/冲突/依赖；仅从已存储引用生成，弱证据计入 dropped；远端验收待补 |
 | BRAIN-04 | 2D 图谱、列表、搜索 | P1 | 进行中 | specs/brain-research-graph.md：项目页 2D Graph 与可访问表格、节点出处/引文、有界深度展开与返回全图；搜索未做，远端验收待补 |
 | BRAIN-05 | 3D 知识星图 | P3 | 进行中 | specs/brain-star-map.md：复用 `GET /projects/{id}/brain-graph` 的节点/关系与权限过滤，react-force-graph 提供 3D/2D 与列表切换、类型颜色、节点详情/证据/关系路径、1–3 层展开与显示上限，减弱动效/无 WebGL 回退；本地静态检查通过，远端验收待补 |
 | BRAIN-06 | 用户记忆 | P0 | 完成 | `specs/017` 第 7 节：方向、偏好按用户私有，可手写、编辑、删除；模型推断的标来源与依据项目，编辑或确认后变成用户声明；自然语言检索带上记忆；真实模型实测一次。限制：其他模型功能暂不使用（D-030） |
 | BRAIN-07 | 项目记忆 | P1 | 进行中 | specs/brain-project-memory-decisions.md：项目内事实/背景/偏好/约束的显式 CRUD、乐观并发、归档只读与有界上下文接口；远端验收待补 |
-| BRAIN-08 | 知识记忆 | P1 | 进行中 | 项目内私有全文索引和知识查询可返回版本化原文与分数。图关系检索未接入（specs/044）。 |
+| BRAIN-08 | 知识记忆 | P1 | 进行中 | 项目内私有全文索引和知识查询可返回版本化原文与分数（specs/044）。可选 specs/lightrag-retrieval.md 用真实 lightrag-hku 在已解析块上建立项目级索引，查询映射回 paper/version/block 并在问答中超预算时回退；禁用或空索引保持原路径。真实 E5 与生产验收待补。；specs/ragflow-retrieval 新增默认关闭的 RAGFlow 后端：按项目同步解析块、触发解析、检索并把命中映射回 paper/version/block；未配置 503。图关系检索未接入（specs/044）。 |
 | BRAIN-09 | 实验记忆 | P2 | 进行中 | specs/brain-experiment-memory.md：复用 0044 项目记忆行，关联真实实验运行与版本，显式确认与长期复查提醒；本地静态检查通过，远端验收待补 |
 | BRAIN-10 | 决策记忆与长期提醒 | P1 | 进行中 | specs/brain-project-memory-decisions.md：决策 CRUD、显式复查 PATCH、项目与工作区到期提醒查询（无后台任务/通知）；远端验收待补 |
 | BRAIN-11 | 论文之间结论矛盾 | P3 | 进行中 | specs/brain-conflict-checks.md：显式选择 2–10 篇已解析论文，模型网关只提出候选；每条候选须带两篇不同论文的逐字引文并经服务端文本块核对，无法核对丢弃并计数；候选固定标「待人工确认」且不是事实。未配置/上游异常/非法输出有显式错误，无付费调用。本地静态检查通过，远端验收待补 |
@@ -102,7 +102,7 @@
 | WRITE-02 | 批注与共同编辑 | P2 | 进行中 | 版本级批注线程（服务端校验原文区间）、回复/解决/作者编辑，以及每稿件 Yjs 文档房间、事件日志、轮询回退和版本化快照已实现（specs/write-collab-comments）；本地静态检查通过，远端验收待补。 |
 | WRITE-03 | LaTeX 编辑与 PDF 预览 | P1 | 进行中 | specs/manuscript-latex.md：Monaco LaTeX 源码编辑、不可变版本、带行列的确定性 lint、编译适配器未配置时显式 compiler_unavailable，不伪造 PDF；本地静态检查通过，远端验收待补。 |
 | WRITE-04 | BibTeX/公式补全/模板切换 | P1 | 进行中 | specs/manuscript-latex.md：BibTeX 键只读项目真实文献，公式片段与模板来自固定已测目录，模板切换使用显式参数映射与前导预览；本地静态检查通过，远端验收待补。 |
-| WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 阻塞 | PaperAgent 无许可证，见 D-010；LangGraph 组装路线待 P1.4 |
+| WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 进行中 | [paperagent-integration](./paperagent-integration.md)：上游无 LICENSE（D-010 仍禁止复制/分发）；所有者授权后以固定提交 `275ef88` 的外部服务接入。项目级运行、附件上传、WebSocket 提交、有界轮询、真实状态/结果导入与 SHA-256 来源、暂停、viewer/归档权限和未配置/不可达显式状态已实现；本地 10 个后端用例、迁移漂移与 tsc 通过。完整服务需 OpenSandbox 与执行镜像，且不在 1130M 验收窗口内运行；真实服务端到端验收待补。 |
 | WRITE-06 | 大纲、相关工作、方法、实验章节 | P1 | 进行中 | specs/024 已实现人工大纲和草稿版本；人工切片浏览器已通过；章节结构待做 |
 | WRITE-07 | 学术表达润色/中英翻译 | P1 | 进行中 | specs/writing-polish 已实现选区润色/中英翻译、术语与引用标记校验、客户端替换；远端验收待补 |
 | WRITE-08 | 引用真实性检查 | P1 | 进行中 | specs/024：校验键及项目内原文版本、标注出处失效；未做 DOI 或论断语义验证 |
@@ -126,8 +126,8 @@
 | LAB-05 | 配置、评价脚本、结果模板 | P2 | 进行中 | specs/experiment-protocols.md：有界训练配置 schema 与固定评价模板，只对用户有限数值数组做白名单计算并返回精确模板版本；本地静态检查通过，远端验收待补。 |
 | LAB-06 | 在线代码编辑、文件树 | P2 | 进行中 | specs/lab-code-workspace 已实现 Monaco 文件树与不可变文件快照；本地静态检查通过，远端验收待补 |
 | LAB-07 | AI 代码生成/解释/Debug/优化 | P2 | 进行中 | specs/lab-code-workspace 已实现按文件版本逐字接地与严格证据校验；本地静态检查通过，远端验收待补 |
-| LAB-08 | Jupyter Notebook | P2 | 进行中 | specs/lab-notebook-runner.md：项目级 code/markdown 单元格、不可变版本、外部 Runner 接缝；未配置时显式 unavailable，不在 API 进程执行用户代码；本地静态检查通过，远端验收待补。 |
-| LAB-09 | Python 沙箱/Docker 环境 | P2 | 进行中 | specs/lab-notebook-runner.md：执行交给外部 JupyterHub/容器 Runner bridge，ResearchOS 不提供任意代码沙箱，未配置时不伪造成功；本地静态检查通过，远端验收待补。 |
+| LAB-08 | Jupyter Notebook | P2 | 进行中 | specs/lab-notebook-runner.md：项目级 code/markdown 单元格、不可变版本、外部 Runner 接缝；specs/jupyterhub-runner.md 新增真实 `NOTEBOOK_RUNNER_BACKEND=jupyterhub`，经 JupyterHub REST 启动服务器、Jupyter Server REST 上传 Notebook/建内核并经官方 messaging WebSocket 执行，输出与超时有界；未配置或上游失败显式 unavailable，不在 API 进程执行用户代码。本地 10 项 Notebook 测试通过，远端验收待补。 |
+| LAB-09 | Python 沙箱/Docker 环境 | P2 | 进行中 | specs/lab-notebook-runner.md：通用 Bridge 保留；specs/jupyterhub-runner.md 直连 Jupyter Server（约 768M）或完整 Hub（1.5–2G，可选 profile），不运行 shell/命令，仅执行 notebook 单元格；spawn 5xx/超时/未知 job 不伪造成功。本地假 Hub/Server 真实 httpx/websockets 测试通过，远端真实部署验收待补。 |
 | LAB-10 | Git 版本管理 | P2 | 进行中 | specs/lab-code-workspace 已实现变更集、diff、恢复与标准 Git 补丁导出及外部接缝；本地静态检查通过，远端验收待补 |
 | LAB-11 | GPU 资源管理 | P2 | 进行中 | specs/lab-notebook-runner.md：按项目登记 GPU 容量，FIFO 排队、超容量/禁用资源拒绝、取消后补位；本地静态检查通过，远端验收待补。 |
 | LAB-12 | 参数配置、日志、训练监控、结果存储 | P2 | 进行中 | 已可登记外部结果、参数，并追加带哈希的附件（specs/032、034），未接运行器、日志和监控 |
@@ -136,10 +136,10 @@
 | LAB-15 | AutoML | P3 | 进行中 | specs/lab-automl-search.md：只生成有界候选配置与固定优先级选择，不训练模型、不评估候选质量；本地静态检查通过，远端验收待补。 |
 | LAB-16 | 主动学习 | P3 | 进行中 | specs/lab-automl-search.md：对用户提交的未标注条目做确定性不确定性/覆盖度排序与启发式标签，不训练模型；本地静态检查通过，远端验收待补。 |
 | LAB-17 | 预算控制与实验预警 | P2 | 进行中 | specs/lab-automl-search.md：按真实 trial 账本求和，登记前预检超限整批拒绝，跨越 80%/100% 阈值留下预警；本地静态检查通过，远端验收待补。 |
-| LAB-18 | 自动实验循环 | P3 | 进行中 | specs/lab-flow-dag.md：有预算与次数上限的循环提交编译后的 Runner job；执行器不可用时显式停止为 unavailable 并记录原因，不伪造成功。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
+| LAB-18 | 自动实验循环 | P3 | 进行中 | specs/lab-flow-dag.md：有预算与次数上限的循环提交编译后的 Runner job；执行器不可用时显式停止为 unavailable 并记录原因，不伪造成功。通知 scan/deliver 循环已提供真实 Temporal 持久 workflow、activities、超时/重试/取消与进程内回退（specs/temporal-workflows.md）；实验 flow 循环仍用现有 Runner。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | LAB-19 | 实验数字孪生节点图 | P2 | 进行中 | specs/lab-flow-dag.md：同一 React Flow DAG，只读展示运行时绑定的真实版本与逐节点记录；新草稿不改变旧运行。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | LAB-20 | 节点输入输出/资源/耗时/失败原因 | P2 | 进行中 | specs/lab-flow-dag.md：每节点输入、输出、资源、耗时、失败/阻塞原因与证据 ID 来自 experiment_flow_run_nodes；未执行节点不显示成功。本地静态检查通过，远端验收待补。 |
-| LAB-21 | 数据集和环境版本 | P2 | 进行中 | 项目内不可变数据集与环境版本元数据可登记、关联外部运行，未引用版本可删除（specs/033）；未做文件、环境快照与实际复跑验证 |
+| LAB-21 | 数据集和环境版本 | P2 | 进行中 | 项目内不可变数据集与环境版本元数据可登记、关联外部运行，未引用版本可删除（specs/033）；项目实验数据集/附件/评测修订可用真实 DVC 本地仓库（`no_scm`）导出并记录 hash/pointer，`dvc.api.read` 离线读回（specs/dvc-versioning.md）；未做环境快照与实际复跑验证 |
 | LAB-22 | 拖拽节点配置实验流程 | P2 | 进行中 | specs/lab-flow-dag.md：React Flow 拖拽/连线/参数表单，校验环路、端口类型、必填参数与大小；不可变版本、乐观并发、Runner job 编译与失败节点重试。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 
 ## MEET 组会
@@ -148,16 +148,16 @@
 | --- | --- | --- | --- | --- |
 | MEET-01 | 周工作自动汇总 | P1 | 完成 | specs/025：按日期汇总已持久化的项目事件；隔离数据库及浏览器通过 |
 | MEET-02 | 进展/结果/问题/下周计划/待讨论事项 | P1 | 完成 | specs/025：事件进展和人工栏目，支持历史和下载；隔离环境验收通过 |
-| MEET-03 | 自动生成组会 PPT | P1 | 进行中 | specs/026：周报版本可导出原生文本 PPTX，浏览器及 XML 验收通过；PowerPoint 16.101 中文样例打开、文字边界及可编辑性已验证；同版本成果包归档已验收（specs/029）；其他 Office 环境与 Presenton 未验收 |
+| MEET-03 | 自动生成组会 PPT | P1 | 进行中 | specs/026：周报版本可导出原生文本 PPTX，浏览器及 XML 验收通过；PowerPoint 16.101 中文样例打开、文字边界及可编辑性已验证；同版本成果包归档已验收（specs/029）。specs/presenton-integration 新增真实自托管客户端：提交 JSON/Markdown、轮询、下载并用 OOXML 校验后私有存储；未配置 503、失败不存产物。本地假 HTTP 测试通过；其他 Office 环境、真实 Presenton 与视觉验收待补 |
 | MEET-04 | 性能图/Loss 曲线 | P2 | 进行中 | specs/meeting-experiment-charts.md：从已保存运行记录生成可编辑性能图与不等距 Loss 曲线，缺失数据不补造；远端验收待补 |
 | MEET-05 | 路线图/甘特图/结构图/论文关系图 | P1 | 进行中 | 周报 PPTX 可绘制可编辑甘特图，归档冻结并校验排期快照；远端 API、XML 和相同归档字节回归通过。路线图、结构图和关系图待做。 |
 | MEET-06 | 五种汇报主题 | P1 | 完成 | 五种指定风格均可从已保存周报导出。远端 S025 逐款检查可编辑 PPTX XML、标题与背景，并核对旧归档兼容；桌面字体检查单列。 |
-| MEET-07 | 同意后录音与实时识别 | P2 | 进行中 | specs/meeting-recording.md：逐人同意证据与撤销，录音会话分片幂等上传与断线续传，音频仅存本项目数据库；服务器 ASR 显式 unavailable，不调用外部服务；本地静态检查通过，远端验收待补。 |
-| MEET-08 | 发言人区分 | P2 | 进行中 | specs/meeting-recording.md：匿名 speaker_1…编号，成员手工映射姓名并可撤销恢复匿名，不做声纹识别或自动推断；本地静态检查通过，远端验收待补。 |
-| MEET-09 | 实时纪要/关键问题/重点标记 | P2 | 进行中 | specs/meeting-recording.md：临时纪要与不可变最终修订分开，关键问题与重点标记带时间点并回查转写片段；本地静态检查通过，远端验收待补。 |
+| MEET-07 | 同意后录音与实时识别 | P2 | 进行中 | specs/media-asr-tts.md：新增可替换真实适配器，`MEDIA_ASR_BACKEND=local` 走 WhisperX/faster-whisper（模型目录/名、语言、设备、计算类型），`funasr` 走自建 HTTP 服务；转写接口把真实结果写入既有 `meeting_transcript_segments`（`source=asr`），保留逐人同意、项目权限、归档只读与音频/片段上限，`disabled` 或模型/服务缺失时返回 `asr_unavailable` 且零落库。单元/API 测试 19 项通过，覆盖本地注入模型、真实 httpx 对假 FunASR 服务、同意与权限。仍待部署真实模型与服务做端到端验收。 |
+| MEET-08 | 发言人区分 | P2 | 进行中 | specs/media-asr-tts.md：仅当 `MEDIA_WHISPERX_DIARIZATION=true` 且配置真实 pyannote 依赖与 `MEDIA_WHISPERX_HF_TOKEN` 时使用 WhisperX 说话人分离；否则片段的 `speaker_id` 为 null，不伪造标签。后端标签统一改写为匿名 `speaker_N`，既有人工映射/撤销保持不变。迁移 0062 允许 speaker 为空。测试覆盖无 token 时 null 与匿名化。仍待真实 diarization 模型部署验收。 |
+| MEET-09 | 实时纪要/关键问题/重点标记 | P2 | 进行中 | specs/media-asr-tts.md：真实 ASR 片段经既有模型/表落库，按 sequence 与毫秒时间点供临时纪要、关键问题与重点标记回查；不可用/上游失败不写占位文字，原有临时稿/最终修订契约不变。测试覆盖音频 -> 转写行与零占位。仍待真实服务端到端验收。 |
 | MEET-10 | 导师建议/实验任务/研究决策 | P2 | 进行中 | specs/meeting-intelligence.md：从组会文本抽取建议/任务/决策/开放问题，逐字引文经服务端校验，负责人与期限只在明确写出时保留，提议需人工确认后走既有接口；本地静态检查通过，远端验收待补。 |
 | MEET-11 | PPT 导入与模拟提问 | P2 | 进行中 | specs/meeting-ppt-import：PPTX/PDF/文本导入，逐页问题与追问均校验逐字页引文和项目证据，丢弃无法核对引用；本地静态检查通过，远端 PostgreSQL/Chromium 验收待补 |
-| MEET-12 | 虚拟导师语音追问 | P3 | 进行中 | specs/meeting-recording.md：问答轮次持久化，回答只依据本场转写并逐字回查，浏览器语音识别/合成仅作明确标注的回退，固定显示「虚拟导师，非真实导师」；本地静态检查通过，远端验收待补。 |
+| MEET-12 | 虚拟导师语音追问 | P3 | 进行中 | specs/media-asr-tts.md：问答轮次与逐字引用不变；新增 `MEDIA_TTS_BACKEND=cosyvoice`，对已保存顾问回答调用自建 CosyVoice `/inference_sft`，校验 WAV 内容类型、RIFF 头与大小后返回 `audio_base64`、`sha256`、`voice`、`speed` 等真实产物元数据；`disabled` 或非音频响应明确失败，不返回假成功，浏览器语音合成仍是标注回退。测试覆盖真实 httpx 假音频服务、TTS 元数据、disabled 与跨项目 404。仍待 CosyVoice 服务与权重部署验收。 |
 | MEET-13 | 回答完整性/论证薄弱点/补实验建议 | P3 | 进行中 | specs/meeting-intelligence.md：固定 rubric 五类诊断，每条逐字证据，补实验建议引用本项目真实实验与数据集，不包装成真实导师评价；本地静态检查通过，远端验收待补。 |
 
 ## PROJ 项目管理
@@ -204,13 +204,13 @@
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
 | AUDIT-01 | 第 2 节基础设施，约第 116 行：Browser | P1 | 进行中 | specs/browser-worker.md：项目成员可按 URL 发起隔离上下文的 Playwright 读取，校验 http/https、私网/元数据主机与允许域名，返回最终 URL、正文、UTC 抓取时间、截图和来源对象；失败为结构化「无内容」；下载仅暂存并经既有 PDF 管线显式导入；本地静态检查通过，远端验收待补。 |
-| AUDIT-02 | 第 4.2 节阅读助手及第 19 节：论文问答 | P0 | 进行中 | 论文问答的调用账本、权限与原文定位已验收。PaperQA2 三轮真实网关请求逐次记账（specs/007、045）。其他阅读助手需求见 READ-11 至 READ-20。 |
+| AUDIT-02 | 第 4.2 节阅读助手及第 19 节：论文问答 | P0 | 进行中 | 论文问答的调用账本、权限与原文定位已验收。PaperQA2 三轮真实网关请求逐次记账（specs/007、045）。2026-12-04：文献分析流改由真实 `langgraph` 编译 `StateGraph` 编排，节点为 search_local → decide → (draft/search_public/finalize) → validate_evidence → finalize；公开 API、`model_calls` 账本、权限、预算、外发围栏和引用校验不变（specs/langgraph-orchestration）。本地隔离 PostgreSQL + 假模型/假 Crossref 下 `tests/test_literature_analysis.py`、`tests/test_analysis_eval.py`、`tests/test_langgraph_orchestration.py` 共 33 通过。其他阅读助手需求见 READ-11 至 READ-20。 |
 | AUDIT-03 | 第 6.3 节，第 562 行：拖拽节点配置实验流程 | P2 | 进行中 | specs/lab-flow-dag.md：React Flow 拖拽/连线/参数表单，环路与端口类型校验、不可变版本、Runner job 编译与失败节点重试；本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
-| AUDIT-04 | 第 8.1 节，第 747–751 行：五种 PPT 风格 | P1 | 完成 | 极简学术、深色科技、Nature、IEEE、现代商务，远端 S025 均有实际可编辑 PPTX 和 XML 验证。 |
+| AUDIT-04 | 第 8.1 节，第 747–751 行：五种 PPT 风格 | P1 | 完成 | 极简学术、深色科技、Nature、IEEE、现代商务，远端 S025 均有实际可编辑 PPTX 和 XML 验证。Presenton 生成产物另见 specs/presenton-integration，复用同一 OOXML 校验与私有附件下载；五种风格仍由离线模板提供。 |
 | AUDIT-05 | 第 10.1、12.4 节：组会安排、Schedule Meetings | P1–P2 | 进行中 | specs/010、meeting-recurrence、meeting-calendar-export：时区/DST、周期场次物化与改期取消、下一次组会倒计时、ICS 日历导出与日历/Gantt 视图；本地静态检查通过，远端验收待补。 |
 | AUDIT-06 | 第 12.4 节：Run Tests | P2 | 进行中 | specs/code-test-runs 实现项目级 `code.test`：按 commit 选择固定命令，通过外部 Runner bridge 执行并记录 TestRun；未配置 Runner 时明确 unavailable。本地静态检查通过，远端验收待补 |
 | AUDIT-07 | 第 12.4 节：Update Projects | P1 | 进行中 | [project-update-tool](./project-update-tool.md)：本地静态检查通过，远端验收待补 |
-| AUDIT-08 | 第 12.4 节，第 1137 行：Send Notifications | P1 | 进行中 | 已实现通知 Outbox、in-app/fake email 渠道、去重与重试、投递前权限复核、渠道/事件/免打扰/退订偏好、期限撤销、铃铛与偏好 UI（specs/notifications.md）；本地静态检查通过，远端验收待补 |
-| AUDIT-09 | 第 19 节，第 1712 行：Agent 执行优化与评测 | P2–P3 | 进行中 | [agent-evaluation](./agent-evaluation.md)：五类任务的项目级评测数据集按修订冻结输入、用例 SHA-256 与引用/数值/字段/预算确定性检查；运行结果只接受显式提交并按 case key 幂等，报告保存模型/提示词/图/工具/输入版本与样本数，比较同一修订的质量与成本门槛；Langfuse/MLflow 轨迹导出接缝默认 unavailable。本地 17 个后端用例、tsc 与迁移漂移检查通过，远端 Chromium 验收待补。 |
+| AUDIT-08 | 第 12.4 节，第 1137 行：Send Notifications | P1 | 进行中 | 已实现通知 Outbox、in-app/fake email 渠道、去重与重试、投递前权限复核、渠道/事件/免打扰/退订偏好、期限撤销、铃铛与偏好 UI（specs/notifications.md）；可选真实 Temporal 持久 workflow 复用同一幂等扫描/投递函数，未配置时保留原进程内循环（specs/temporal-workflows.md）；本地静态检查通过，远端验收待补 |
+| AUDIT-09 | 第 19 节，第 1712 行：Agent 执行优化与评测 | P2–P3 | 进行中 | [agent-evaluation](./agent-evaluation.md)：五类任务的项目级评测数据集按修订冻结输入、用例 SHA-256 与引用/数值/字段/预算确定性检查；运行结果只接受显式提交并按 case key 幂等，报告保存模型/提示词/图/工具/输入版本与样本数，比较同一修订的质量与成本门槛；[mlflow-tracking](./mlflow-tracking.md)：可选 `mlflow-skinny` 真实写入本地文件存储，评测结束与 completed/failed 实验运行记录参数、确定性指标和 JSON 产物，用 `researchos.eval_run_id`/`researchos.experiment_run_id` 标签发现运行，disabled/unavailable 明确返回且不伪造 id；修订产出由真实 DVC 记录 hash/pointer（specs/dvc-versioning.md）；Langfuse/MLflow 原始轨迹导出接缝仍默认 unavailable。本地 17 个评测用例、4 个真实 MLflow 用例及实验运行/统计/进度回归共 51 通过，tsc 与迁移漂移检查通过，远端 Chromium 验收待补。 |
 | AUDIT-10 | 第 1 节科研生命周期：论文发表 | P2 | 进行中 | specs/project-outcomes.md（WRITE-16）：项目级成果登记、状态流转历史、最终稿版本校验、DOI/链接校验与默认关闭的 DOI 核验连接器；本地静态检查通过，远端验收待补。 |
-| AUDIT-11 | 第 19 节：用户系统 | P0 | 进行中 | 注册、登录、退出已有；账号恢复、停用、OIDC 未做，见 D-003 |
+| AUDIT-11 | 第 19 节：用户系统 | P0 | 进行中 | 注册、登录、退出、OIDC/Keycloak 单点登录已有（[keycloak-oidc](./keycloak-oidc.md)）：Authlib 授权码+PKCE、JWKS 签名与 iss/aud/exp/sub/nonce/azp 校验、一次性 state 与授权码、`external_identities` 迁移 0062、本地密码登录保留；账号恢复与管理员停用仍未做 |

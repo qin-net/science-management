@@ -245,7 +245,12 @@ def test_t1_viewers_read_members_and_strangers_do_not_and_no_model_rows(owner: A
         assert workspace_response.json()["researcher_id"] == account.user["id"]
 
     assert get_twin(outsider, project).status_code == 404
-    assert get_twin(outsider).status_code == 404
+    assert (
+        outsider.client.get(
+            f"/api/v1/workspaces/{owner.workspace_id}/digital-twin"
+        ).status_code
+        == 404
+    )
     payload = twin(owner)
     assert datetime.fromisoformat(payload["generated_at"]).utcoffset() == timedelta(0)
     assert datetime.fromisoformat(payload["window"]["since"]).utcoffset() == timedelta(0)

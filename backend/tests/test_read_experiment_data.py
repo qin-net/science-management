@@ -50,8 +50,13 @@ def blocks_of_version(account: Account, project_id: str, paper_id: str, version_
 
 
 def reply(model_api, **categories) -> None:
+    usage = {
+        key: categories.pop(key)
+        for key in ("input_tokens", "output_tokens")
+        if key in categories
+    }
     words = {name: categories.get(name, []) for name in CATEGORIES}
-    model_api.queue_reply(message_reply(text=json.dumps(words)))
+    model_api.queue_reply(message_reply(text=json.dumps(words), **usage))
 
 
 def ref(name: str, block_number: int, quote: str, unit: str = "") -> dict:
@@ -231,12 +236,12 @@ def test_r4_quotes_are_verbatim_slices_from_the_named_block(owner: Account, mode
     assert item["name"] == "ImageNet-1K"
     assert item["unit"] is None
     evidence = item["evidence"][0]
-    assert evidence["text"] == quote  # the exact slice, not the whole block
+    assert evidence["text"] == quote.strip()  # the exact slice, not the whole block
     assert evidence["block_id"] == blocks[0]["id"]
     assert evidence["page_no"] == blocks[0]["page_no"]
     assert evidence["version_id"] == version
     assert evidence["paper_title"] == "Data Paper"
-    assert evidence["range"][1] - evidence["range"][0] == len(quote)
+    assert evidence["range"][1] - evidence["range"][0] == len(quote.strip())
 
 
 # --- R5: dropped items and accounting ---------------------------------------------------

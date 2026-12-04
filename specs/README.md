@@ -27,6 +27,7 @@
 | [009-p0-cockpit-reading-activity.md](./009-p0-cockpit-reading-activity.md) | 驾驶舱的阅读覆盖与 14 天活动 |
 | [010-p0-meetings.md](./010-p0-meetings.md) | 组会登记与倒计时 |
 | [meeting-recording.md](./meeting-recording.md) | P2/P3：同意后录音、发言人区分、实时纪要/重点标记与虚拟导师追问（MEET-07/08/09/12） |
+| [media-asr-tts.md](./media-asr-tts.md) | P2/P3：可替换的真实 ASR/TTS 媒体管线：本地 WhisperX、自建 FunASR HTTP、自建 CosyVoice HTTP 与配置选择 |
 | [meeting-calendar-export.md](./meeting-calendar-export.md) | HOME-10：组会日历导出（RFC 5545） |
 | [meeting-experiment-charts.md](./meeting-experiment-charts.md) | P2：组会实验性能图与 Loss 曲线（MEET-04） |
 | [meeting-ppt-import.md](./meeting-ppt-import.md) | P2：PPTX/文稿导入、逐页模拟提问与证据引用（MEET-11） |
@@ -54,6 +55,7 @@
 | [write-submission.md](./write-submission.md) | P2：投稿目标、确定性投稿检查、审稿意见映射与回复信（WRITE-14） |
 | [025-p1-weekly-report.md](./025-p1-weekly-report.md) | P1.5：基于项目事件的可编辑周报 |
 | [026-p1-meeting-pptx.md](./026-p1-meeting-pptx.md) | P1.5：离线组会 PPTX |
+| [presenton-integration.md](./presenton-integration.md) | P1：Presenton 自托管生成、轮询、可编辑 PPTX 私有存储（MEET-03/AUDIT-04） |
 | [meeting-intelligence.md](./meeting-intelligence.md) | P2/P3：组会记录提议抽取与回答 rubric 诊断（MEET-10、MEET-13） |
 | [027-p1-delivery-bundle.md](./027-p1-delivery-bundle.md) | P1.6：可核对的组会成果包 |
 | [028-p1-literature-radar.md](./028-p1-literature-radar.md) | P1.6：文献 Radar 手动快照 |
@@ -74,10 +76,13 @@
 | [039-p0-project-materials.md](./039-p0-project-materials.md) | P0：项目资料关联视图 |
 | [040-p0-literature-ranking.md](./040-p0-literature-ranking.md) | P0：文献语义排序与质量筛选 |
 | [041-p0-s3-paper-storage.md](./041-p0-s3-paper-storage.md) | P0：PDF 与解析图像的 S3 对象存储 |
+| [redis-coordination.md](./redis-coordination.md) | 基础设施：可选 Redis 分布式租约、滑动窗口限流、短缓存与健康检查 |
 | [042-p1-task-timeline.md](./042-p1-task-timeline.md) | P1：任务时间轴、甘特图与日历（PROJ-03） |
 | [043-p0-pdf-annotation-geometry.md](./043-p0-pdf-annotation-geometry.md) | P0 PDF 画布选区批注（READ-08） |
 | [044-p0-private-paper-retrieval.md](./044-p0-private-paper-retrieval.md) | P0 私有全文与长文问答（READ-21、BRAIN-08） |
+| [ragflow-retrieval.md](./ragflow-retrieval.md) | P2：RAGFlow 项目数据集、文档解析、检索与块映射（BRAIN-08/READ-21） |
 | [045-p0-paperqa-adapter.md](./045-p0-paperqa-adapter.md) | P0 PaperQA2 文献问答与版本化引用（READ-21） |
+| [lightrag-retrieval.md](./lightrag-retrieval.md) | P1 可选 LightRAG 项目级检索后端、确定性块映射与问答回退（BRAIN-08） |
 | [046-p0-task-dependencies.md](./046-p0-task-dependencies.md) | P0 前置任务、AI 草案接受与首页待办（HOME-03） |
 | [matrix-trend-timeline.md](./matrix-trend-timeline.md) | P1 文献矩阵趋势与技术演进时间线（MATRIX-03） |
 | [literature-comparison.md](./literature-comparison.md) | P1 基于矩阵单元格的多篇论文对比与条件可比性判断（READ-18） |
@@ -92,10 +97,15 @@
 | [auto-survey.md](./auto-survey.md) | P1 基于选定已解析文献的自动综述与证据核对（LIT-13） |
 | [047-p1-lab-opportunity.md](./047-p1-lab-opportunity.md) | P1：研究方向、空白与候选问题、机会报告（LAB-01/02/03） |
 | [lab-notebook-runner.md](./lab-notebook-runner.md) | P2：Notebook、外部 Runner 接缝与 GPU 资源记录（LAB-08/09/11） |
+| [jupyterhub-runner.md](./jupyterhub-runner.md) | P2：真实 JupyterHub/Jupyter Server 客户端与 Notebook 执行（LAB-08/09） |
 | [lab-code-workspace.md](./lab-code-workspace.md) | P2：项目代码工作区、不可变版本、AI 代码助手与 Git 补丁导出（LAB-06/07/10） |
 | [lab-flow-dag.md](./lab-flow-dag.md) | P2/P3：React Flow 实验流程 DAG、校验与版本、编译 seam、数字孪生、有界自动循环（LAB-18/19/20/22） |
 | [code-test-runs.md](./code-test-runs.md) | P2：通过外部 Runner 执行项目已有测试并记录 TestRun（AUDIT-06 / `code.test`） |
 | [agent-evaluation.md](./agent-evaluation.md) | P2–P3：五类任务的可冻结评测集、显式结果、确定性评分、报告与同版本前后比较（AUDIT-09） |
+| [mlflow-tracking.md](./mlflow-tracking.md) | P2：可选的真实 MLflow 评测/实验追踪，本地文件存储、标签发现与显式 disabled/unavailable 状态（AUDIT-09 续） |
+| [paperagent-integration.md](./paperagent-integration.md) | P1：PaperAgent 外部固定提交自主研究服务、项目绑定运行、真实状态/结果导入与来源（WRITE-05） |
+| [dvc-versioning.md](./dvc-versioning.md) | P2：真实 DVC 本地版本化，实验数据集/附件/评测修订的 hash 与 pointer（LAB-21、LAB-12、AUDIT-09） |
+| [temporal-workflows.md](./temporal-workflows.md) | P3：真实 Temporal 持久通知 workflow、activities、worker/client 入口、回退与本地栈（AUDIT-08、LAB-18） |
 | [research-time-machine.md](./research-time-machine.md) | P2：研究时间机器，只读事件回看与版本快照（EXTRA-02） |
 | [read-citations.md](./read-citations.md) | P1：参考文献条目、正文引文识别与确定性匹配，可选 GROBID（READ-05） |
 | [project-outcomes.md](./project-outcomes.md) | P2：论文发表与成果登记、状态历史与 DOI/链接（WRITE-16） |
@@ -116,6 +126,7 @@
 | [daily-report.md](./daily-report.md) | P1 AI 科研日报：按事件生成并校验来源（HOME-02） |
 | [brain-project-memory-decisions.md](./brain-project-memory-decisions.md) | P1 项目记忆与决策记忆、长期复查提醒（BRAIN-07、BRAIN-10） |
 | [brain-research-graph.md](./brain-research-graph.md) | P1 统一科研对象与关系图谱、2D 图谱与表格（BRAIN-01、BRAIN-03、BRAIN-04） |
+| [graphiti-temporal-graph.md](./graphiti-temporal-graph.md) | P1/P2 可选 Graphiti 时态知识图谱、真实对象 episode 与 Neo4j 后端（BRAIN-01、BRAIN-08） |
 | [brain-conflict-checks.md](./brain-conflict-checks.md) | P2/P3 稿件数字一致性、引用证据、实验冲突与跨论文矛盾候选（BRAIN-11/12/13/14） |
 | [brain-star-map.md](./brain-star-map.md) | P3 3D 知识星图与 2D/列表切换、复用同一图谱接口（BRAIN-05） |
 | [task-dependencies-contract.md](task-dependencies-contract.md) | P1 任务依赖图与里程碑版本实施契约（PROJ-04） |
@@ -128,6 +139,7 @@
 | [browser-worker.md](./browser-worker.md) | P1 受约束的 Playwright 网页读取、SSRF 策略、截图与下载导入（AUDIT-01） |
 | [project-update-tool.md](./project-update-tool.md) | P1 统一项目更新、乐观并发、授权策略与待确认提议（AUDIT-07） |
 | [write-experiment-consistency.md](./write-experiment-consistency.md) | WRITE-10：稿件数字、表格、跨章节数字与图表编号的实验数据一致性报告（可选 AI 定性审查） |
+| [keycloak-oidc.md](./keycloak-oidc.md) | P0：Keycloak / OpenID Connect 单点登录，授权码+PKCE、JWKS/ID Token 校验与外部身份表（AUDIT-11） |
 | [spikes/](./spikes/) | 上游候选验证记录（版本、许可、实测结果、失败情况） |
 
 ## 状态词
@@ -143,6 +155,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | [analysis-eval-contract.md](./analysis-eval-contract.md) | P1：文献 Agent 工具选择与证据评测契约 |
+| [langgraph-orchestration.md](./langgraph-orchestration.md) | P1：文献分析流由真实 LangGraph `StateGraph` 编排（AUDIT-02） |
 | [claim-evidence-contract.md](./claim-evidence-contract.md) | P1：稿件论断与原文证据契约（WRITE-08） |
 | [home-metrics-contract.md](./home-metrics-contract.md) | P0：驾驶舱进度与阅读覆盖契约（HOME-01/06） |
 | [home-writing-progress.md](./home-writing-progress.md) | P1：工作区写作进度（HOME-04） |

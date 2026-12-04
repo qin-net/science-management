@@ -11,9 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from researchos import notifications
+from researchos import mlflow_tracking, notifications
 from researchos.api.experiment_artifacts import artifact_metadata
 from researchos.api.experiment_inputs import InputOut, Kind, scoped_input, view_input
+from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.experiment_stats import (
@@ -89,6 +90,9 @@ class RunOut(RunInput):
     id: uuid.UUID
     created_at: datetime
     created_by: uuid.UUID
+    # Optional MLflow tracking state; never a fake run id. ``None`` only on list/compare
+    # responses that deliberately skip the lookup (POST and single GET populate it).
+    mlflow: dict | None = None
 
 
 class RunPage(BaseModel):
@@ -159,6 +163,7 @@ def record_run(
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> RunOut:
     require_writable_project(db, user, project_id)
     project = db.get_one(Project, project_id, with_for_update=True, populate_existing=True)
@@ -189,6 +194,10 @@ def record_run(
     notifications.experiment_outcome(db, run=row, project=project, actor_id=user.id)
     result = _output(db, row)
     db.commit()
+    # Log after the database commit so a tracking failure never loses the recorded run.
+    result.mlflow = mlflow_tracking.log_experiment_run(
+        settings, project_id=project_id, run_id=row.id, record=row.record
+    )
     response.headers["Cache-Control"] = PRIVATE
     return result
 
@@ -217,6 +226,7 @@ def compare_runs(
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> RunComparison:
     require_project(db, user, project_id)
     if baseline_id == candidate_id:
@@ -231,6 +241,8 @@ def compare_runs(
         raise not_found("experiment run")
     baseline = _output(db, rows[baseline_id])
     candidate = _output(db, rows[candidate_id])
+    baseline.mlflow = mlflow_tracking.experiment_run_state(settings, baseline_id)
+    candidate.mlflow = mlflow_tracking.experiment_run_state(settings, candidate_id)
     changed = [
         field
         for field in ("commit", "seed", "parameters")
@@ -475,13 +487,16 @@ def read_run(
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> RunOut:
     require_project(db, user, project_id)
     row = db.scalar(_scope(project_id).where(ExperimentRun.id == run_id))
     if row is None:
         raise not_found("experiment run")
     response.headers["Cache-Control"] = PRIVATE
-    return _output(db, row)
+    out = _output(db, row)
+    out.mlflow = mlflow_tracking.experiment_run_state(settings, row.id)
+    return out
 
 
 @router.get("/{run_id}/manifest")

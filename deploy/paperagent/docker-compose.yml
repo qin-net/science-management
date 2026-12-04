@@ -1,0 +1,71 @@
+# PaperAgent is an external service, pinned to upstream commit 275ef88.
+#
+# Upstream has NO LICENSE file. Do not commit its source to ResearchOS. Build this stack from
+# a checkout produced by ../../scripts/fetch-paperagent.sh (PAPERAGENT_SRC_DIR, gitignored).
+#
+# OpenSandbox 1.1.1 and the paperagent-research:workspace-v2 execution image are REQUIRED and
+# are not started by this file. Research computation and document export fail without them.
+# This stack does not fit inside the 1130M acceptance window; start it on a host with its own
+# memory limit (see specs/paperagent-integration.md).
+
+name: researchos-paperagent
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PAPERAGENT_DB_NAME:-paperagent}
+      POSTGRES_USER: ${PAPERAGENT_DB_USER:-paperagent}
+      POSTGRES_PASSWORD: ${PAPERAGENT_DB_PASSWORD:?set PAPERAGENT_DB_PASSWORD in .env}
+    volumes:
+      - paperagent-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: ${PAPERAGENT_DB_MEMORY_LIMIT:-512m}
+    cpus: ${PAPERAGENT_DB_CPUS:-1}
+
+  paperagent:
+    build:
+      context: ${PAPERAGENT_SRC_DIR:-../../data/paperagent-src}/backend
+      dockerfile: Dockerfile
+    image: researchos-paperagent:${PAPERAGENT_IMAGE_TAG:-275ef88}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      # Loopback only. ResearchOS reaches this URL; the public internet does not.
+      - "127.0.0.1:${PAPERAGENT_PORT:-8002}:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${PAPERAGENT_DB_USER:-paperagent}:${PAPERAGENT_DB_PASSWORD:?set PAPERAGENT_DB_PASSWORD in .env}@postgres:5432/${PAPERAGENT_DB_NAME:-paperagent}
+      PA_DATA_PATH: /app/pa_data
+      PAPERAGENT_SANDBOX_CONFIG: /app/.sandbox.env
+    volumes:
+      - ./pa_data:/app/pa_data
+      # Upstream reads backend/.env and the private sandbox client config.
+      - ./.env:/app/.env:ro
+      - ./.sandbox.env:/app/.sandbox.env:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    # Independent limits. The upstream default sandbox is 1 vCPU / 768 MiB per project; the
+    # backend, PostgreSQL and OpenSandbox server need additional memory above that.
+    mem_limit: ${PAPERAGENT_MEMORY_LIMIT:-2g}
+    cpus: ${PAPERAGENT_CPUS:-2}
+    stop_grace_period: 30s
+
+volumes:
+  paperagent-db:

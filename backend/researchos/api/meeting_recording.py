@@ -4,9 +4,12 @@ Audio never leaves the deployment: there is no ASR/TTS adapter here (see meeting
 chunks are bounded and kept as bytes in the database, and every response is private/no-store.
 """
 
+import base64
 import hashlib
+import tempfile
 import uuid
 from datetime import UTC
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -14,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
-from researchos import events, meeting_recording, model
+from researchos import events, media, meeting_recording, model
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -39,11 +42,11 @@ from researchos.models import (
     utcnow,
 )
 from researchos.schemas import (
+    AdapterStatusOut,
     AdvisorAskIn,
     AdvisorCitationOut,
     AdvisorTurnOut,
     AdvisorTurnsOut,
-    AdapterStatusOut,
     MinutesDraftIn,
     MinutesFinalizeIn,
     MinutesItemIn,
@@ -58,9 +61,12 @@ from researchos.schemas import (
     SpeakerLabelOut,
     SpeakerRenameIn,
     TranscriptAppendIn,
+    TranscriptionOut,
     TranscriptOut,
     TranscriptSegmentOut,
     TranscriptSpeakerOut,
+    TtsArtifactOut,
+    TtsRequestIn,
 )
 from researchos.security import ROLE_RANK, current_user, require_project
 
@@ -126,7 +132,9 @@ def _user_names(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     return dict(db.execute(select(User.id, User.display_name).where(User.id.in_(ids))).all())
 
 
-def _active_consent(db: Session, meeting_id: uuid.UUID, user_id: uuid.UUID) -> MeetingConsent | None:
+def _active_consent(
+    db: Session, meeting_id: uuid.UUID, user_id: uuid.UUID
+) -> MeetingConsent | None:
     return db.scalar(
         select(MeetingConsent)
         .where(
@@ -160,6 +168,14 @@ def _adapter(status: meeting_recording.ProviderStatus) -> AdapterStatusOut:
         reason=status.reason,
         fallback=status.fallback,
     )
+
+
+def _media_failure(exc: media.MediaUnavailable) -> ApiError:
+    """Map a backend failure without ever turning it into fake text or fake audio."""
+
+    status = 503 if exc.code.endswith("unavailable") else 502
+    details = {"provider": exc.provider, **exc.details}
+    return ApiError(status, exc.code, exc.message, details)
 
 
 def _sessions(db: Session, rows: list[MeetingRecordingSession]) -> list[RecordingSessionOut]:
@@ -454,10 +470,12 @@ def _insert_chunk(
             f"expected chunk {expected} next",
             {"expected_sequence": expected, "next_sequence": expected},
         )
-    if session.chunk_count >= MAX_RECORDING_CHUNKS:
-        raise ApiError(409, "chunk_limit", "this session has reached its chunk limit")
+    # Check the byte ceiling first: it is the more specific failure when both limits are
+    # configured very low, and it keeps the 413/409 contract deterministic.
     if session.total_bytes + len(body) > MAX_RECORDING_SESSION_BYTES:
         raise ApiError(413, "session_too_large", "this session has reached its size limit")
+    if session.chunk_count >= MAX_RECORDING_CHUNKS:
+        raise ApiError(409, "chunk_limit", "this session has reached its chunk limit")
 
     chunk = MeetingRecordingChunk(
         session_id=session.id,
@@ -573,6 +591,8 @@ def _transcript(db: Session, meeting: Meeting, limit: int) -> TranscriptOut:
             .order_by(MeetingTranscriptSegment.speaker_id)
         ).all()
     )
+    # Rows without a speaker (ASR without diarization) are listed as items with
+    # speaker_id=null; they are not turned into a synthetic speaker.
     speakers = [
         TranscriptSpeakerOut(
             speaker_id=speaker_id,
@@ -580,6 +600,7 @@ def _transcript(db: Session, meeting: Meeting, limit: int) -> TranscriptOut:
             segment_count=count,
         )
         for speaker_id, count in counts.items()
+        if speaker_id is not None
     ]
     return TranscriptOut(
         items=[
@@ -590,7 +611,7 @@ def _transcript(db: Session, meeting: Meeting, limit: int) -> TranscriptOut:
                 end_ms=row.end_ms,
                 text=row.text,
                 speaker_id=row.speaker_id,
-                speaker_name=labels.get(row.speaker_id),
+                speaker_name=labels.get(row.speaker_id) if row.speaker_id else None,
                 source=row.source,
                 created_at=row.created_at.astimezone(UTC),
             )
@@ -1236,3 +1257,209 @@ def ask_advisor(
     db.refresh(turn)
     response.headers["Cache-Control"] = PRIVATE
     return _turn_out(turn)
+
+
+def _persist_asr_segments(
+    db: Session,
+    project: Project,
+    meeting: Meeting,
+    session: MeetingRecordingSession,
+    user: User,
+    result: media.TranscriptResult,
+) -> int:
+    segments, diarized = media.normalize_speaker_labels(result.segments)
+    usable = [segment for segment in segments if segment.text.strip()]
+    if not usable:
+        raise ApiError(
+            502, "asr_empty_result", "the ASR backend returned no usable transcript segments"
+        )
+    existing = db.scalar(
+        select(func.count())
+        .select_from(MeetingTranscriptSegment)
+        .where(MeetingTranscriptSegment.meeting_id == meeting.id)
+    ) or 0
+    if existing + len(usable) > MAX_TRANSCRIPT_SEGMENTS:
+        raise ApiError(409, "transcript_limit", "this meeting has reached its transcript limit")
+    last = db.scalar(
+        select(func.coalesce(func.max(MeetingTranscriptSegment.sequence), 0)).where(
+            MeetingTranscriptSegment.meeting_id == meeting.id
+        )
+    ) or 0
+    for offset, segment in enumerate(usable, start=1):
+        text = segment.text.strip()[:2000]
+        start_ms = min(86_400_000, max(0, segment.start_ms))
+        end_ms = min(86_400_000, max(start_ms, segment.end_ms))
+        db.add(
+            MeetingTranscriptSegment(
+                workspace_id=project.workspace_id,
+                project_id=project.id,
+                meeting_id=meeting.id,
+                session_id=session.id,
+                sequence=last + offset,
+                start_ms=start_ms,
+                end_ms=end_ms,
+                text=text,
+                speaker_id=segment.speaker,
+                source="asr",
+                created_by=user.id,
+                created_at=utcnow(),
+            )
+        )
+    return len(usable)
+
+
+@router.post(
+    "/recording/sessions/{session_id}/transcribe", response_model=TranscriptionOut
+)
+def transcribe_session(
+    project_id: uuid.UUID,
+    meeting_id: uuid.UUID,
+    session_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TranscriptionOut:
+    """Run the configured real ASR backend over this session's stored chunks.
+
+    The selected backend is used exactly as configured. When it is disabled or its
+    package/model/service is absent the request returns ``asr_unavailable`` and writes no
+    transcript rows; no placeholder text is ever persisted.
+    """
+
+    _writable(db, user, project_id)
+    # Release the project row lock before a possibly long transcription call.
+    db.rollback()
+    project = db.get(Project, project_id)
+    assert project is not None
+    if project.status != "active":
+        raise ApiError(409, "project_archived", "archived projects are read-only")
+    meeting = _meeting(db, project_id, meeting_id)
+    session = _session(db, project_id, meeting_id, session_id)
+    consent = db.scalar(
+        select(MeetingConsent).where(
+            MeetingConsent.id == session.consent_id,
+            MeetingConsent.revoked_at.is_(None),
+        )
+    )
+    if consent is None:
+        raise ApiError(409, "consent_revoked", "consent has been revoked; transcription is blocked")
+
+    chunks = list(
+        db.scalars(
+            select(MeetingRecordingChunk)
+            .where(MeetingRecordingChunk.session_id == session.id)
+            .order_by(MeetingRecordingChunk.sequence)
+        )
+    )
+    if not chunks:
+        raise ApiError(422, "no_audio", "this session has no audio chunks to transcribe")
+    total = sum(chunk.size_bytes for chunk in chunks)
+    if total > settings.media_asr_max_audio_bytes:
+        raise ApiError(
+            413,
+            "audio_too_large",
+            "the session audio exceeds the configured transcription limit",
+            {"bytes": total, "limit": settings.media_asr_max_audio_bytes},
+        )
+
+    backend = media.build_asr_backend(settings)
+    status = backend.status()
+    if not status.available:
+        raise ApiError(
+            503,
+            "asr_unavailable",
+            status.reason or "the configured ASR backend is unavailable",
+            {"provider": status.provider},
+        )
+
+    content_type = chunks[0].content_type
+    with tempfile.TemporaryDirectory(prefix="researchos-asr-") as tmp:
+        audio_path = Path(tmp) / f"session-{session.id}{media.audio_suffix(content_type)}"
+        with audio_path.open("wb") as handle:
+            for chunk in chunks:
+                handle.write(chunk.content)
+        try:
+            result = backend.transcribe(audio_path)
+        except media.MediaUnavailable as exc:
+            raise _media_failure(exc) from None
+
+    persisted = _persist_asr_segments(db, project, meeting, session, user, result)
+    db.commit()
+    response.headers["Cache-Control"] = PRIVATE
+    return TranscriptionOut(
+        provider=result.provider,
+        model=result.model,
+        language=result.language,
+        diarized=bool(result.diarized),
+        persisted=persisted,
+        transcript=_transcript(db, meeting, TRANSCRIPT_READ_LIMIT),
+    )
+
+
+@router.post("/advisor/turns/{turn_id}/tts", response_model=TtsArtifactOut)
+def synthesize_advisor_turn(
+    project_id: uuid.UUID,
+    meeting_id: uuid.UUID,
+    turn_id: uuid.UUID,
+    payload: TtsRequestIn,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TtsArtifactOut:
+    """Synthesize an already-saved advisor answer with the configured CosyVoice server.
+
+    Returns the real WAV bytes as base64 plus artifact metadata. A disabled backend or a
+    non-audio/invalid response is an explicit error, never a fake success.
+    """
+
+    _writable(db, user, project_id)
+    db.rollback()
+    _meeting(db, project_id, meeting_id)
+    turn = db.scalar(
+        select(MeetingAdvisorTurn).where(
+            MeetingAdvisorTurn.id == turn_id,
+            MeetingAdvisorTurn.meeting_id == meeting_id,
+        )
+    )
+    if turn is None:
+        raise not_found("advisor turn")
+    text = turn.answer.strip()
+    if not text:
+        raise ApiError(422, "no_answer", "this advisor turn has no answer to synthesize")
+    if len(text) > settings.media_tts_max_text_chars:
+        raise ApiError(
+            422,
+            "text_too_long",
+            "the answer exceeds the configured TTS text limit",
+            {"characters": len(text), "limit": settings.media_tts_max_text_chars},
+        )
+
+    backend = media.build_tts_backend(settings)
+    status = backend.status()
+    if not status.available:
+        raise ApiError(
+            503,
+            "tts_unavailable",
+            status.reason or "the configured TTS backend is unavailable",
+            {"provider": status.provider, "fallback": status.fallback},
+        )
+    try:
+        audio = backend.synthesize(text, voice=payload.voice, speed=payload.speed)
+    except media.MediaUnavailable as exc:
+        raise _media_failure(exc) from None
+    if not audio.data:
+        raise ApiError(502, "tts_empty_audio", "the TTS backend returned no audio")
+
+    response.headers["Cache-Control"] = PRIVATE
+    return TtsArtifactOut(
+        turn_id=turn.id,
+        provider=audio.provider,
+        content_type=audio.content_type,
+        size_bytes=len(audio.data),
+        sha256=hashlib.sha256(audio.data).hexdigest(),
+        voice=audio.voice,
+        speed=audio.speed,
+        audio_base64=base64.b64encode(audio.data).decode("ascii"),
+    )

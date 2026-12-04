@@ -34,6 +34,20 @@ class Settings(BaseSettings):
     allow_registration: bool = True
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    # OpenID Connect SSO (AUDIT-11). Disabled by default, so password login and every
+    # current deployment path are unchanged unless an operator opts in.
+    oidc_enabled: bool = False
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr = SecretStr("")
+    oidc_redirect_uri: str = ""
+    oidc_scopes: str = "openid profile email"
+    oidc_state_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+    oidc_http_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Relative by design: an absolute value would turn a successful login into an open
+    # redirect if the setting were ever populated from an untrusted source.
+    oidc_post_login_redirect: str = "/"
+
     pandoc_binary: str = "pandoc"
     manuscript_xelatex_binary: str = "xelatex"
     # WRITE-03 compile seam. This slice never executes a local TeX binary and has no
@@ -55,6 +69,15 @@ class Settings(BaseSettings):
     worker_lease_seconds: int = Field(default=60, ge=5)
     worker_stale_seconds: int = Field(default=30, ge=5)
 
+    # Optional Redis coordination (specs/redis-coordination.md). Empty disables it entirely;
+    # PostgreSQL remains the source of truth for jobs, leases and notification delivery.
+    redis_url: str = ""
+    redis_prefix: str = "researchos"
+    redis_lock_ttl_seconds: int = Field(default=60, ge=1)
+    redis_rate_limit_requests: int = Field(default=120, gt=0)
+    redis_rate_limit_window_seconds: float = Field(default=60.0, gt=0)
+    redis_cache_ttl_seconds: int = Field(default=60, ge=1)
+
     # Notification outbox (AUDIT-08). Email is optional and is never sent unless SMTP is
     # configured; tests inject a fake adapter instead.
     notification_batch_size: int = Field(default=50, ge=1, le=500)
@@ -69,6 +92,20 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
     smtp_from: str = ""
     smtp_starttls: bool = True
+
+    # Dataset/artifact versioning with DVC (specs/dvc-versioning.md). Disabled by default so a
+    # deployment without the optional extra keeps the existing database-backed behavior. The
+    # repository lives on local disk and needs no remote (and no git server) in local mode.
+    dvc_enabled: bool = False
+    dvc_repo_dir: Path = REPO_ROOT / "data" / "dvc"
+
+    # Durable notification workflow with Temporal (specs/temporal-workflows.md). The workflow is
+    # used only when both the switch is on and a host is set; otherwise the in-process bounded
+    # loop remains the fallback. Never default to a cloud endpoint.
+    temporal_enabled: bool = False
+    temporal_host: str = ""
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "researchos-notifications"
 
     # Literature search (specs/002). Base URLs exist so tests and e2e can point at a local
     # upstream; production keeps the defaults.
@@ -102,6 +139,22 @@ class Settings(BaseSettings):
     private_embedding_model_dir: str = ""
     paperqa_enabled: bool = False
 
+    # Optional LightRAG retrieval backend over parsed paper blocks (specs/lightrag-retrieval).
+    # Disabled by default; when enabled without an index the existing pgvector path is used.
+    lightrag_enabled: bool = False
+    lightrag_working_dir: str = str(REPO_ROOT / "data" / "lightrag")
+    lightrag_mode: Literal["local", "global", "hybrid", "naive", "mix", "bypass"] = "naive"
+    lightrag_top_k: int = Field(default=20, ge=1, le=100)
+    lightrag_chunk_top_k: int = Field(default=20, ge=1, le=100)
+
+    # Optional Graphiti temporal knowledge graph (specs/graphiti-temporal-graph). An empty
+    # URI means the adapter reports itself unavailable instead of inventing graph results.
+    graphiti_enabled: bool = False
+    graphiti_neo4j_uri: str = ""
+    graphiti_neo4j_user: str = "neo4j"
+    graphiti_neo4j_password: SecretStr = SecretStr("")
+    graphiti_embedding_dim: int = Field(default=384, ge=1, le=4096)
+
     # Notebook execution seam (specs/lab-notebook-runner.md). The runner bridge fronts
     # JupyterHub or a container runner. An empty URL means execution is explicitly
     # unavailable; JupyterHub's own login URL is not an execution contract.
@@ -110,6 +163,23 @@ class Settings(BaseSettings):
     notebook_runner_name: str = "container-runner"
     notebook_runner_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
     jupyterhub_url: str = ""
+    # Direct JupyterHub/Jupyter Server backend (specs/jupyterhub-runner.md). ``bridge`` keeps
+    # the historical generic bridge; ``jupyterhub`` talks to the real REST APIs. Credentials
+    # are only read from the environment and never logged or returned.
+    notebook_runner_backend: Literal["bridge", "jupyterhub"] = "bridge"
+    jupyterhub_api_url: str = ""  # e.g. http://127.0.0.1:8000/hub/api
+    jupyterhub_public_url: str = ""  # optional; resolved from the API URL when empty
+    jupyterhub_token: SecretStr = SecretStr("")
+    jupyterhub_username: str = "researchos-runner"
+    jupyter_server_url: str = ""  # direct server base URL; skips the Hub spawn endpoint
+    jupyter_server_token: SecretStr = SecretStr("")
+    jupyter_kernel_name: str = "python3"
+    jupyter_notebook_dir: str = "researchos"
+    jupyter_http_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    jupyter_spawn_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    jupyter_spawn_poll_seconds: float = Field(default=1.0, ge=0.05, le=10)
+    jupyter_execution_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    jupyter_max_output_chars: int = Field(default=20_000, gt=0, le=100_000)
 
     # Browser Worker (specs/browser-worker.md). Playwright is imported lazily; if it is not
     # installed the tool answers 503 instead of pretending a page was read.
@@ -129,12 +199,82 @@ class Settings(BaseSettings):
     code_test_runner_token: SecretStr = SecretStr("")
     code_test_runner_name: str = "test-runner"
 
+    # Presenton self-hosted API (specs/presenton-integration.md). Empty URL disables the
+    # integration explicitly; the documented paths can be overridden per deployment version.
+    presenton_base_url: str = ""
+    presenton_api_key: SecretStr = SecretStr("")
+    presenton_generate_path: str = "/api/v1/presentation/generate"
+    presenton_status_path: str = "/api/v1/presentation/{presentation_id}"
+    presenton_download_path: str = "/api/v1/presentation/{presentation_id}/download"
+    presenton_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    presenton_poll_seconds: float = Field(default=2.0, ge=0.05, le=30)
+    presenton_max_wait_seconds: float = Field(default=180.0, gt=0, le=900)
+    presenton_max_retries: int = Field(default=3, ge=0, le=10)
+    presenton_max_download_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
+    presenton_default_slides: int = Field(default=8, ge=1, le=40)
+    presenton_language: str = "Chinese"
+    presenton_template: str = "general"
+
+    # RAGFlow knowledge backend (specs/ragflow-retrieval.md). Disabled unless the flag and
+    # both URL/key are set. Paths are configurable because upstream versions differ.
+    ragflow_enabled: bool = False
+    ragflow_base_url: str = ""
+    ragflow_api_key: SecretStr = SecretStr("")
+    ragflow_dataset_prefix: str = "researchos"
+    ragflow_create_dataset_path: str = "/api/v1/datasets"
+    ragflow_list_datasets_path: str = "/api/v1/datasets"
+    ragflow_upload_document_path: str = "/api/v1/datasets/{dataset_id}/documents"
+    ragflow_parse_documents_path: str = "/api/v1/datasets/{dataset_id}/chunks"
+    ragflow_list_documents_path: str = "/api/v1/datasets/{dataset_id}/documents"
+    ragflow_retrieval_path: str = "/api/v1/retrieval"
+    ragflow_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    ragflow_parse_wait_seconds: float = Field(default=0.0, ge=0, le=600)
+    ragflow_parse_poll_seconds: float = Field(default=1.0, ge=0.05, le=10)
+    ragflow_top_k: int = Field(default=8, ge=1, le=64)
+    ragflow_similarity_threshold: float = Field(default=0.2, ge=0, le=1)
+    ragflow_vector_similarity_weight: float = Field(default=0.3, ge=0, le=1)
+    ragflow_max_documents_per_sync: int = Field(default=2000, ge=1, le=20_000)
+
     # Agent evaluation trace-export seam (specs/agent-evaluation.md). The adapter name is
     # recorded in the report, but this slice never uploads traces. An empty adapter or URL
     # means the report explicitly states unavailable.
     agent_eval_trace_adapter: str = ""
     agent_eval_trace_url: str = ""
     agent_eval_trace_token: SecretStr = SecretStr("")
+
+    # Optional MLflow tracking (specs/mlflow-tracking.md). Disabled by default so core
+    # evaluation and experiment APIs keep working without the extra; enable it and point at
+    # a local file store or an HTTP tracking server. The SDK is imported lazily.
+    mlflow_enabled: bool = False
+    mlflow_tracking_uri: str = (REPO_ROOT / "data" / "mlflow").resolve().as_uri()
+    mlflow_experiment_name: str = "researchos"
+    # PaperAgent autonomous-research service (specs/paperagent-integration.md). It is an
+    # external, separately deployed service pinned to an upstream commit. Empty base URL or
+    # missing credentials means the feature is explicitly unavailable; nothing is faked.
+    paperagent_base_url: str = ""
+    paperagent_email: str = ""
+    paperagent_password: SecretStr = SecretStr("")
+    paperagent_token: SecretStr = SecretStr("")
+    paperagent_username: str = "ResearchOS"
+    paperagent_auto_register: bool = False
+    paperagent_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    paperagent_message_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    paperagent_poll_interval_seconds: float = Field(default=1.0, ge=0, le=30)
+    paperagent_poll_max_attempts: int = Field(default=5, ge=1, le=120)
+    paperagent_attachment_max_bytes: int = Field(
+        default=10 * 1024 * 1024, gt=0, le=50 * 1024 * 1024
+    )
+    paperagent_attachments_max_total_bytes: int = Field(
+        default=25 * 1024 * 1024, gt=0, le=100 * 1024 * 1024
+    )
+    paperagent_attachments_max_files: int = Field(default=10, ge=1, le=20)
+    paperagent_output_max_bytes: int = Field(
+        default=20 * 1024 * 1024, gt=0, le=100 * 1024 * 1024
+    )
+    paperagent_output_max_files: int = Field(default=50, ge=1, le=200)
+    paperagent_import_max_total_bytes: int = Field(
+        default=100 * 1024 * 1024, gt=0, le=500 * 1024 * 1024
+    )
 
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.
@@ -146,6 +286,44 @@ class Settings(BaseSettings):
     model_context_chars: int = Field(default=120_000, gt=0)
     model_user_per_minute: int = Field(default=5, gt=0)
     model_user_per_day: int = Field(default=50, gt=0)
+
+    # Meeting media pipeline (specs/media-asr-tts.md). Every backend is disabled until it is
+    # explicitly selected, so the default deployment never sends audio or text off-process.
+    media_asr_backend: Literal["local", "funasr", "disabled"] = "disabled"
+    media_tts_backend: Literal["cosyvoice", "disabled"] = "disabled"
+
+    # Local WhisperX (which uses faster-whisper as its speech engine). `model_dir` takes
+    # precedence over `model_name`; a name may only download weights when explicitly allowed.
+    media_whisperx_model_dir: str = ""
+    media_whisperx_model_name: str = "small"
+    media_whisperx_language: str = ""
+    media_whisperx_device: str = "cpu"
+    media_whisperx_compute_type: str = "int8"
+    media_whisperx_allow_download: bool = False
+    media_whisperx_batch_size: int = Field(default=8, ge=1, le=64)
+    # Diarization is only used with a real pyannote model and token; otherwise speakers stay null.
+    media_whisperx_diarization: bool = False
+    media_whisperx_hf_token: SecretStr = SecretStr("")
+    media_asr_max_audio_bytes: int = Field(default=64 * 1024 * 1024, gt=0)
+
+    # FunASR HTTP adapter. Empty base URL means unavailable; the adapter never calls out.
+    media_funasr_base_url: str = ""
+    media_funasr_path: str = "/api/v1/asr"
+    media_funasr_model: str = ""
+    media_funasr_token: SecretStr = SecretStr("")
+    media_funasr_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    media_funasr_max_response_bytes: int = Field(default=8 * 1024 * 1024, gt=0)
+    media_funasr_segment_time_unit: Literal["seconds", "milliseconds"] = "seconds"
+
+    # CosyVoice HTTP adapter. The stock CosyVoice FastAPI server uses /inference_sft with
+    # form fields (tts_text, spk_id). Empty base URL means unavailable.
+    media_cosyvoice_base_url: str = ""
+    media_cosyvoice_path: str = "/inference_sft"
+    media_cosyvoice_voice: str = ""
+    media_cosyvoice_speed: float = Field(default=1.0, gt=0.1, le=3.0)
+    media_cosyvoice_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    media_cosyvoice_max_response_bytes: int = Field(default=8 * 1024 * 1024, gt=0)
+    media_tts_max_text_chars: int = Field(default=4000, ge=1, le=20_000)
 
     log_level: str = "INFO"
 

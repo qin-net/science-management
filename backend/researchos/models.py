@@ -506,7 +506,9 @@ class Meeting(Base):
 class MeetingOccurrence(Base):
     __tablename__ = "meeting_occurrences"
     __table_args__ = (
-        CheckConstraint("state IN ('scheduled', 'cancelled', 'replaced')", name="ck_occurrence_state"),
+        CheckConstraint(
+            "state IN ('scheduled', 'cancelled', 'replaced')", name="ck_occurrence_state"
+        ),
         Index(
             "ix_meeting_occurrences_active_start", "meeting_id", "starts_at",
             unique=True, postgresql_where=text("state = 'scheduled'"),
@@ -816,7 +818,7 @@ class ModelCall(Base):
     __table_args__ = (
         CheckConstraint(
             "kind in ('ask','summary','translate','motivation','task_draft','search_plan',"
-            "'memory')",
+            "'memory','meeting','meeting_advisor')",
             name="ck_model_call_kind",
         ),
         CheckConstraint("status in ('started','succeeded','failed')", name="ck_model_call_status"),
@@ -1238,6 +1240,9 @@ class ExperimentInputVersion(Base):
     version: Mapped[str] = mapped_column(String(100))
     source: Mapped[str] = mapped_column(Text)
     sha256: Mapped[str | None] = mapped_column(String(64))
+    # DVC pointer/hash for an exported dataset version (specs/dvc-versioning.md). Null when
+    # the row was registered without DVC.
+    dvc_metadata: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class ExperimentArtifact(Base):
@@ -1255,6 +1260,8 @@ class ExperimentArtifact(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
     content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    # DVC pointer/hash after the attachment is exported to the local DVC repo.
+    dvc_metadata: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class ExperimentProtocol(Base):
@@ -1412,7 +1419,8 @@ class MeetingTranscriptSegment(Base):
             "char_length(text) between 1 and 2000", name="ck_meeting_transcript_text"
         ),
         CheckConstraint(
-            "source IN ('browser_speech', 'manual')", name="ck_meeting_transcript_source"
+            "source IN ('browser_speech', 'manual', 'asr')",
+            name="ck_meeting_transcript_source",
         ),
         Index("ix_meeting_transcript_meeting_start", "meeting_id", "start_ms", "id"),
     )
@@ -1430,7 +1438,9 @@ class MeetingTranscriptSegment(Base):
     start_ms: Mapped[int] = mapped_column(Integer)
     end_ms: Mapped[int] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text)
-    speaker_id: Mapped[str] = mapped_column(String(20))
+    # Null when a real ASR backend returned no diarization. Manual/browser sources still
+    # always carry an anonymous speaker id.
+    speaker_id: Mapped[str | None] = mapped_column(String(20))
     source: Mapped[str] = mapped_column(String(20))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()
@@ -3244,6 +3254,8 @@ class AgentEvalDatasetRevision(Base):
     case_count: Mapped[int] = mapped_column(Integer)
     input_sha256: Mapped[str] = mapped_column(String(64))
     note: Mapped[str | None] = mapped_column(String(500))
+    # DVC pointer/hash when this frozen revision was exported (specs/dvc-versioning.md).
+    dvc_metadata: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = timestamp()
 
 
@@ -3386,3 +3398,240 @@ class AgentEvalResult(Base):
     payload_sha256: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = timestamp()
     updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class ExternalIdentity(Base):
+    """A verified external subject linked to one local user (Keycloak/OIDC).
+
+    ``provider`` is the issuer URL, so switching realms cannot silently inherit another
+    realm's subject namespace. The unique pair makes repeated logins idempotent.
+    """
+
+    __tablename__ = "external_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_external_identity_provider_subject"),
+        CheckConstraint(
+            "char_length(provider) between 1 and 255", name="ck_external_identity_provider"
+        ),
+        CheckConstraint(
+            "char_length(subject) between 1 and 255", name="ck_external_identity_subject"
+        ),
+        Index("ix_external_identities_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE")
+    )
+    provider: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class OidcLoginState(Base):
+    """Server-side one-time state/nonce/PKCE transaction for one authorization redirect.
+
+    Keeping this in PostgreSQL rather than a signed cookie makes the state single-use across
+    worker processes: the callback atomically marks it consumed before exchanging the code.
+    """
+
+    __tablename__ = "oidc_login_states"
+    __table_args__ = (
+        CheckConstraint("char_length(state_hash) = 64", name="ck_oidc_state_hash"),
+        CheckConstraint("char_length(nonce) between 1 and 128", name="ck_oidc_state_nonce"),
+        CheckConstraint(
+            "char_length(code_verifier) between 43 and 128", name="ck_oidc_state_verifier"
+        ),
+        CheckConstraint(
+            "char_length(redirect_uri) between 1 and 500", name="ck_oidc_state_redirect"
+        ),
+        Index("ix_oidc_login_states_expires", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    nonce: Mapped[str] = mapped_column(String(128))
+    code_verifier: Mapped[str] = mapped_column(String(128))
+    redirect_uri: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = timestamp()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+class GeneratedPresentation(Base):
+    """A PPTX generated by Presenton and stored privately, like a delivery attachment."""
+
+    __tablename__ = "generated_presentations"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(provider) between 1 and 32", name="ck_generated_presentation_provider"
+        ),
+        CheckConstraint(
+            "char_length(template) between 1 and 64", name="ck_generated_presentation_template"
+        ),
+        CheckConstraint(
+            "char_length(language) between 1 and 64", name="ck_generated_presentation_language"
+        ),
+        CheckConstraint(
+            "size_bytes between 1 and 52428800", name="ck_generated_presentation_size"
+        ),
+        CheckConstraint(
+            "slide_count between 1 and 60", name="ck_generated_presentation_slides"
+        ),
+        CheckConstraint("char_length(source_sha256) = 64", name="ck_generated_presentation_source"),
+        CheckConstraint("char_length(sha256) = 64", name="ck_generated_presentation_sha"),
+        Index(
+            "ix_generated_presentations_project_created",
+            "project_id",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    provider: Mapped[str] = mapped_column(String(32), default="presenton")
+    title: Mapped[str] = mapped_column(String(300), default="")
+    template: Mapped[str] = mapped_column(String(64))
+    language: Mapped[str] = mapped_column(String(64))
+    source_sha256: Mapped[str] = mapped_column(String(64))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    slide_count: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = timestamp()
+
+
+class RagflowDocument(Base):
+    """Map one RAGFlow document back to its immutable paper block."""
+
+    __tablename__ = "ragflow_documents"
+    __table_args__ = (
+        UniqueConstraint("project_id", "block_id", name="uq_ragflow_document_block"),
+        CheckConstraint("status in ('parsed','failed')", name="ck_ragflow_document_status"),
+        CheckConstraint(
+            "char_length(content_sha256) = 64", name="ck_ragflow_document_sha"
+        ),
+        Index("ix_ragflow_documents_project", "project_id", "created_at", "id"),
+        Index("ix_ragflow_documents_document", "document_id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    paper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("papers.id", ondelete="CASCADE")
+    )
+    paper_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paper_versions.id", ondelete="CASCADE")
+    )
+    parse_job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id"))
+    block_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paper_blocks.id", ondelete="CASCADE")
+    )
+    dataset_id: Mapped[str] = mapped_column(String(64))
+    document_id: Mapped[str] = mapped_column(String(64))
+    document_name: Mapped[str] = mapped_column(String(255))
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    page_no: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="parsed")
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+class PaperAgentRun(Base):
+    """One external PaperAgent work bound to a project (specs/paperagent-integration.md).
+
+    The row is append-oriented: status and last-seen values change, but the question,
+    attachment hashes, external work id and upstream commit are provenance and are never
+    rewritten by a later run. No paper text is stored here; only real output imports are.
+    """
+
+    __tablename__ = "paperagent_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('starting','created','running','paused','completed','failed',"
+            "'unavailable')",
+            name="ck_paperagent_run_status",
+        ),
+        CheckConstraint("char_length(title) between 1 and 200", name="ck_paperagent_run_title"),
+        CheckConstraint(
+            "char_length(question) between 1 and 20000", name="ck_paperagent_run_question"
+        ),
+        CheckConstraint(
+            "external_work_id is null or char_length(external_work_id) between 1 and 128",
+            name="ck_paperagent_run_work_id",
+        ),
+        CheckConstraint(
+            "char_length(upstream_commit) = 40", name="ck_paperagent_run_commit"
+        ),
+        CheckConstraint(
+            "error_code is null or char_length(error_code) <= 64",
+            name="ck_paperagent_run_error_code",
+        ),
+        CheckConstraint(
+            "error_message is null or char_length(error_message) <= 500",
+            name="ck_paperagent_run_error_message",
+        ),
+        Index("ix_paperagent_runs_project_created", "project_id", "created_at", "id"),
+        Index("ix_paperagent_runs_project_status", "project_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    external_work_id: Mapped[str | None] = mapped_column(String(128))
+    title: Mapped[str] = mapped_column(String(200))
+    question: Mapped[str] = mapped_column(Text)
+    manuscript_question_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("research_questions.id")
+    )
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id"))
+    status: Mapped[str] = mapped_column(String(16), default="starting")
+    upstream_commit: Mapped[str] = mapped_column(String(64))
+    # Filename, SHA-256 and byte size only. Attachment bytes are sent to the external work
+    # and are not duplicated in ResearchOS storage.
+    attachments: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = timestamp()
+    updated_at: Mapped[datetime] = timestamp(onupdate=utcnow)
+
+
+class PaperAgentOutput(Base):
+    """A bounded, verified copy of a real file returned by PaperAgent.
+
+    Imports are additive: an existing ``(run_id, path)`` row is never overwritten. The stored
+    SHA-256 is computed from the bytes received from the external service, not from a
+    caller-supplied value.
+    """
+
+    __tablename__ = "paperagent_outputs"
+    __table_args__ = (
+        UniqueConstraint("run_id", "path", name="uq_paperagent_output_path"),
+        CheckConstraint("kind in ('file','paper')", name="ck_paperagent_output_kind"),
+        CheckConstraint(
+            "char_length(filename) between 1 and 255", name="ck_paperagent_output_filename"
+        ),
+        CheckConstraint(
+            "char_length(path) between 1 and 500", name="ck_paperagent_output_path_length"
+        ),
+        CheckConstraint("char_length(sha256) = 64", name="ck_paperagent_output_sha"),
+        CheckConstraint(
+            "size_bytes between 0 and 104857600", name="ck_paperagent_output_size"
+        ),
+        Index("ix_paperagent_outputs_run_created", "run_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paperagent_runs.id", ondelete="CASCADE")
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
+    imported_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    filename: Mapped[str] = mapped_column(String(255))
+    path: Mapped[str] = mapped_column(String(500))
+    kind: Mapped[str] = mapped_column(String(16), default="file")
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    source_modified_at: Mapped[float | None] = mapped_column(Float)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = timestamp()

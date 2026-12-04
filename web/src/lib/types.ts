@@ -4031,3 +4031,91 @@ export type AgentEvalCompare = {
   comparable_quality_metrics: number;
   trace_export: AgentEvalTraceExport;
 };
+
+// --- PaperAgent external autonomous research (specs/paperagent-integration.md) -------------
+
+export type PaperAgentStatus = {
+  configured: boolean;
+  enabled: boolean;
+  credentials_configured: boolean;
+  base_url_configured: boolean;
+  upstream_commit: string;
+  message: string;
+};
+
+export type PaperAgentAttachment = {
+  filename: string;
+  sha256: string;
+  size_bytes: number;
+};
+
+export type PaperAgentRunStatus =
+  | "starting"
+  | "created"
+  | "running"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "unavailable";
+
+export type PaperAgentRun = {
+  id: string;
+  project_id: string;
+  external_work_id: string | null;
+  title: string;
+  question: string;
+  manuscript_question_id: string | null;
+  task_id: string | null;
+  status: PaperAgentRunStatus;
+  upstream_commit: string;
+  attachments: PaperAgentAttachment[];
+  last_seen_at: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+  reachable: boolean | null;
+  task: Record<string, unknown> | null;
+  research: Record<string, unknown> | null;
+};
+
+export type PaperAgentRunPage = {
+  items: PaperAgentRun[];
+  total: number;
+};
+
+export type PaperAgentFile = {
+  path: string;
+  name: string;
+  size_bytes: number;
+  modified: number | null;
+  category: string;
+  imported: boolean;
+  sha256: string | null;
+};
+
+export type PaperAgentOutput = {
+  id: string;
+  filename: string;
+  path: string;
+  kind: "file" | "paper";
+  sha256: string;
+  size_bytes: number;
+  source_modified_at: number | null;
+  created_at: string;
+};
+
+export type PaperAgentOutputs = {
+  run_id: string;
+  upstream_available: boolean;
+  error_code: string | null;
+  error_message: string | null;
+  files: PaperAgentFile[];
+  imported: PaperAgentOutput[];
+};
+
+export type PaperAgentImportResult = {
+  run_id: string;
+  imported: PaperAgentOutput[];
+  skipped_existing: number;
+};

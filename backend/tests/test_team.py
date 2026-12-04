@@ -552,7 +552,11 @@ def test_t5_2_window_boundaries_follow_the_display_timezone(owner: Account):
         inside_shanghai,
     }
     utc = report(owner, start=DAY.isoformat(), end=DAY.isoformat(), timezone="UTC").json()
-    assert {item["event_id"] for item in utc["items"]} == {start_utc, inside_shanghai}
+    assert {item["event_id"] for item in utc["items"]} == {
+        start_utc,
+        inside_shanghai,
+        end_shanghai,
+    }
     assert before_shanghai not in {item["event_id"] for item in shanghai["items"]}
     assert end_shanghai not in {item["event_id"] for item in shanghai["items"]}
 

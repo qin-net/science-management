@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from researchos import redis_cache
 from researchos.models import (
     NOTIFICATION_EVENT_TYPES,
     ExperimentRun,
@@ -38,6 +39,7 @@ MAX_BODY = 1000
 MAX_KEY = 220
 SUPPRESSED_TITLE = ""
 SUPPRESSED_BODY = ""
+PREFERENCE_CACHE = "notification-preferences"
 
 _PREFERENCE_DEFAULTS = {
     "inapp_enabled": True,
@@ -70,25 +72,55 @@ def clip(value: str, limit: int) -> str:
     return value if len(value) <= limit else value[: limit - 1] + "…"
 
 
-def preference_values(db: Session, user_id: uuid.UUID) -> dict:
+def _cacheable(values: dict) -> dict:
+    updated_at = values.get("updated_at")
+    return {**values, "updated_at": updated_at.isoformat() if updated_at else None}
+
+
+def _restore(values: dict) -> dict:
+    updated_at = values.get("updated_at")
+    if isinstance(updated_at, str):
+        values = {**values, "updated_at": datetime.fromisoformat(updated_at)}
+    return values
+
+
+def invalidate_preferences(user_id: uuid.UUID) -> None:
+    """Remove the cached preference view after a successful write."""
+    redis_cache.delete(PREFERENCE_CACHE, str(user_id))
+
+
+def preference_values(db: Session, user_id: uuid.UUID, *, cached: bool = False) -> dict:
+    """Read preferences. ``cached`` is only for the user-facing GET path.
+
+    Delivery always reads the database so a queued notification cannot act on preferences
+    that were changed after it was written.
+    """
+    if cached:
+        stored = redis_cache.get_json(PREFERENCE_CACHE, str(user_id))
+        if stored is not None:
+            return _restore(stored)
     row = db.get(NotificationPreference, user_id)
     if row is None:
-        return dict(
+        values = dict(
             _PREFERENCE_DEFAULTS,
             event_opt_outs=[],
             unsubscribed=False,
             updated_at=None,
         )
-    return {
-        "inapp_enabled": row.inapp_enabled,
-        "email_enabled": row.email_enabled,
-        "quiet_start_minute": row.quiet_start_minute,
-        "quiet_end_minute": row.quiet_end_minute,
-        "timezone": row.timezone,
-        "event_opt_outs": list(row.event_opt_outs or []),
-        "unsubscribed": row.unsubscribed_at is not None,
-        "updated_at": row.updated_at,
-    }
+    else:
+        values = {
+            "inapp_enabled": row.inapp_enabled,
+            "email_enabled": row.email_enabled,
+            "quiet_start_minute": row.quiet_start_minute,
+            "quiet_end_minute": row.quiet_end_minute,
+            "timezone": row.timezone,
+            "event_opt_outs": list(row.event_opt_outs or []),
+            "unsubscribed": row.unsubscribed_at is not None,
+            "updated_at": row.updated_at,
+        }
+    if cached:
+        redis_cache.set_json(PREFERENCE_CACHE, str(user_id), _cacheable(values))
+    return values
 
 
 def save_preferences(db: Session, user_id: uuid.UUID, values: dict) -> NotificationPreference:

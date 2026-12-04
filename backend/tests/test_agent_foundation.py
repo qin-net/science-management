@@ -61,7 +61,7 @@ def test_run_artifacts_are_immutable_scoped_and_durably_readable(owner, outsider
             create_run(db, owner, another, task_id=task_id)
         with pytest.raises(ApiError, match="step budget"):
             create_run(db, owner, pid, step_budget=0)
-        with pytest.raises(ApiError, match="member role"):
+        with pytest.raises(ApiError, match="run capability"):
             create_run(db, viewer, pid)
         user, run = create_run(db, owner, pid, task_id=task_id)
         _, sibling = create_run(db, owner, pid)

@@ -7,7 +7,7 @@ import uuid
 from fastapi import Depends, FastAPI
 from starlette.datastructures import MutableHeaders
 
-from researchos import __version__
+from researchos import __version__, redis_client
 from researchos.api import (
     agent_evaluation,
     agent_executions,
@@ -18,14 +18,15 @@ from researchos.api import (
     brain_graph,
     browser,
     capability,
-    conflicts,
-    copilot,
     code_test,
     code_workspace,
+    conflicts,
+    copilot,
     daily_reports,
     debate,
     delivery_archives,
     digital_twin,
+    dvc,
     experiment_artifacts,
     experiment_consistency,
     experiment_data,
@@ -38,13 +39,15 @@ from researchos.api import (
     formula,
     formula_detect,
     glossary,
+    graphiti,
     health,
     idea_galaxy,
-    limitations,
     lab,
-    lab_notebook,
     lab_automl,
     lab_flows,
+    lab_notebook,
+    lightrag,
+    limitations,
     literature,
     literature_comparison,
     literature_matrix,
@@ -52,27 +55,30 @@ from researchos.api import (
     manuscripts,
     matrix_dimensions,
     meeting_intelligence,
-    meeting_recording,
     meeting_ppt_import,
-    method_animation,
+    meeting_recording,
     meetings,
     memories,
+    method_animation,
     milestones,
     mock_review,
     motivation,
     multi_round,
     next_steps,
     notes,
-    outcomes,
     notifications,
+    outcomes,
     overview,
     paper_code,
+    paperagent,
     papers,
     planning,
+    presenton,
     project_memory,
     projects,
     quality_report,
     radar,
+    ragflow,
     references,
     reproducibility,
     research_dna,
@@ -140,6 +146,8 @@ class RequestContext:
 
 def create_app() -> FastAPI:
     configure_logging(get_settings().log_level)
+    # Status only; the URL, host and credentials never reach the log.
+    log.info("redis coordination %s", redis_client.health()["status"])
     app = FastAPI(title="ResearchOS", version=__version__)
     app.add_middleware(RequestContext)
     install_error_handlers(app)
@@ -175,12 +183,14 @@ def create_app() -> FastAPI:
         formula,
         formula_detect,
         papers,
+        paperagent,
         references,
         lab,
         lab_automl,
         lab_flows,
         literature,
         literature_comparison,
+        graphiti,
         literature_matrix,
         matrix_dimensions,
         search_plans,
@@ -203,6 +213,7 @@ def create_app() -> FastAPI:
         next_steps,
         research_pulse,
         ask,
+        lightrag,
         survey,
         motivation,
         multi_round,
@@ -223,8 +234,11 @@ def create_app() -> FastAPI:
         time_machine,
         shared_literature,
         lab_notebook,
+        presenton,
+        ragflow,
         write_collab,
         write_submission,
+        dvc,
     ):
         app.include_router(module.router, prefix="/api/v1", dependencies=[Depends(csrf_guard)])
         if module is lab_notebook:

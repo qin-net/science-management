@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from researchos import knowledge, model, paperqa_adapter, summary_cache
+from researchos import knowledge, lightrag_backend, model, paperqa_adapter, summary_cache
 from researchos.api.papers import _load_version
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
@@ -55,6 +56,7 @@ from researchos.security import (
 )
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["ask"])
+log = logging.getLogger(__name__)
 
 MAX_EVIDENCE = 5
 MAX_RETRIEVED = 24
@@ -293,8 +295,19 @@ def collect_sources(
             {"unavailable": [u.model_dump(mode="json") for u in unavailable]},
         )
     limit = settings.model_context_chars
-    if retrieval_query is not None and settings.private_embedding_model_dir:
-        if total + history_chars > limit and history_chars < limit:
+    if retrieval_query is not None and history_chars < limit:
+        if total + history_chars > limit and settings.lightrag_enabled:
+            try:
+                lightrag_hits = lightrag_backend.retrieve(
+                    db, project_id, settings, retrieval_query, MAX_RETRIEVED
+                )
+            except Exception as error:  # noqa: BLE001 - optional backend must not break ask
+                # Optional backend: an unavailable index must not break existing answers.
+                log.warning("lightrag retrieval unavailable (%s)", type(error).__name__)
+                lightrag_hits = []
+            if lightrag_hits:
+                return _lightrag_sources(usable, lightrag_hits, limit - history_chars), unavailable
+        if settings.private_embedding_model_dir and total + history_chars > limit:
             return _retrieved_sources(
                 db, project_id, usable, settings, retrieval_query, limit - history_chars
             ), unavailable
@@ -348,6 +361,38 @@ def _retrieved_sources(
     return [
         Source(n, block, papers[block.paper_version_id], (start, end))
         for n, (block, start, end) in enumerate(chosen, 1)
+    ]
+
+
+def _lightrag_sources(
+    usable: list[tuple[Paper, PaperVersion]],
+    hits: list[lightrag_backend.LightRAGHit],
+    budget: int,
+) -> list[Source]:
+    """Turn LightRAG hits into numbered sources within the model's context budget."""
+    papers = {version.id: paper for paper, version in usable}
+    order = {version.id: index for index, (_, version) in enumerate(usable)}
+    chosen: list[lightrag_backend.LightRAGHit] = []
+    for hit in hits:
+        if hit.version_id not in papers or hit.block.paper_version_id not in order:
+            continue
+        length = hit.end - hit.start
+        if length <= budget:
+            chosen.append(hit)
+            budget -= length
+    if not chosen:
+        raise ApiError(
+            422, "no_retrievable_text", "no retrieved passage fits the question's context budget"
+        )
+    chosen.sort(key=lambda hit: (order[hit.version_id], hit.seq, hit.start))
+    return [
+        Source(
+            number,
+            hit.block,
+            papers[hit.version_id],
+            (hit.start, hit.end),
+        )
+        for number, hit in enumerate(chosen, 1)
     ]
 
 

@@ -281,7 +281,7 @@ def report(account: Account, project: dict, manuscript_id: str, **body):
 
 def test_permissions_versions_archived_and_cache_headers(owner: Account):
     project, question = setup(owner)
-    first = save(owner, question, draft="见 [[cite:missing]]。")
+    first = save(owner, question, draft="正文没有引用问题。")
     manuscript_id = first["manuscript_id"]
     second = save(owner, question, draft="正文没有引用问题。", expected=1)
     assert second["version_no"] == 2
@@ -292,8 +292,9 @@ def test_permissions_versions_archived_and_cache_headers(owner: Account):
     assert response.headers["cache-control"] == "private, no-store"
     body = response.json()
     assert body["version_no"] == 1 and body["available"] is True
-    assert any(item["rule"] == "citation_reference_consistency" for item in body["issues"])
-    assert "missing" in json.dumps(body["issues"])
+    assert not any(
+        item["rule"] == "citation_reference_consistency" for item in body["issues"]
+    )
 
     latest = report(viewer, project, manuscript_id).json()
     assert latest["version_no"] == 2

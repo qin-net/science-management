@@ -1,0 +1,31 @@
+# Optional Presenton self-hosted presentation service (MEET-03/AUDIT-04,
+# specs/presenton-integration.md).
+#
+# Presenton drives an external LLM (OpenAI-compatible or Ollama) and a headless renderer.
+# It needs roughly 1.5-2.5G RSS in addition to the model server, so it cannot run inside the
+# API's 1130M systemd window. Never start it in API/test windows. The service is opt-in via
+# the "presenton" profile.
+#
+#   PRESENTON_LLM_API_KEY=... PRESENTON_API_KEY=... \
+#     docker compose -f docker-compose.presenton.yml --profile presenton up -d
+#   -> set PRESENTON_BASE_URL=http://127.0.0.1:5000 and PRESENTON_API_KEY=<same key>
+#
+# Pin a tested image tag in production; the default tracks the upstream release channel.
+
+services:
+  presenton:
+    profiles: ["presenton"]
+    image: ${PRESENTON_IMAGE:-ghcr.io/presenton/presenton:latest}
+    ports:
+      - "127.0.0.1:5000:80"
+    environment:
+      # Pick one provider; the values here match Presenton's documented environment names.
+      LLM_PROVIDER: ${PRESENTON_LLM_PROVIDER:-openai}
+      OPENAI_API_KEY: ${PRESENTON_LLM_API_KEY:-}
+      OPENAI_MODEL: ${PRESENTON_LLM_MODEL:-gpt-4o-mini}
+      OLLAMA_URL: ${PRESENTON_OLLAMA_URL:-}
+      API_KEY: ${PRESENTON_API_KEY:?set PRESENTON_API_KEY}
+      DISABLE_IMAGE_GENERATION: ${PRESENTON_DISABLE_IMAGES:-true}
+    mem_limit: 1536m
+    cpus: "1.0"
+    restart: unless-stopped

@@ -16,6 +16,7 @@ import { Decisions } from "@/components/Decisions";
 import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
 import { ExperimentMemoryPanel } from "@/components/ExperimentMemory";
 import { ProjectMemoryPanel } from "@/components/ProjectMemory";
+import { PaperAgentPanel } from "@/components/PaperAgentPanel";
 import { LabNotebook } from "@/components/LabNotebook";
 import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
 import { LabFlowPanel } from "@/components/LabFlowPanel";
@@ -557,6 +558,11 @@ export default function ProjectPage() {
                 />
                 <BrowserWorkerPanel
                   key={`browser:${project.data.id}`}
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <PaperAgentPanel
+                  key={`paperagent:${project.data.id}`}
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />

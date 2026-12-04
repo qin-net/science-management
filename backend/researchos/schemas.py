@@ -2,8 +2,9 @@
 
 import uuid
 from datetime import UTC, date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -11,6 +12,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    PlainSerializer,
     StrictBool,
     StrictInt,
     StrictStr,
@@ -18,7 +20,20 @@ from pydantic import (
     model_validator,
 )
 
-from researchos.models import NoteBodyFormat
+from researchos.models import NOTIFICATION_EVENT_TYPES, NoteBodyFormat
+
+
+def _utc_iso(value: datetime) -> str:
+    """Serialize an aware/naive timestamp as UTC with an explicit ``+00:00`` offset."""
+
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat()
+
+
+# Meeting responses promise UTC ISO 8601 with an explicit offset; pydantic's default writer
+# emits ``Z`` for UTC, which some clients and the acceptance tests treat as a different form.
+UtcDateTime = Annotated[datetime, PlainSerializer(_utc_iso, return_type=str)]
 
 
 class Strict(BaseModel):
@@ -2317,8 +2332,8 @@ class RecordingConsentIn(Strict):
 
 class RecordingConsentOut(BaseModel):
     granted: bool
-    granted_at: datetime | None
-    revoked_at: datetime | None
+    granted_at: UtcDateTime | None
+    revoked_at: UtcDateTime | None
     granted_by: uuid.UUID | None
     granted_by_name: str | None
     note: str | None
@@ -2334,8 +2349,8 @@ class AdapterStatusOut(BaseModel):
 class RecordingSessionOut(BaseModel):
     id: uuid.UUID
     status: str
-    started_at: datetime
-    ended_at: datetime | None
+    started_at: UtcDateTime
+    ended_at: UtcDateTime | None
     started_by: uuid.UUID
     started_by_name: str
     last_seq: int
@@ -2395,10 +2410,11 @@ class TranscriptSegmentOut(BaseModel):
     start_ms: int
     end_ms: int
     text: str
-    speaker_id: str
+    # None when a real ASR backend had no diarization; never a fabricated label.
+    speaker_id: str | None
     speaker_name: str | None
     source: str
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class TranscriptSpeakerOut(BaseModel):
@@ -2411,6 +2427,31 @@ class TranscriptOut(BaseModel):
     items: list[TranscriptSegmentOut]
     speakers: list[TranscriptSpeakerOut]
     total: int
+
+
+class TranscriptionOut(BaseModel):
+    provider: str
+    model: str | None
+    language: str | None
+    diarized: bool
+    persisted: int
+    transcript: TranscriptOut
+
+
+class TtsRequestIn(Strict):
+    voice: str | None = Field(default=None, min_length=1, max_length=100)
+    speed: float | None = Field(default=None, gt=0.1, le=3.0)
+
+
+class TtsArtifactOut(BaseModel):
+    turn_id: uuid.UUID
+    provider: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+    voice: str | None
+    speed: float
+    audio_base64: str
 
 
 class SpeakerRenameIn(Strict):
@@ -2428,7 +2469,7 @@ class SpeakerRenameIn(Strict):
 class SpeakerLabelOut(BaseModel):
     speaker_id: str
     display_name: str
-    updated_at: datetime
+    updated_at: UtcDateTime
 
 
 class MinutesItemIn(Strict):
@@ -2471,8 +2512,8 @@ class MinutesRevisionOut(BaseModel):
     highlights: list[MinutesItemOut]
     created_by: uuid.UUID
     created_by_name: str
-    created_at: datetime
-    finalized_at: datetime | None
+    created_at: UtcDateTime
+    finalized_at: UtcDateTime | None
 
 
 class MinutesOut(BaseModel):
@@ -2516,7 +2557,7 @@ class AdvisorTurnOut(BaseModel):
     tts_fallback: str
     label: str
     model: str | None
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class AdvisorTurnsOut(BaseModel):
@@ -4266,7 +4307,6 @@ class ResponseLetterOut(BaseModel):
     pending: int
     items: list[ResponseLetterItemOut]
     markdown: str
-from researchos.models import NOTIFICATION_EVENT_TYPES, NoteBodyFormat
 
 
 class NotificationOut(BaseModel):
@@ -5026,6 +5066,7 @@ class AgentEvalRunOut(BaseModel):
     finished_at: datetime | None
     submitted_results: int
     missing_results: int
+    mlflow: dict | None = None
 
 
 class AgentEvalRunSummary(BaseModel):
@@ -5197,6 +5238,7 @@ class AgentEvalReport(BaseModel):
     cost: dict
     cases: list[AgentEvalCaseScore]
     trace_export: dict
+    mlflow: dict
     caveats: list[str]
     no_single_score: bool
     generated_at: datetime
@@ -5220,3 +5262,266 @@ class AgentEvalCompareOut(BaseModel):
     quality_improved: bool
     comparable_quality_metrics: int
     trace_export: dict
+
+
+class OidcConfigOut(BaseModel):
+    """Public capability probe: the login page renders the SSO button only when enabled."""
+
+    enabled: bool
+    login_url: str
+LightRAGMode = Literal["local", "global", "hybrid", "naive", "mix", "bypass"]
+
+
+class LightRAGQuery(Strict):
+    question: str = Field(min_length=1, max_length=4000)
+    limit: int = Field(default=8, ge=1, le=20)
+    mode: LightRAGMode | None = None
+
+
+class LightRAGHitOut(BaseModel):
+    paper_id: uuid.UUID
+    version_id: uuid.UUID
+    block_id: uuid.UUID
+    page_no: int
+    seq: int
+    text: str
+    range: tuple[int, int]
+    rank: int
+    score: float | None = None
+
+
+class LightRAGQueryOut(BaseModel):
+    status: Literal["ok"]
+    mode: str
+    hits: list[LightRAGHitOut]
+
+
+class LightRAGStatusOut(BaseModel):
+    enabled: bool
+    available: bool
+    reason: str | None
+    working_dir: str
+    mode: str
+    indexed_documents: int
+    failed_documents: int
+
+
+class LightRAGIndexOut(BaseModel):
+    status: Literal["ok"]
+    total_blocks: int
+    inserted: int
+    skipped: int
+    working_dir: str
+    mode: str
+
+
+GraphitiObjectType = Literal["paper", "note", "decision", "meeting"]
+
+
+class GraphitiEpisodeIn(Strict):
+    object_type: GraphitiObjectType
+    object_id: UUID
+
+
+class GraphitiEpisodeOut(BaseModel):
+    status: Literal["ok"]
+    episode_uuid: UUID
+    name: str
+    group_id: str
+    source: str
+    valid_at: datetime
+    object_type: GraphitiObjectType
+    object_id: UUID
+
+
+class GraphitiQueryIn(Strict):
+    query: str = Field(min_length=1, max_length=4000)
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class GraphitiFactOut(BaseModel):
+    uuid: UUID
+    fact: str
+    group_id: str
+    source_node_uuid: UUID | None = None
+    target_node_uuid: UUID | None = None
+    valid_at: datetime | None = None
+    invalid_at: datetime | None = None
+    created_at: datetime | None = None
+    episodes: list[UUID] = Field(default_factory=list)
+
+
+class GraphitiQueryOut(BaseModel):
+    status: Literal["ok"]
+    group_id: str
+    facts: list[GraphitiFactOut]
+
+
+class GraphitiStatusOut(BaseModel):
+    enabled: bool
+    available: bool
+    reason: str | None
+    uri: str | None
+    group_id: str
+
+
+class GraphitiEpisodeListOut(BaseModel):
+    status: Literal["ok"]
+    group_id: str
+    episodes: list[dict]
+# --- PaperAgent external autonomous research (specs/paperagent-integration.md) -------------
+
+
+class PaperAgentAttachmentIn(Strict):
+    filename: str = Field(min_length=1, max_length=255)
+    # The browser sends the real file bytes as base64 JSON. The API decodes, hashes and
+    # forwards them; it never invents content.
+    content_base64: str = Field(min_length=1, max_length=40_000_000)
+
+    @field_validator("filename")
+    @classmethod
+    def _attachment_name(cls, value: str) -> str:
+        if any(char in value for char in "/\\"):
+            raise ValueError("attachment filename must not contain path separators")
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("attachment filename must not contain control characters")
+        name = value.strip()
+        if not name or name in {".", ".."}:
+            raise ValueError("attachment filename is invalid")
+        return name
+
+
+class PaperAgentRunIn(Strict):
+    question: str = Field(min_length=1, max_length=20000)
+    title: str | None = Field(default=None, max_length=200)
+    manuscript_question_id: uuid.UUID | None = None
+    task_id: uuid.UUID | None = None
+    attachments: list[PaperAgentAttachmentIn] = Field(default_factory=list, max_length=20)
+
+    @field_validator("question")
+    @classmethod
+    def _question(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("question must not contain NUL")
+        value = value.strip()
+        if not value:
+            raise ValueError("question must not be blank")
+        return value
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "\x00" in value:
+            raise ValueError("title must not contain NUL")
+        value = value.strip()
+        return value or None
+
+
+class PaperAgentStatusOut(BaseModel):
+    configured: bool
+    enabled: bool
+    credentials_configured: bool
+    base_url_configured: bool
+    upstream_commit: str
+    message: str
+
+
+class PaperAgentAttachmentOut(BaseModel):
+    filename: str
+    sha256: str
+    size_bytes: int
+
+
+class PaperAgentRunOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    external_work_id: str | None
+    title: str
+    question: str
+    manuscript_question_id: uuid.UUID | None
+    task_id: uuid.UUID | None
+    status: str
+    upstream_commit: str
+    attachments: list[PaperAgentAttachmentOut] = Field(default_factory=list)
+    last_seen_at: datetime | None
+    error_code: str | None
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime
+    # Present on status reads. ``None`` means this response did not contact upstream.
+    reachable: bool | None = None
+    task: dict | None = None
+    research: dict | None = None
+
+
+class PaperAgentRunPage(Strict):
+    items: list[PaperAgentRunOut]
+    total: int
+
+
+class PaperAgentFileOut(BaseModel):
+    path: str
+    name: str
+    size_bytes: int
+    modified: float | None = None
+    category: str
+    imported: bool = False
+    sha256: str | None = None
+
+
+class PaperAgentOutputOut(BaseModel):
+    id: uuid.UUID
+    filename: str
+    path: str
+    kind: str
+    sha256: str
+    size_bytes: int
+    source_modified_at: float | None
+    created_at: datetime
+
+
+class PaperAgentOutputsOut(BaseModel):
+    run_id: uuid.UUID
+    upstream_available: bool
+    error_code: str | None = None
+    error_message: str | None = None
+    files: list[PaperAgentFileOut] = Field(default_factory=list)
+    imported: list[PaperAgentOutputOut] = Field(default_factory=list)
+
+
+class PaperAgentImportIn(Strict):
+    paths: list[str] | None = Field(default=None, max_length=200)
+    include_paper: bool = False
+
+    @field_validator("paths")
+    @classmethod
+    def _paths(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for raw in value:
+            if not isinstance(raw, str):
+                raise ValueError("each path must be a string")
+            path = raw.strip()
+            if (
+                not path
+                or len(path) > 500
+                or path.startswith("/")
+                or "\\" in path
+                or "\x00" in path
+                or any(part in {"", ".", ".."} for part in path.split("/"))
+            ):
+                raise ValueError("path must be a safe project-relative file path")
+            if path not in cleaned:
+                cleaned.append(path)
+        if not cleaned:
+            raise ValueError("provide at least one path")
+        return cleaned
+
+
+class PaperAgentImportOut(Strict):
+    run_id: uuid.UUID
+    imported: list[PaperAgentOutputOut]
+    skipped_existing: int

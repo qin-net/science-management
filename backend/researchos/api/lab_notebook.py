@@ -148,6 +148,12 @@ class ExecutionRequest(BaseModel):
     cell_id: str = Field(min_length=1, max_length=64)
 
 
+class RunnerStatus(BaseModel):
+    backend: Literal["bridge", "jupyterhub"]
+    configured: bool
+    name: str
+
+
 class ExecutionOut(BaseModel):
     id: uuid.UUID
     notebook_id: uuid.UUID
@@ -325,6 +331,33 @@ def create_notebook(
         raise ApiError(409, "notebook_name_exists", "a notebook with this name exists") from exc
     response.headers["Cache-Control"] = PRIVATE
     return result
+
+
+@router.get("/runner-status", response_model=RunnerStatus)
+def runner_status(
+    project_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> RunnerStatus:
+    """Expose whether a real execution backend is configured; never a success placeholder."""
+
+    require_project(db, user, project_id)
+    adapter = runner.get_adapter(settings)
+    if adapter is None:
+        raise ApiError(
+            503,
+            "runner_unavailable",
+            "no notebook runner is configured; code cannot be executed",
+            {"backend": settings.notebook_runner_backend},
+        )
+    response.headers["Cache-Control"] = PRIVATE
+    return RunnerStatus(
+        backend=settings.notebook_runner_backend,
+        configured=True,
+        name=adapter.name,
+    )
 
 
 @router.get("/{notebook_id}", response_model=NotebookDetail)

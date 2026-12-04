@@ -2,8 +2,10 @@
 
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Literal
+from functools import lru_cache
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import ColumnElement, case, func, literal, select
@@ -244,15 +246,17 @@ def _prompt(blocks: list[PaperBlock], question: str, query: str, can_search: boo
     )
 
 
-def _apply(
-    db: Session,
-    user: User,
+def _draft_decision(
     run: AgentExecution,
     point: AnalysisCheckpoint,
     decision: Decision,
     ids: list[uuid.UUID],
     can_search: bool,
-) -> None:
+) -> tuple[list[int], list[str]] | None:
+    """Validate the model's decision and prepare a report, or finish the run.
+
+    ``None`` means the run is already terminal (the caller must not publish anything).
+    """
     if decision.action == "search" and not decision.claims and decision.query.strip():
         if not can_search:
             end_run(
@@ -261,16 +265,16 @@ def _apply(
                 "failed",
                 "step_limit" if point.step >= run.step_budget else "search_exhausted",
             )
-            return
+            return None
         point.query = decision.query.replace("\x00", "").strip()
         if not point.query:
             end_run(run, point, "failed", "invalid_decision")
-            return
-        _event(point, "search_requested")
-        return
+            return None
+        _event(point, "search_requested", node="draft")
+        return None
     if decision.action == "insufficient" and not decision.claims and not decision.query:
         end_run(run, point, "succeeded", "insufficient_evidence")
-        return
+        return None
     if (
         decision.action != "report"
         or decision.query
@@ -281,18 +285,31 @@ def _apply(
         )
     ):
         end_run(run, point, "failed", "invalid_citations_or_decision")
-        return
+        return None
     cited = sorted({i for claim in decision.claims for i in claim.sources})
+    paragraphs = [
+        f"{claim.text.strip()} " + " ".join(f"[{n}]" for n in dict.fromkeys(claim.sources))
+        for claim in decision.claims
+    ]
+    return cited, paragraphs
+
+
+def _validate_and_publish(
+    db: Session,
+    user: User,
+    run: AgentExecution,
+    point: AnalysisCheckpoint,
+    ids: list[uuid.UUID],
+    cited: list[int],
+    paragraphs: list[str],
+) -> None:
+    """Record only cited blocks from the current parse, then publish the report."""
     try:
         with db.begin_nested():
             sources = {
                 i: records.record_evidence(db, user, run.project_id, run.id, ids[i - 1])
                 for i in cited
             }
-            paragraphs = [
-                f"{claim.text.strip()} " + " ".join(f"[{n}]" for n in dict.fromkeys(claim.sources))
-                for claim in decision.claims
-            ]
             notes = [
                 f"[{i}] evidence {item.id} — PDF page {item.page_no}" for i, item in sources.items()
             ]
@@ -317,7 +334,7 @@ def _finish_external(
     point.external_deadline = None
     point.external_status = status
     point.external_leads = leads
-    _event(point, "external_finished", status=status, leads=len(leads))
+    _event(point, "external_finished", node="search_public", status=status, leads=len(leads))
     if not point.block_ids:
         end_run(run, point, "succeeded", "insufficient_evidence")
 
@@ -356,7 +373,7 @@ def _reserve_external(
     )
     point.external_deadline = deadline
     point.external_status = "pending"
-    _event(point, "external_reserved", source="crossref")
+    _event(point, "external_reserved", node="search_public", source="crossref")
     return keywords, deadline
 
 
@@ -387,6 +404,290 @@ def _dispatch_external(
                 _finish_external(run, point, status, leads)
     db.commit()
     return run, point
+
+
+# --- LangGraph orchestration ---------------------------------------------------------------
+#
+# One advance is one bounded turn of the literature agent. The compiled state graph is the
+# orchestrator; nodes call the same scoped tools and persistence helpers as before. Model
+# calls, the checkpoint reservation, the public-search fence and the evidence validation are
+# unchanged, so callers and the database ledger keep their existing contracts.
+
+
+@dataclass
+class _GraphContext:
+    db: Session
+    settings: Settings
+    user: User
+    project_id: uuid.UUID
+    workspace_id: uuid.UUID
+    execution_id: uuid.UUID
+    run: AgentExecution
+    point: AnalysisCheckpoint
+
+
+class _LiteratureState(TypedDict, total=False):
+    ctx: _GraphContext
+    run: AgentExecution
+    point: AnalysisCheckpoint
+    ids: list[uuid.UUID]
+    query: str
+    fresh_count: int
+    can_search: bool
+    can_external: bool
+    has_external: bool
+    prompt: str
+    call: ModelCall | None
+    result: model.ModelResult[Decision] | None
+    failure: model.ModelFailure | None
+    valid_turn: bool
+    decision: Decision | None
+    draft_cited: list[int]
+    draft_paragraphs: list[str]
+    done: bool
+
+
+def _node_search_local(state: _LiteratureState) -> dict:
+    """Re-read the checkpoint, search only the project's current parse, and build the turn."""
+    ctx = state["ctx"]
+    db = ctx.db
+    settings = ctx.settings
+    run, point = state["run"], state["point"]
+    ids = [uuid.UUID(value) for value in point.block_ids]
+    previous = _lookup(db, ctx.project_id, ids)
+    if previous is None:
+        end_run(run, point, "failed", "source_changed")
+        db.commit()
+        return {"done": True}
+    query = point.query or ""
+    fresh = _search(db, ctx.project_id, query, ids)
+    blocks = previous + fresh
+    if not blocks and point.public_keywords is None:
+        end_run(run, point, "succeeded", "no_readable_papers")
+        db.commit()
+        return {"done": True}
+    ids += [block.id for block in fresh]
+    can_search = bool(fresh) and point.step + 1 < run.step_budget
+    can_external = point.public_keywords is not None and (
+        not blocks or point.step + 1 < run.step_budget
+    )
+    has_external = run.workflow_version == "two-tools-v1"
+    prompt = _prompt(blocks, point.question or "", query, can_search)
+    if has_external:
+        prompt += (
+            f"\n<external_search_allowed>{str(can_external).lower()}</external_search_allowed>"
+        )
+    if len(prompt) > settings.model_context_chars:
+        end_run(run, point, "failed", "context_too_large")
+        db.commit()
+        return {"done": True}
+    model.require_configured(settings)
+    return {
+        "ids": ids,
+        "query": query,
+        "fresh_count": len(fresh),
+        "can_search": can_search,
+        "can_external": can_external,
+        "has_external": has_external,
+        "prompt": prompt,
+    }
+
+
+def _after_search(state: _LiteratureState) -> str:
+    return "end" if state.get("done") else "decide"
+
+
+def _node_decide(state: _LiteratureState) -> dict:
+    """Reserve and send one paid model turn, then fence its result against cancellation."""
+    ctx = state["ctx"]
+    db = ctx.db
+    settings = ctx.settings
+    run, point = state["run"], state["point"]
+    ids = state["ids"]
+    call = model.charge(
+        db,
+        settings,
+        workspace_id=ctx.workspace_id,
+        project_id=ctx.project_id,
+        user_id=ctx.user.id,
+        kind="ask",
+        commit=False,
+    )
+    point.block_ids = [str(ident) for ident in ids]
+    point.step += 1
+    point.call_id = call.id
+    point.deadline = utcnow() + timedelta(seconds=settings.model_timeout_seconds + 30)
+    _event(
+        point,
+        "model_reserved",
+        node="decide",
+        new_sources=state["fresh_count"],
+        sources=len(ids),
+    )
+    db.commit()
+
+    result: model.ModelResult[Decision] | None = None
+    failure: model.ModelFailure | None = None
+    try:
+        result = model.call(
+            settings,
+            system=SYSTEM + EXTERNAL_SYSTEM if state["has_external"] else SYSTEM,
+            user_message=state["prompt"],
+            schema=TOOL_SCHEMA if state["has_external"] else DECISION_SCHEMA,
+            parse=Decision,
+        )
+    except model.ModelFailure as exc:
+        failure = exc
+
+    run, point = lock_run(db, ctx.project_id, ctx.execution_id)
+    valid = point.call_id == call.id and run.status == "running"
+    decision: Decision | None = None
+    if valid:
+        point.call_id = point.deadline = None
+        if failure is not None:
+            end_run(run, point, "failed", failure.error.code)
+        elif result is not None:
+            try:
+                _recheck_access(db, ctx.user, ctx.project_id)
+            except ApiError:
+                end_run(run, point, "failed", "access_changed")
+            else:
+                if _lookup(db, ctx.project_id, ids) is None:
+                    end_run(run, point, "failed", "source_changed")
+                else:
+                    decision = result.answer
+    return {
+        "run": run,
+        "point": point,
+        "call": call,
+        "result": result,
+        "failure": failure,
+        "decision": decision,
+        "valid_turn": valid and decision is not None,
+    }
+
+
+def _after_decide(state: _LiteratureState) -> str:
+    decision = state.get("decision")
+    if not state.get("valid_turn") or decision is None:
+        return "finalize"
+    if decision.action == "external_search":
+        return "search_public"
+    return "draft"
+
+
+def _node_draft(state: _LiteratureState) -> dict:
+    run, point = state["run"], state["point"]
+    decision = state.get("decision")
+    assert decision is not None  # the conditional edge only routes valid decisions here
+    drafted = _draft_decision(run, point, decision, state["ids"], state["can_search"])
+    if drafted is None:
+        return {"done": True}
+    cited, paragraphs = drafted
+    return {"draft_cited": cited, "draft_paragraphs": paragraphs, "done": False}
+
+
+def _after_draft(state: _LiteratureState) -> str:
+    return "validate_evidence" if "draft_cited" in state else "finalize"
+
+
+def _node_validate_evidence(state: _LiteratureState) -> dict:
+    ctx = state["ctx"]
+    _validate_and_publish(
+        ctx.db,
+        ctx.user,
+        state["run"],
+        state["point"],
+        state["ids"],
+        state["draft_cited"],
+        state["draft_paragraphs"],
+    )
+    return {"done": True}
+
+
+def _node_search_public(state: _LiteratureState) -> dict:
+    """Reserve at most one explicit public search, commit, then dispatch once."""
+    ctx = state["ctx"]
+    db = ctx.db
+    decision = state.get("decision")
+    assert decision is not None  # the conditional edge only routes valid decisions here
+    reservation = _reserve_external(
+        db,
+        ctx.settings,
+        ctx.user,
+        state["run"],
+        state["point"],
+        decision,
+        state["can_external"],
+    )
+    call = state.get("call")
+    if call is not None:
+        db.refresh(call)
+        if call.status == "started":
+            model.finish(db, call, result=state.get("result"), failure=state.get("failure"))
+        else:
+            db.commit()
+    else:
+        db.commit()
+    if reservation is not None:
+        _dispatch_external(
+            db, ctx.settings, ctx.user, ctx.project_id, ctx.execution_id, reservation
+        )
+    return {"done": True}
+
+
+def _node_finalize(state: _LiteratureState) -> dict:
+    ctx = state["ctx"]
+    call = state.get("call")
+    if call is not None:
+        db = ctx.db
+        db.refresh(call)
+        if call.status == "started":
+            model.finish(db, call, result=state.get("result"), failure=state.get("failure"))
+        else:
+            db.commit()
+    return {}
+
+
+def build_graph():
+    """Compile the one-turn literature-agent graph. Imported lazily so the core app runs
+    without the optional extra; the analysis endpoint fails with an explicit message."""
+    try:
+        from langgraph.graph import END, START, StateGraph
+    except ImportError as exc:  # pragma: no cover - exercised only without the extra
+        raise RuntimeError(
+            "literature analysis now uses LangGraph; install it with "
+            "`uv sync --extra langgraph`"
+        ) from exc
+    graph = StateGraph(_LiteratureState)
+    graph.add_node("search_local", _node_search_local)
+    graph.add_node("decide", _node_decide)
+    graph.add_node("draft", _node_draft)
+    graph.add_node("validate_evidence", _node_validate_evidence)
+    graph.add_node("search_public", _node_search_public)
+    graph.add_node("finalize", _node_finalize)
+    graph.add_edge(START, "search_local")
+    graph.add_conditional_edges(
+        "search_local", _after_search, {"decide": "decide", "end": END}
+    )
+    graph.add_conditional_edges(
+        "decide",
+        _after_decide,
+        {"draft": "draft", "search_public": "search_public", "finalize": "finalize"},
+    )
+    graph.add_conditional_edges(
+        "draft", _after_draft, {"validate_evidence": "validate_evidence", "finalize": "finalize"}
+    )
+    graph.add_edge("validate_evidence", "finalize")
+    graph.add_edge("search_public", END)
+    graph.add_edge("finalize", END)
+    return graph.compile()
+
+
+@lru_cache(maxsize=1)
+def compiled_graph():
+    """The process-wide compiled graph (stateless; state carries the request context)."""
+    return build_graph()
 
 
 def advance(
@@ -431,89 +732,21 @@ def advance(
     if run.status == "queued":
         records.transition(db, user, project_id, run.id, "running")
     settings = get_settings()
-    ids = [uuid.UUID(value) for value in point.block_ids]
-    previous = _lookup(db, project_id, ids)
-    if previous is None:
-        end_run(run, point, "failed", "source_changed")
-        db.commit()
-        return run, point
-    query = point.query or ""
-    fresh = _search(db, project_id, query, ids)
-    blocks = previous + fresh
-    if not blocks and point.public_keywords is None:
-        end_run(run, point, "succeeded", "no_readable_papers")
-        db.commit()
-        return run, point
-    ids += [block.id for block in fresh]
-    can_search = bool(fresh) and point.step + 1 < run.step_budget
-    can_external = point.public_keywords is not None and (
-        not blocks or point.step + 1 < run.step_budget
+    compiled_graph().invoke(
+        {
+            "ctx": _GraphContext(
+                db=db,
+                settings=settings,
+                user=user,
+                project_id=project_id,
+                workspace_id=project.workspace_id,
+                execution_id=execution_id,
+                run=run,
+                point=point,
+            ),
+            "run": run,
+            "point": point,
+        }
     )
-    has_external = run.workflow_version == "two-tools-v1"
-    prompt = _prompt(blocks, point.question or "", query, can_search)
-    if has_external:
-        prompt += (
-            f"\n<external_search_allowed>{str(can_external).lower()}</external_search_allowed>"
-        )
-    if len(prompt) > settings.model_context_chars:
-        end_run(run, point, "failed", "context_too_large")
-        db.commit()
-        return run, point
-    model.require_configured(settings)
-    call = model.charge(
-        db,
-        settings,
-        workspace_id=project.workspace_id,
-        project_id=project_id,
-        user_id=user.id,
-        kind="ask",
-        commit=False,
-    )
-    point.block_ids = [str(ident) for ident in ids]
-    point.step += 1
-    point.call_id = call.id
-    point.deadline = utcnow() + timedelta(seconds=settings.model_timeout_seconds + 30)
-    _event(point, "model_reserved", new_sources=len(fresh), sources=len(ids))
-    db.commit()
-
-    result: model.ModelResult[Decision] | None = None
-    failure: model.ModelFailure | None = None
-    try:
-        result = model.call(
-            settings,
-            system=SYSTEM + EXTERNAL_SYSTEM if has_external else SYSTEM,
-            user_message=prompt,
-            schema=TOOL_SCHEMA if has_external else DECISION_SCHEMA,
-            parse=Decision,
-        )
-    except model.ModelFailure as exc:
-        failure = exc
-
     run, point = lock_run(db, project_id, execution_id)
-    reservation = None
-    if point.call_id == call.id and run.status == "running":
-        point.call_id = point.deadline = None
-        if failure is not None:
-            end_run(run, point, "failed", failure.error.code)
-        elif result is not None:
-            try:
-                _recheck_access(db, user, project_id)
-            except ApiError:
-                end_run(run, point, "failed", "access_changed")
-            else:
-                if _lookup(db, project_id, ids) is None:
-                    end_run(run, point, "failed", "source_changed")
-                elif result.answer.action == "external_search":
-                    reservation = _reserve_external(
-                        db, settings, user, run, point, result.answer, can_external
-                    )
-                else:
-                    _apply(db, user, run, point, result.answer, ids, can_search)
-    db.refresh(call)
-    if call.status == "started":
-        model.finish(db, call, result=result, failure=failure)
-    else:
-        db.commit()
-    if reservation is not None:
-        return _dispatch_external(db, settings, user, project_id, execution_id, reservation)
     return run, point

@@ -1,0 +1,101 @@
+# Optional RAGFlow knowledge stack (BRAIN-08/READ-21, specs/ragflow-retrieval.md).
+#
+# RAGFlow is a multi-container product (web/API + MySQL + Elasticsearch + Redis + MinIO).
+# Its minimum footprint is >4GB RAM, far above the API host's 1130M systemd window. It is
+# therefore never started by default and must not run inside test windows. All services use
+# the "ragflow" profile.
+#
+#   docker compose -f docker-compose.ragflow.yml --profile ragflow up -d
+#   -> open http://127.0.0.1/ , create an API key, then set
+#      RAGFLOW_ENABLED=true
+#      RAGFLOW_BASE_URL=http://127.0.0.1:9380
+#      RAGFLOW_API_KEY=<key created in the RAGFlow UI>
+#
+# Approximate limits: ragflow 2G, Elasticsearch 1G, MySQL 512M, Redis 128M, MinIO 256M.
+
+services:
+  ragflow:
+    profiles: ["ragflow"]
+    image: ${RAGFLOW_IMAGE:-infiniflow/ragflow:v0.20.0}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      minio:
+        condition: service_started
+    ports:
+      - "127.0.0.1:9380:9380"
+      - "127.0.0.1:80:80"
+    environment:
+      SVR_HTTP_PORT: "9380"
+      MYSQL_PASSWORD: ${RAGFLOW_MYSQL_PASSWORD:-ragflow}
+      MINIO_PASSWORD: ${RAGFLOW_MINIO_PASSWORD:-infini_rag_flow}
+      ELASTIC_PASSWORD: ${RAGFLOW_ELASTIC_PASSWORD:-infini_rag_flow}
+    volumes:
+      - ragflow-data:/ragflow
+    mem_limit: 2048m
+    restart: unless-stopped
+
+  mysql:
+    profiles: ["ragflow"]
+    image: mysql:8.0.39
+    environment:
+      MYSQL_ROOT_PASSWORD: ${RAGFLOW_MYSQL_PASSWORD:-ragflow}
+      MYSQL_DATABASE: rag_flow
+    command: --max_connections=1000 --character-set-server=utf8mb4
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    mem_limit: 512m
+    restart: unless-stopped
+
+  elasticsearch:
+    profiles: ["ragflow"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200 >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: 1024m
+    restart: unless-stopped
+
+  redis:
+    profiles: ["ragflow"]
+    image: redis:7.2-alpine
+    volumes:
+      - redis-data:/data
+    mem_limit: 128m
+    restart: unless-stopped
+
+  minio:
+    profiles: ["ragflow"]
+    image: ${RAGFLOW_MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z}
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${RAGFLOW_MINIO_USER:-rag_flow}
+      MINIO_ROOT_PASSWORD: ${RAGFLOW_MINIO_PASSWORD:-infini_rag_flow}
+    volumes:
+      - minio-data:/data
+    mem_limit: 256m
+    restart: unless-stopped
+
+volumes:
+  ragflow-data:
+  mysql-data:
+  es-data:
+  redis-data:
+  minio-data:

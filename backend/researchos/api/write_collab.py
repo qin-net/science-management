@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Query, Response, WebSocket, WebSocketDis
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, undefer
 
+from researchos import ratelimit
 from researchos.config import get_settings
 from researchos.db import get_db, session_factory
 from researchos.errors import ApiError, not_found
@@ -84,32 +85,7 @@ WS_RATE_WINDOW = 10.0
 COMMENT_FIELDS = ("title", "outline", "draft")
 
 
-class _RateLimiter:
-    """Per-user fixed window for HTTP writes; the WS loop keeps its own deque."""
-
-    def __init__(self) -> None:
-        self._seen: dict[tuple[uuid.UUID, str], deque[float]] = {}
-        self._lock = threading.Lock()
-
-    def allow(
-        self,
-        user_id: uuid.UUID,
-        action: str,
-        limit: int = HTTP_RATE_LIMIT,
-        window: float = HTTP_RATE_WINDOW,
-    ) -> bool:
-        now = time.monotonic()
-        with self._lock:
-            queue = self._seen.setdefault((user_id, action), deque())
-            while queue and queue[0] <= now - window:
-                queue.popleft()
-            if len(queue) >= limit:
-                return False
-            queue.append(now)
-            return True
-
-
-_limit = _RateLimiter()
+_limit = ratelimit.RateLimiter()
 _rooms: dict[str, set[WebSocket]] = {}
 # A plain lock is safe for these short dict/set operations and avoids binding to one event loop
 # when the test client opens several WebSocket sessions on different loops.
@@ -141,9 +117,18 @@ def _encode_base64(raw: bytes) -> str:
 
 
 def _bounded(
-    user_id: uuid.UUID, action: str, limit: int = HTTP_RATE_LIMIT, window: float = HTTP_RATE_WINDOW
+    user_id: uuid.UUID,
+    action: str,
+    limit: int | None = None,
+    window: float | None = None,
 ) -> None:
-    if not _limit.allow(user_id, action, limit, window):
+    default_limit, default_window = ratelimit.limits()
+    if not _limit.allow(
+        user_id,
+        action,
+        default_limit if limit is None else limit,
+        default_window if window is None else window,
+    ):
         raise ApiError(429, "collab_rate_limited", "too many collaboration writes; retry later")
 
 
@@ -741,7 +726,11 @@ def create_snapshot(
     return _snapshot_out(row, user.display_name)
 
 
-@router.post("/collab/snapshots/{version_no}/restore", response_model=CollabSnapshotOut, status_code=201)
+@router.post(
+    "/collab/snapshots/{version_no}/restore",
+    response_model=CollabSnapshotOut,
+    status_code=201,
+)
 def restore_snapshot(
     project_id: uuid.UUID,
     manuscript_id: uuid.UUID,
