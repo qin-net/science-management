@@ -506,7 +506,9 @@ class Meeting(Base):
 class MeetingOccurrence(Base):
     __tablename__ = "meeting_occurrences"
     __table_args__ = (
-        CheckConstraint("state IN ('scheduled', 'cancelled', 'replaced')", name="ck_occurrence_state"),
+        CheckConstraint(
+            "state IN ('scheduled', 'cancelled', 'replaced')", name="ck_occurrence_state"
+        ),
         Index(
             "ix_meeting_occurrences_active_start", "meeting_id", "starts_at",
             unique=True, postgresql_where=text("state = 'scheduled'"),
@@ -816,7 +818,7 @@ class ModelCall(Base):
     __table_args__ = (
         CheckConstraint(
             "kind in ('ask','summary','translate','motivation','task_draft','search_plan',"
-            "'memory')",
+            "'memory','meeting','meeting_advisor')",
             name="ck_model_call_kind",
         ),
         CheckConstraint("status in ('started','succeeded','failed')", name="ck_model_call_status"),
@@ -1412,7 +1414,8 @@ class MeetingTranscriptSegment(Base):
             "char_length(text) between 1 and 2000", name="ck_meeting_transcript_text"
         ),
         CheckConstraint(
-            "source IN ('browser_speech', 'manual')", name="ck_meeting_transcript_source"
+            "source IN ('browser_speech', 'manual', 'asr')",
+            name="ck_meeting_transcript_source",
         ),
         Index("ix_meeting_transcript_meeting_start", "meeting_id", "start_ms", "id"),
     )
@@ -1430,7 +1433,9 @@ class MeetingTranscriptSegment(Base):
     start_ms: Mapped[int] = mapped_column(Integer)
     end_ms: Mapped[int] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text)
-    speaker_id: Mapped[str] = mapped_column(String(20))
+    # Null when a real ASR backend returned no diarization. Manual/browser sources still
+    # always carry an anonymous speaker id.
+    speaker_id: Mapped[str | None] = mapped_column(String(20))
     source: Mapped[str] = mapped_column(String(20))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = timestamp()

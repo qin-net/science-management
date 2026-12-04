@@ -152,12 +152,12 @@
 | MEET-04 | 性能图/Loss 曲线 | P2 | 进行中 | specs/meeting-experiment-charts.md：从已保存运行记录生成可编辑性能图与不等距 Loss 曲线，缺失数据不补造；远端验收待补 |
 | MEET-05 | 路线图/甘特图/结构图/论文关系图 | P1 | 进行中 | 周报 PPTX 可绘制可编辑甘特图，归档冻结并校验排期快照；远端 API、XML 和相同归档字节回归通过。路线图、结构图和关系图待做。 |
 | MEET-06 | 五种汇报主题 | P1 | 完成 | 五种指定风格均可从已保存周报导出。远端 S025 逐款检查可编辑 PPTX XML、标题与背景，并核对旧归档兼容；桌面字体检查单列。 |
-| MEET-07 | 同意后录音与实时识别 | P2 | 进行中 | specs/meeting-recording.md：逐人同意证据与撤销，录音会话分片幂等上传与断线续传，音频仅存本项目数据库；服务器 ASR 显式 unavailable，不调用外部服务；本地静态检查通过，远端验收待补。 |
-| MEET-08 | 发言人区分 | P2 | 进行中 | specs/meeting-recording.md：匿名 speaker_1…编号，成员手工映射姓名并可撤销恢复匿名，不做声纹识别或自动推断；本地静态检查通过，远端验收待补。 |
-| MEET-09 | 实时纪要/关键问题/重点标记 | P2 | 进行中 | specs/meeting-recording.md：临时纪要与不可变最终修订分开，关键问题与重点标记带时间点并回查转写片段；本地静态检查通过，远端验收待补。 |
+| MEET-07 | 同意后录音与实时识别 | P2 | 进行中 | specs/media-asr-tts.md：新增可替换真实适配器，`MEDIA_ASR_BACKEND=local` 走 WhisperX/faster-whisper（模型目录/名、语言、设备、计算类型），`funasr` 走自建 HTTP 服务；转写接口把真实结果写入既有 `meeting_transcript_segments`（`source=asr`），保留逐人同意、项目权限、归档只读与音频/片段上限，`disabled` 或模型/服务缺失时返回 `asr_unavailable` 且零落库。单元/API 测试 19 项通过，覆盖本地注入模型、真实 httpx 对假 FunASR 服务、同意与权限。仍待部署真实模型与服务做端到端验收。 |
+| MEET-08 | 发言人区分 | P2 | 进行中 | specs/media-asr-tts.md：仅当 `MEDIA_WHISPERX_DIARIZATION=true` 且配置真实 pyannote 依赖与 `MEDIA_WHISPERX_HF_TOKEN` 时使用 WhisperX 说话人分离；否则片段的 `speaker_id` 为 null，不伪造标签。后端标签统一改写为匿名 `speaker_N`，既有人工映射/撤销保持不变。迁移 0062 允许 speaker 为空。测试覆盖无 token 时 null 与匿名化。仍待真实 diarization 模型部署验收。 |
+| MEET-09 | 实时纪要/关键问题/重点标记 | P2 | 进行中 | specs/media-asr-tts.md：真实 ASR 片段经既有模型/表落库，按 sequence 与毫秒时间点供临时纪要、关键问题与重点标记回查；不可用/上游失败不写占位文字，原有临时稿/最终修订契约不变。测试覆盖音频 -> 转写行与零占位。仍待真实服务端到端验收。 |
 | MEET-10 | 导师建议/实验任务/研究决策 | P2 | 进行中 | specs/meeting-intelligence.md：从组会文本抽取建议/任务/决策/开放问题，逐字引文经服务端校验，负责人与期限只在明确写出时保留，提议需人工确认后走既有接口；本地静态检查通过，远端验收待补。 |
 | MEET-11 | PPT 导入与模拟提问 | P2 | 进行中 | specs/meeting-ppt-import：PPTX/PDF/文本导入，逐页问题与追问均校验逐字页引文和项目证据，丢弃无法核对引用；本地静态检查通过，远端 PostgreSQL/Chromium 验收待补 |
-| MEET-12 | 虚拟导师语音追问 | P3 | 进行中 | specs/meeting-recording.md：问答轮次持久化，回答只依据本场转写并逐字回查，浏览器语音识别/合成仅作明确标注的回退，固定显示「虚拟导师，非真实导师」；本地静态检查通过，远端验收待补。 |
+| MEET-12 | 虚拟导师语音追问 | P3 | 进行中 | specs/media-asr-tts.md：问答轮次与逐字引用不变；新增 `MEDIA_TTS_BACKEND=cosyvoice`，对已保存顾问回答调用自建 CosyVoice `/inference_sft`，校验 WAV 内容类型、RIFF 头与大小后返回 `audio_base64`、`sha256`、`voice`、`speed` 等真实产物元数据；`disabled` 或非音频响应明确失败，不返回假成功，浏览器语音合成仍是标注回退。测试覆盖真实 httpx 假音频服务、TTS 元数据、disabled 与跨项目 404。仍待 CosyVoice 服务与权重部署验收。 |
 | MEET-13 | 回答完整性/论证薄弱点/补实验建议 | P3 | 进行中 | specs/meeting-intelligence.md：固定 rubric 五类诊断，每条逐字证据，补实验建议引用本项目真实实验与数据集，不包装成真实导师评价；本地静态检查通过，远端验收待补。 |
 
 ## PROJ 项目管理

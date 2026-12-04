@@ -193,6 +193,44 @@ class Settings(BaseSettings):
     model_user_per_minute: int = Field(default=5, gt=0)
     model_user_per_day: int = Field(default=50, gt=0)
 
+    # Meeting media pipeline (specs/media-asr-tts.md). Every backend is disabled until it is
+    # explicitly selected, so the default deployment never sends audio or text off-process.
+    media_asr_backend: Literal["local", "funasr", "disabled"] = "disabled"
+    media_tts_backend: Literal["cosyvoice", "disabled"] = "disabled"
+
+    # Local WhisperX (which uses faster-whisper as its speech engine). `model_dir` takes
+    # precedence over `model_name`; a name may only download weights when explicitly allowed.
+    media_whisperx_model_dir: str = ""
+    media_whisperx_model_name: str = "small"
+    media_whisperx_language: str = ""
+    media_whisperx_device: str = "cpu"
+    media_whisperx_compute_type: str = "int8"
+    media_whisperx_allow_download: bool = False
+    media_whisperx_batch_size: int = Field(default=8, ge=1, le=64)
+    # Diarization is only used with a real pyannote model and token; otherwise speakers stay null.
+    media_whisperx_diarization: bool = False
+    media_whisperx_hf_token: SecretStr = SecretStr("")
+    media_asr_max_audio_bytes: int = Field(default=64 * 1024 * 1024, gt=0)
+
+    # FunASR HTTP adapter. Empty base URL means unavailable; the adapter never calls out.
+    media_funasr_base_url: str = ""
+    media_funasr_path: str = "/api/v1/asr"
+    media_funasr_model: str = ""
+    media_funasr_token: SecretStr = SecretStr("")
+    media_funasr_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    media_funasr_max_response_bytes: int = Field(default=8 * 1024 * 1024, gt=0)
+    media_funasr_segment_time_unit: Literal["seconds", "milliseconds"] = "seconds"
+
+    # CosyVoice HTTP adapter. The stock CosyVoice FastAPI server uses /inference_sft with
+    # form fields (tts_text, spk_id). Empty base URL means unavailable.
+    media_cosyvoice_base_url: str = ""
+    media_cosyvoice_path: str = "/inference_sft"
+    media_cosyvoice_voice: str = ""
+    media_cosyvoice_speed: float = Field(default=1.0, gt=0.1, le=3.0)
+    media_cosyvoice_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    media_cosyvoice_max_response_bytes: int = Field(default=8 * 1024 * 1024, gt=0)
+    media_tts_max_text_chars: int = Field(default=4000, ge=1, le=20_000)
+
     log_level: str = "INFO"
 
     @field_validator("database_url")

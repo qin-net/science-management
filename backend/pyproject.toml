@@ -52,6 +52,10 @@ s3 = [
 mlflow = [
     "mlflow-skinny>=2.17",
 ]
+# Local transcription + alignment + optional diarization (specs/media-asr-tts.md). The heavy
+# torch / pyannote stack is only installed when a deployment explicitly selects the local
+# backend. The FunASR and CosyVoice HTTP backends need no extra Python package beyond httpx.
+whisperx = ["whisperx>=3.3"]
 
 [dependency-groups]
 dev = [

@@ -1,48 +1,33 @@
 """Adapter seams and the virtual-advisor prompt for meeting recording (MEET-07/08/09/12).
 
-This build has no ASR or TTS provider. The status functions below are the only place that
-decides availability, so a future FunASR/CosyVoice adapter can be added here without changing
-the API contract. They never make a network call and never send audio anywhere.
+The real ASR/TTS adapters live in :mod:`researchos.media` and are selected by
+``MEDIA_ASR_BACKEND`` / ``MEDIA_TTS_BACKEND``. The functions below keep the API contract
+stable and only ever report the selected backend's real availability; they never fake text
+or audio. With the default ``disabled`` setting no audio leaves the deployment.
 """
-
-from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 
-from researchos import model
+from researchos import media, model
+from researchos.config import Settings, get_settings
+from researchos.media import ProviderStatus
 
 ADVISOR_LABEL = "虚拟导师，非真实导师"
 ASR_INPUT_NOTE = "浏览器语音识别（回退），服务器未使用 ASR"
 
-ASR_UNAVAILABLE_REASON = (
-    "服务器未配置 ASR（FunASR）服务；音频只保存在本项目数据库，不会发送到外部。"
-)
-TTS_UNAVAILABLE_REASON = (
-    "服务器未配置 TTS（CosyVoice）服务；可在浏览器中使用语音合成，界面会明确标注为回退。"
-)
+# Kept for callers that still import the strings and for the disabled status wording.
+ASR_UNAVAILABLE_REASON = media.ASR_DISABLED_REASON
+TTS_UNAVAILABLE_REASON = media.TTS_DISABLED_REASON
 
 
-@dataclass(frozen=True)
-class ProviderStatus:
-    available: bool
-    provider: str
-    reason: str | None = None
-    fallback: str | None = None
+def asr_status(settings: Settings | None = None) -> ProviderStatus:
+    """The selected ASR backend's real status; ``disabled`` by default."""
+    return media.asr_status(settings or get_settings())
 
 
-def asr_status() -> ProviderStatus:
-    """No external ASR in this build. Explicitly unavailable, never silently degraded."""
-    return ProviderStatus(available=False, provider="unavailable", reason=ASR_UNAVAILABLE_REASON)
-
-
-def tts_status() -> ProviderStatus:
-    """No server TTS in this build. The browser synthesis fallback is labelled by the UI."""
-    return ProviderStatus(
-        available=False,
-        provider="unavailable",
-        reason=TTS_UNAVAILABLE_REASON,
-        fallback="browser",
-    )
+def tts_status(settings: Settings | None = None) -> ProviderStatus:
+    """The selected TTS backend's real status; browser fallback when disabled."""
+    return media.tts_status(settings or get_settings())
 
 
 ADVISOR_SYSTEM_PROMPT = (

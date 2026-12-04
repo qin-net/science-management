@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import UTC, date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -12,6 +12,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    PlainSerializer,
     StrictBool,
     StrictInt,
     StrictStr,
@@ -19,7 +20,20 @@ from pydantic import (
     model_validator,
 )
 
-from researchos.models import NoteBodyFormat
+from researchos.models import NOTIFICATION_EVENT_TYPES, NoteBodyFormat
+
+
+def _utc_iso(value: datetime) -> str:
+    """Serialize an aware/naive timestamp as UTC with an explicit ``+00:00`` offset."""
+
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat()
+
+
+# Meeting responses promise UTC ISO 8601 with an explicit offset; pydantic's default writer
+# emits ``Z`` for UTC, which some clients and the acceptance tests treat as a different form.
+UtcDateTime = Annotated[datetime, PlainSerializer(_utc_iso, return_type=str)]
 
 
 class Strict(BaseModel):
@@ -2318,8 +2332,8 @@ class RecordingConsentIn(Strict):
 
 class RecordingConsentOut(BaseModel):
     granted: bool
-    granted_at: datetime | None
-    revoked_at: datetime | None
+    granted_at: UtcDateTime | None
+    revoked_at: UtcDateTime | None
     granted_by: uuid.UUID | None
     granted_by_name: str | None
     note: str | None
@@ -2335,8 +2349,8 @@ class AdapterStatusOut(BaseModel):
 class RecordingSessionOut(BaseModel):
     id: uuid.UUID
     status: str
-    started_at: datetime
-    ended_at: datetime | None
+    started_at: UtcDateTime
+    ended_at: UtcDateTime | None
     started_by: uuid.UUID
     started_by_name: str
     last_seq: int
@@ -2396,10 +2410,11 @@ class TranscriptSegmentOut(BaseModel):
     start_ms: int
     end_ms: int
     text: str
-    speaker_id: str
+    # None when a real ASR backend had no diarization; never a fabricated label.
+    speaker_id: str | None
     speaker_name: str | None
     source: str
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class TranscriptSpeakerOut(BaseModel):
@@ -2412,6 +2427,31 @@ class TranscriptOut(BaseModel):
     items: list[TranscriptSegmentOut]
     speakers: list[TranscriptSpeakerOut]
     total: int
+
+
+class TranscriptionOut(BaseModel):
+    provider: str
+    model: str | None
+    language: str | None
+    diarized: bool
+    persisted: int
+    transcript: TranscriptOut
+
+
+class TtsRequestIn(Strict):
+    voice: str | None = Field(default=None, min_length=1, max_length=100)
+    speed: float | None = Field(default=None, gt=0.1, le=3.0)
+
+
+class TtsArtifactOut(BaseModel):
+    turn_id: uuid.UUID
+    provider: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+    voice: str | None
+    speed: float
+    audio_base64: str
 
 
 class SpeakerRenameIn(Strict):
@@ -2429,7 +2469,7 @@ class SpeakerRenameIn(Strict):
 class SpeakerLabelOut(BaseModel):
     speaker_id: str
     display_name: str
-    updated_at: datetime
+    updated_at: UtcDateTime
 
 
 class MinutesItemIn(Strict):
@@ -2472,8 +2512,8 @@ class MinutesRevisionOut(BaseModel):
     highlights: list[MinutesItemOut]
     created_by: uuid.UUID
     created_by_name: str
-    created_at: datetime
-    finalized_at: datetime | None
+    created_at: UtcDateTime
+    finalized_at: UtcDateTime | None
 
 
 class MinutesOut(BaseModel):
@@ -2517,7 +2557,7 @@ class AdvisorTurnOut(BaseModel):
     tts_fallback: str
     label: str
     model: str | None
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class AdvisorTurnsOut(BaseModel):
@@ -4267,7 +4307,6 @@ class ResponseLetterOut(BaseModel):
     pending: int
     items: list[ResponseLetterItemOut]
     markdown: str
-from researchos.models import NOTIFICATION_EVENT_TYPES, NoteBodyFormat
 
 
 class NotificationOut(BaseModel):

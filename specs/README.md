@@ -27,6 +27,7 @@
 | [009-p0-cockpit-reading-activity.md](./009-p0-cockpit-reading-activity.md) | 驾驶舱的阅读覆盖与 14 天活动 |
 | [010-p0-meetings.md](./010-p0-meetings.md) | 组会登记与倒计时 |
 | [meeting-recording.md](./meeting-recording.md) | P2/P3：同意后录音、发言人区分、实时纪要/重点标记与虚拟导师追问（MEET-07/08/09/12） |
+| [media-asr-tts.md](./media-asr-tts.md) | P2/P3：可替换的真实 ASR/TTS 媒体管线：本地 WhisperX、自建 FunASR HTTP、自建 CosyVoice HTTP 与配置选择 |
 | [meeting-calendar-export.md](./meeting-calendar-export.md) | HOME-10：组会日历导出（RFC 5545） |
 | [meeting-experiment-charts.md](./meeting-experiment-charts.md) | P2：组会实验性能图与 Loss 曲线（MEET-04） |
 | [meeting-ppt-import.md](./meeting-ppt-import.md) | P2：PPTX/文稿导入、逐页模拟提问与证据引用（MEET-11） |

@@ -1,0 +1,41 @@
+# Self-hosted CosyVoice for ResearchOS (specs/media-asr-tts.md).
+#
+# CosyVoice publishes source, not a single official multi-arch image. Build a pinned image
+# from https://github.com/FunAudioLLM/CosyVoice (see deploy/media-runbook.md) and tag it
+# `cosyvoice:local`, or override COSYVOICE_IMAGE.
+#
+#   docker compose -f deploy/docker-compose.cosyvoice.yml up -d
+#   curl -s -X POST http://127.0.0.1:50000/inference_sft \
+#     -F 'tts_text=下周做消融实验。' -F 'spk_id=中文女' --output reply.wav
+#   file reply.wav
+#
+# Then in the ResearchOS environment:
+#   MEDIA_TTS_BACKEND=cosyvoice
+#   MEDIA_COSYVOICE_BASE_URL=http://127.0.0.1:50000
+#   MEDIA_COSYVOICE_PATH=/inference_sft
+#   MEDIA_COSYVOICE_VOICE=中文女
+#   MEDIA_COSYVOICE_SPEED=1.0
+#
+# The stock server returns raw WAV bytes. The adapter validates Content-Type and the
+# RIFF/WAVE header and refuses anything else.
+services:
+  cosyvoice:
+    image: ${COSYVOICE_IMAGE:-cosyvoice:local}
+    working_dir: /workspace/CosyVoice
+    command: python runtime/python/fastapi/server.py --port 50000
+    environment:
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      # Paths are relative to this compose file (deploy/). Override for another layout.
+      - ${COSYVOICE_MODELS:-../CosyVoice/pretrained_models}:/workspace/CosyVoice/pretrained_models:ro
+    ports:
+      - "${COSYVOICE_PORT:-50000}:50000"
+    restart: unless-stopped
+    # A GPU is strongly recommended. Uncomment on a Docker host with the NVIDIA runtime.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
