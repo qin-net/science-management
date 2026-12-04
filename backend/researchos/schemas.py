@@ -5026,6 +5026,7 @@ class AgentEvalRunOut(BaseModel):
     finished_at: datetime | None
     submitted_results: int
     missing_results: int
+    mlflow: dict | None = None
 
 
 class AgentEvalRunSummary(BaseModel):
@@ -5197,6 +5198,7 @@ class AgentEvalReport(BaseModel):
     cost: dict
     cases: list[AgentEvalCaseScore]
     trace_export: dict
+    mlflow: dict
     caveats: list[str]
     no_single_score: bool
     generated_at: datetime

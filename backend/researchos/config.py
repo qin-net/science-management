@@ -136,6 +136,13 @@ class Settings(BaseSettings):
     agent_eval_trace_url: str = ""
     agent_eval_trace_token: SecretStr = SecretStr("")
 
+    # Optional MLflow tracking (specs/mlflow-tracking.md). Disabled by default so core
+    # evaluation and experiment APIs keep working without the extra; enable it and point at
+    # a local file store or an HTTP tracking server. The SDK is imported lazily.
+    mlflow_enabled: bool = False
+    mlflow_tracking_uri: str = (REPO_ROOT / "data" / "mlflow").resolve().as_uri()
+    mlflow_experiment_name: str = "researchos"
+
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.
     anthropic_api_key: str = ""
