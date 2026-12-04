@@ -47,3 +47,36 @@ LIT-10 要求以 DOI 与 arXiv ID 去重，相关性使用向量排序并独立�
 - `TEST_E5_MODEL_DIR=… uv run --directory backend pytest -q -s tests/test_literature_ranking.py tests/test_literature_search.py`，67 passed。Transformer 论文与鸟类论文使用固定标题和摘要。英文查询余弦为 0.893/0.722；含 Transformer 的中文查询为 0.875/0.729；纯中文查询为 0.871/0.729。被引次数即使更高也未改变排序。较短的探索查询“面向分布式数据库的一致性协议”在两条标题式输入上未区分正负例，Raft 0.790、鸟类 0.794。此组用例只验证起步能力，近期论文召回率和不同学科的排序质量尚无系统评估。
 - 配置本地模型的浏览器联跑 `literature.spec.ts search-plans.spec.ts` 共 13 passed。浏览器确认显示真实分数，原始来源状态可见，筛选本次结果不增加联网请求。
 - `bash scripts/check.sh` 在 `TEST_E5_MODEL_DIR` 指向固定权重时通过。后端 548 passed、12 skipped，需求映射、Ruff、mypy、迁移漂移、前端类型与生产构建通过。
+
+## 8. 公开检索可选使用远端 BGE-M3
+
+### 8.1 场景、权限与数据
+
+操作者配置向量服务后，项目成员可在公开文献搜索表单勾选「使用远端 BGE-M3 重排本次结果」，然后提交检索。未勾选时按现有 E5 或各来源名次融合。筛选与被引次数沿用原来各自的含义。直接点检索计划的关键词执行普通检索，已勾选状态清空。归档项目、viewer 和其他工作区仍由现有 ACL 拒绝写入式检索。雷达、自动任务、已导入 PDF 和问答正文不进本次远端重排。
+
+`POST /projects/{id}/papers/search` 增量接受 `remote_semantic` 布尔值，默认 false。只有显式 true 且配置有效时才向远端发送公开检索词和本次来源返回的题名、摘要。每篇最多 1500 字符，最多 75 篇，保持跨来源去重后的顺序映射。没有全文、项目名、笔记、用户或工作区标识。向量临时使用，无表或向量库迁移。
+
+### 8.2 服务与失败行为
+
+`SEARCH_EMBEDDING_BASE_URL` 和 `SEARCH_EMBEDDING_API_KEY` 由部署私下配置。仅使用给定主机的 `POST /v1/embeddings`，Bearer 认证，模型 `bge-m3`，单次请求使用字符串数组。禁止重定向。按 `data[].index` 关联输入，验证数量、索引唯一性、1024 维有限数值和非零范数。计算余弦分数，等分保持融合顺序。无题名摘要的条目保留在后面，无语义分数。接口成功时 `ranking=bge_m3_cosine`；既有本地方法值继续兼容。
+
+复用每次搜索的鉴权与限流。远端每进程同时一个请求；失败、限流、预算耗尽或不合法返回使排序整体回到来源融合，并按现有状态提示。无自动重试。响应体上限 4 MiB，结合 `SEARCH_EMBEDDING_BUDGET_SECONDS` 控制耗时。程序日志只记失败种类。新机使用已配置的网关和合成公开文献样例验收，无须下载模型权重。[BGE-M3 模型卡](https://huggingface.co/BAAI/bge-m3) [向量接口字段](https://developers.openai.com/api/reference/resources/embeddings/methods/create)
+
+### 8.3 验收与完成定义
+
+- V1 使用明示选择的有效请求，实际网关返回的中文与英文向量应将匹配文献排在无关文献之前。测试同时给无关文献较高的被引次数，确认它不改变语义排序。
+- V2 省略选择、viewer、跨项目、自动检索和非法字段不发送向量请求。捕获正常请求并核对只有关键词和上游公开元数据。
+- V3 重排响应乱序、缺失、重复索引、NaN、维度错误、429/500、超时与超出上限按契约处理。失败时返回完整融合结果和清楚的状态。
+- V4 浏览器默认普通检索，勾选后发出独立允许的请求并展示响应状态。原本文献检索、去重、本地方法和被引筛选继续通过回归。
+
+先验证真实批量契约，再实现隔离的远端适配器和调用路径，最后跑真实数据库、浏览器与固定样例。记录证据后更新 LIT-10。
+
+### 8.4 部署
+
+将已授权的网关基础地址与密钥导入 API 进程的 `SEARCH_EMBEDDING_BASE_URL` 和 `SEARCH_EMBEDDING_API_KEY`。填基础地址，由程序拼接 `/v1/embeddings`。用服务环境文件承载密钥，代码示例保留空值。启动后从项目页手动勾选远端重排。向量服务暂无配置时，普通检索仍按本地设置或来源融合返回。
+
+### 8.5 验收证据（2026-12-03）
+
+- 真实网关的单次批量调用返回 4 个按索引对应的 1024 维向量。随后通过实际项目检索接口，用可控公开元数据样例走真实 BGE-M3 重排。Transformer 条目的英语分数 0.7629，鸟类条目 0.2452；这两条记录在中文查询下分别为 0.6810 和 0.3089。无关记录有较高的被引数，仍排在后面。普通请求保留来源顺序。
+- 从 `backend` 运行 `.venv/bin/python -m pytest -q tests/test_literature_ranking.py tests/test_literature_search.py tests/test_ask.py`，100 passed，4 skipped。跳过的用例需要本地 E5 权重。真实数据库加受控上游覆盖选项默认关闭、权限检查、仅公开元数据、完整回退、失败状态和响应索引。Ruff 和 mypy（67 个源文件）通过。
+- 浏览器验收执行 `backend/.venv/bin/python scripts/e2e.py literature.spec.ts search-plans.spec.ts ask.spec.ts --workers=1`，22 passed。覆盖普通搜索、显式勾选、请求字段、未配置时的降级、检索词标签、关键词快捷入口、文献导入及问答引用。流程验收后核对两份冷备份和数据卷摘要，暂停容器按原实例恢复，代理重启次数为 0。

@@ -51,6 +51,50 @@ const total = (page: Page, key: string) =>
     `[data-testid="overview-total"][data-key="${key}"] .total-value`,
   );
 
+test("HOME-04: the workspace shows confirmed chapters from the current manuscript version", async ({
+  page,
+}) => {
+  await signUp(page);
+  await createProject(page, "Writing progress");
+  await page.goto("/");
+  const writingProgress = page.getByTestId("project-writing-progress");
+  await expect(writingProgress).toContainText("暂无稿件");
+  await writingProgress.getByRole("link", { name: "查看稿件" }).click();
+  await expect(page).toHaveURL(/#project-questions$/);
+
+  const questions = page.getByRole("region", { name: "研究问题" });
+  await questions.getByRole("button", { name: "新建研究问题" }).click();
+  await questions.getByLabel("问题", { exact: true }).fill("What can we write?");
+  await questions.getByRole("button", { name: "保存研究问题" }).click();
+  await questions.getByRole("button", { name: "打开写作工作区" }).click();
+  const writing = questions.getByRole("region", { name: "写作工作区" });
+  await writing.getByRole("button", { name: "新建稿件" }).click();
+  await writing.getByLabel("稿件标题").fill("Confirmed methods");
+  await writing.getByLabel("草稿", { exact: true }).fill("Original draft");
+  await writing.getByRole("button", { name: "添加章节" }).click();
+  await writing.getByLabel("第 1 章标题").fill("Methods");
+  await writing.getByLabel("确认第 1 章").check();
+  await writing.getByRole("button", { name: "添加章节" }).click();
+  await writing.getByLabel("第 2 章标题").fill("Results");
+  await writing.getByRole("button", { name: "保存稿件新版本" }).click();
+  await expect(writing.getByText("Methods · 已确认")).toBeVisible();
+
+  await page.goto("/");
+  await expect(writingProgress.getByTestId("project-chapter-count")).toHaveText("已确认章节 1 / 2");
+  await writingProgress.getByRole("link", { name: "查看稿件" }).click();
+  await questions.getByRole("button", { name: "打开写作工作区" }).click();
+  await writing.getByRole("button", { name: "修订当前稿件" }).click();
+  await writing.getByRole("textbox", { name: "草稿", exact: true }).fill("Edited draft");
+  await expect(writing.getByLabel("确认第 1 章")).not.toBeChecked();
+  await writing.getByRole("button", { name: "保存稿件新版本" }).click();
+  await expect(writing.getByText("Methods · 待确认")).toBeVisible();
+  await writing.getByLabel("打开稿件版本").selectOption("1");
+  await expect(writing.getByText("Methods · 已确认")).toBeVisible();
+
+  await page.goto("/");
+  await expect(writingProgress.getByTestId("project-chapter-count")).toHaveText("已确认章节 0 / 2");
+});
+
 async function viewerOf(browser: Browser, owner: Page, projectUrl: string) {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -188,6 +232,61 @@ test("N5: changing a task moves the numbers, and the definitions can be opened",
   await basis.getByText("统计口径").click();
   await expect(basis.getByText(/逾期：期限早于/)).toBeVisible();
   await expect(basis.getByText(/已解析：文献的当前版本/)).toBeVisible();
+});
+
+test("N6: task progress has an explicit empty state and excludes cancellations", async ({ page }) => {
+  await signUp(page);
+  const project = await createProject(page, "Progress");
+  await page.goto("/");
+  const progress = page.getByTestId("project-progress");
+  await expect(progress).toContainText("未开始统计");
+  await expect(progress.getByRole("progressbar")).toHaveCount(0);
+
+  await page.goto(project);
+  await addTask(page, "Keep one open", { due: "2020-01-01" });
+  await addTask(page, "Mark one complete");
+  await addTask(page, "Cancel this task");
+  const status = (title: string) =>
+    page.getByTestId("task").filter({ hasText: title }).getByTestId("task-status");
+  await status("Mark one complete").selectOption("done");
+  await expect(page.locator('[data-testid="task-column"][data-status="done"]'))
+    .toContainText("Mark one complete");
+  await status("Cancel this task").selectOption("cancelled");
+  await expect(page.locator('[data-testid="task-column"][data-status="cancelled"]'))
+    .toContainText("Cancel this task");
+
+  await page.goto("/");
+  await expect(progress).toContainText("任务进度 50%");
+  await expect(progress).toContainText("已完成 1 / 2");
+  await expect(progress).toContainText("等待前置 0 · 逾期 1");
+  const meter = progress.getByRole("progressbar", { name: "Progress的任务完成进度" });
+  await expect(meter).toHaveAttribute("value", "1");
+  await expect(meter).toHaveAttribute("max", "2");
+});
+
+test("personal reading marks update only the dashboard reading count", async ({ page }) => {
+  await signUp(page);
+  await createProject(page, "Reading coverage project");
+  await page.getByTestId("upload-input").setInputFiles(fixture("multipage.pdf"));
+  const paper = page.getByTestId("paper-row");
+  await expect(paper.getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
+  await paper.getByRole("link").click();
+  await page.waitForURL(/\/projects\/[^/]+\/papers\/[^/]+$/);
+  const reader = page.url();
+  const mark = page.getByTestId("paper-reading-mark");
+  await mark.getByRole("button", { name: "标记读过" }).click();
+  await expect(mark.getByRole("button", { name: "取消已读标记" })).toBeVisible();
+  await page.goto("/");
+  await expect(total(page, "read")).toHaveText("1 / 1");
+  await expect(total(page, "parsed")).toHaveText("1");
+  await expect(total(page, "noted")).toHaveText("0");
+  await expect(page.getByTestId("project-reading-coverage")).toContainText("我读过 1 / 1");
+
+  await page.goto(reader);
+  await mark.getByRole("button", { name: "取消已读标记" }).click();
+  await expect(mark.getByRole("button", { name: "标记读过" })).toBeVisible();
+  await page.goto("/");
+  await expect(total(page, "read")).toHaveText("0 / 1");
 });
 
 // --- specs/009: papers with notes, and the last 14 days of activity -----------------------

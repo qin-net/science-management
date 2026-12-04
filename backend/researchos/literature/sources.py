@@ -1,4 +1,4 @@
-"""Request building and bounded HTTP for the three sources. No database access here."""
+"""Request building and bounded HTTP for literature sources. No database access here."""
 
 import re
 import time
@@ -16,13 +16,25 @@ from researchos.literature.types import BadResponse, Record
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 CONNECT_TIMEOUT = 3.0
+PUBMED_SPACING = 0.4
 OPENALEX_SELECT = (
     "id,doi,title,publication_year,authorships,cited_by_count,primary_location,"
     "best_oa_location,locations,open_access,abstract_inverted_index"
 )
+OPENALEX_CITATION_FIELDS = "id,doi,title,publication_year"
+OPENALEX_RELATED_FIELDS = (
+    "id,doi,title,publication_year,authorships,cited_by_count,primary_location,primary_topic"
+)
+OPENALEX_RELATED_ROOT_FIELDS = (
+    f"{OPENALEX_RELATED_FIELDS},locations,referenced_works,referenced_works_count"
+)
 CROSSREF_SELECT = (
     "DOI,title,author,issued,published,container-title,abstract,is-referenced-by-count,URL"
 )
+SEMANTIC_SCHOLAR_FIELDS = "paperId,title,authors,year,venue,externalIds,citationCount"
+# ACM Digital Library assigns every record a DOI under this prefix. The "acm" source is a
+# Crossref view limited to that prefix, so no ACM page is fetched or scraped.
+ACM_DOI_PREFIX = "10.1145/"
 _ARXIV_TERM_DROP = re.compile(r"[^\w.\-]", re.UNICODE)
 
 
@@ -39,6 +51,7 @@ class HttpResult:
     status: int
     body: bytes
     headers: httpx.Headers
+    parsed: tuple[list[Record], int | None] | None = None
 
 
 @dataclass
@@ -75,6 +88,14 @@ def arxiv_search_query(query: str, year_from: int | None, year_to: int | None) -
     return text
 
 
+def ieee_api_key(settings: Settings) -> str:
+    """The configured IEEE Xplore key, or an empty string. Tolerates a plain string so tests
+    can set it without constructing a SecretStr."""
+    value = settings.ieee_api_key
+    get = getattr(value, "get_secret_value", None)
+    return str(get()) if callable(get) else str(value or "")
+
+
 def _headers(settings: Settings, source: str) -> dict[str, str]:
     agent = f"ResearchOS/{__version__}"
     if settings.contact_email:
@@ -83,6 +104,8 @@ def _headers(settings: Settings, source: str) -> dict[str, str]:
     if source == "openalex" and settings.openalex_api_key:
         # In a header, not the URL: URLs end up in logs and error messages.
         headers["Authorization"] = f"Bearer {settings.openalex_api_key}"
+    if source == "semantic_scholar" and settings.semantic_scholar_api_key:
+        headers["x-api-key"] = settings.semantic_scholar_api_key.get_secret_value()
     return headers
 
 
@@ -118,6 +141,78 @@ def build_search(
         elif year_to is not None:
             params["filter"] = f"publication_year:<{year_to + 1}"
         return Request(f"{settings.openalex_base_url}/works", params, headers)
+    if source == "pubmed":
+        params = {
+            "db": "pubmed",
+            "term": query,
+            "retmax": limit,
+            "retmode": "json",
+            "sort": "relevance",
+            "tool": "researchos",
+        }
+        if year_from is not None or year_to is not None:
+            params.update({
+                "datetype": "pdat",
+                "mindate": f"{year_from or 1500}/01/01",
+                "maxdate": f"{year_to or datetime.now(UTC).year + 1}/12/31",
+            })
+        if settings.contact_email:
+            params["email"] = settings.contact_email
+        return Request(f"{settings.pubmed_base_url.rstrip('/')}/esearch.fcgi", params, headers)
+    if source == "dblp":
+        if year_from is not None or year_to is not None:
+            return None
+        return Request(
+            f"{settings.dblp_base_url.rstrip('/')}/search/publ/api",
+            {"q": query, "format": "json", "h": limit, "c": 0},
+            headers,
+        )
+    if source == "semantic_scholar":
+        params = {"query": query, "limit": limit, "fields": SEMANTIC_SCHOLAR_FIELDS}
+        if year_from is not None or year_to is not None:
+            params["year"] = (
+                str(year_from) if year_from == year_to else f"{year_from or ''}-{year_to or ''}"
+            )
+        return Request(
+            f"{settings.semantic_scholar_base_url.rstrip('/')}/graph/v1/paper/search",
+            params,
+            headers,
+        )
+    if source == "ieee":
+        key = ieee_api_key(settings)
+        if not key:
+            # The search path reports this explicitly before calling here; never send a request
+            # with an empty credential and never invent results.
+            return None
+        ieee_params: dict[str, str | int] = {
+            # The Xplore Metadata API takes its credential as a query parameter. It must not be
+            # logged; logs.py silences httpx's URL-bearing request line.
+            "apikey": key,
+            "format": "json",
+            "querytext": query,
+            "max_records": limit,
+            "start_record": 1,
+        }
+        if year_from is not None:
+            ieee_params["start_year"] = year_from
+        if year_to is not None:
+            ieee_params["end_year"] = year_to
+        return Request(
+            f"{settings.ieee_base_url.rstrip('/')}/api/v1/search/articles",
+            ieee_params,
+            headers,
+        )
+    if source == "acm":
+        params = {"query.bibliographic": query, "select": CROSSREF_SELECT, "rows": limit}
+        filters = [f"prefix:{ACM_DOI_PREFIX.rstrip('/')}"]
+        if year_from is not None:
+            filters.append(f"from-pub-date:{year_from}")
+        if year_to is not None:
+            filters.append(f"until-pub-date:{year_to}")
+        params["filter"] = ",".join(filters)
+        if settings.contact_email:
+            params["mailto"] = settings.contact_email
+        return Request(f"{settings.acm_base_url.rstrip('/')}/works", params, headers)
     params = {"query.bibliographic": query, "select": CROSSREF_SELECT, "rows": limit}
     filters = []
     if year_from is not None:
@@ -154,9 +249,56 @@ def build_lookup(settings: Settings, source: str, identifier: str) -> Request:
     return Request(url, params, headers)
 
 
+def build_citation_lookup(settings: Settings, doi: str) -> Request:
+    return Request(
+        f"{settings.openalex_base_url}/works/doi:{quote(doi, safe='/')}",
+        {"select": f"{OPENALEX_CITATION_FIELDS},locations,referenced_works,referenced_works_count"},
+        _headers(settings, "openalex"),
+    )
+
+
+def build_citation_works(settings: Settings, filter_: str, limit: int, *, incoming: bool) -> Request:
+    params: dict[str, str | int] = {
+        "filter": filter_,
+        "select": OPENALEX_CITATION_FIELDS,
+        "per_page": limit,
+    }
+    if incoming:
+        params["select"] = f"{OPENALEX_CITATION_FIELDS},referenced_works"
+        params["sort"] = "publication_date:desc"
+    return Request(f"{settings.openalex_base_url}/works", params, _headers(settings, "openalex"))
+
+
+def build_related_lookup(
+    settings: Settings, *, doi: str | None = None, openalex_id: str | None = None
+) -> Request:
+    """One public identifier, never a title: DOI lookups keep the same shape as the citation
+    network; OpenAlex IDs are already validated `W…` values from the paper metadata."""
+    assert (doi is None) != (openalex_id is None)
+    path = f"/works/{openalex_id}" if openalex_id else f"/works/doi:{quote(doi or '', safe='/')}"
+    return Request(
+        f"{settings.openalex_base_url}{path}",
+        {"select": OPENALEX_RELATED_ROOT_FIELDS},
+        _headers(settings, "openalex"),
+    )
+
+
+def build_related_works(settings: Settings, filter_: str, limit: int) -> Request:
+    return Request(
+        f"{settings.openalex_base_url}/works",
+        {
+            "filter": filter_,
+            "select": OPENALEX_RELATED_FIELDS,
+            "per_page": limit,
+            "sort": "cited_by_count:desc",
+        },
+        _headers(settings, "openalex"),
+    )
+
+
 def fetch(request: Request, timeout: float) -> HttpResult:
     """One GET with a hard overall deadline and a body cap. Redirects are not followed: the
-    three hosts are fixed, and a redirect would be a way to reach another one."""
+    hosts are fixed, and a redirect would be a way to reach another one."""
     deadline = time.monotonic() + timeout
     limits = httpx.Timeout(timeout, connect=min(CONNECT_TIMEOUT, timeout))
     try:
@@ -185,6 +327,36 @@ def fetch(request: Request, timeout: float) -> HttpResult:
         raise FetchUnavailable("invalid url") from exc
 
 
+def fetch_pubmed_search(request: Request, timeout: float) -> HttpResult:
+    """Fetch ESearch and one batch of ESummary over the same gateway lock and time budget."""
+    deadline = time.monotonic() + timeout
+    search = fetch(request, timeout)
+    if not 200 <= search.status < 300:
+        return search
+    ids, total = parsers.parse_pubmed_ids(search.body, int(request.params["retmax"]))
+    if not ids:
+        search.parsed = ([], total)
+        return search
+
+    remaining = deadline - time.monotonic() - PUBMED_SPACING
+    if remaining <= 0:
+        raise FetchTimeout()
+    time.sleep(PUBMED_SPACING)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise FetchTimeout()
+    params = {"db": "pubmed", "id": ",".join(ids), "retmode": "json", "tool": "researchos"}
+    if "email" in request.params:
+        params["email"] = str(request.params["email"])
+    summary = fetch(
+        Request(f"{request.url.rsplit('/', 1)[0]}/esummary.fcgi", params, request.headers),
+        remaining,
+    )
+    if 200 <= summary.status < 300:
+        summary.parsed = (parsers.parse_pubmed_summaries(summary.body, ids), total)
+    return summary
+
+
 def retry_after_seconds(headers: httpx.Headers, default: float) -> float:
     raw = headers.get("retry-after", "").strip()
     if raw.isdigit():
@@ -200,11 +372,23 @@ def retry_after_seconds(headers: httpx.Headers, default: float) -> float:
     return default
 
 
-def parse_search(source: str, body: bytes) -> tuple[list[Record], int | None]:
+def parse_search(
+    source: str, body: bytes, *, limit: int = 25
+) -> tuple[list[Record], int | None]:
     if source == "arxiv":
         return parsers.parse_arxiv(body)
     if source == "openalex":
         return parsers.parse_openalex_search(body)
+    if source == "pubmed":
+        raise BadResponse("PubMed results require matching document summaries")
+    if source == "dblp":
+        return parsers.parse_dblp_search(body, limit)
+    if source == "semantic_scholar":
+        return parsers.parse_semantic_scholar_search(body, limit)
+    if source == "ieee":
+        return parsers.parse_ieee_search(body, limit)
+    if source == "acm":
+        return parsers.parse_acm_search(body, limit)
     return parsers.parse_crossref_search(body)
 
 

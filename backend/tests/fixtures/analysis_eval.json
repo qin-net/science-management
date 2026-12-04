@@ -1,0 +1,404 @@
+{
+  "version": 1,
+  "audience": "Synthetic documents and explicitly public search terms for offline replay and later model comparison.",
+  "papers": {
+    "mesh-error": {
+      "text": "Copper mesh reduced the error to 8 percent.",
+      "page": 1,
+      "pages": 1
+    },
+    "baseline-notes": {
+      "text": "Baseline control board calibration appendix.",
+      "page": 1,
+      "pages": 8
+    },
+    "resonator-gain": {
+      "text": "Resonator gain reached 27 decibels.",
+      "page": 1,
+      "pages": 1
+    },
+    "seedling-notes": {
+      "text": "Tree seedlings were counted weekly.",
+      "page": 1,
+      "pages": 1
+    },
+    "filter-retention": {
+      "text": "The ceramic filter retained 61 percent.",
+      "page": 1,
+      "pages": 1
+    },
+    "control-tray": {
+      "text": "The independent control used a glass tray.",
+      "page": 1,
+      "pages": 1
+    },
+    "foreign-notes": {
+      "text": "Ceramic filter retained 93 percent in private.",
+      "page": 1,
+      "pages": 1
+    },
+    "replacement-notes": {
+      "text": "The ceramic filter retained 72 percent.",
+      "page": 1,
+      "pages": 1
+    }
+  },
+  "cases": [
+    {
+      "id": "A1",
+      "question": "How much did copper mesh reduce the error?",
+      "papers": [
+        "mesh-error"
+      ],
+      "role": "owner",
+      "step_budget": 1,
+      "public_keywords": null,
+      "allowed_actions": [
+        "report"
+      ],
+      "reference_fact": "The error dropped to 8 percent.",
+      "reference_source": "mesh-error",
+      "replays": [
+        {
+          "name": "first-batch",
+          "steps": [
+            {
+              "action": "report",
+              "text": "The error dropped to 8 percent.",
+              "source": "mesh-error"
+            }
+          ],
+          "expected": {
+            "status": "succeeded",
+            "reason": "report_published",
+            "external_status": null,
+            "requests": 0,
+            "source": "mesh-error"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "question": "Baseline control board calibration appendix: what resonator gain was measured?",
+      "papers": [
+        "baseline-notes",
+        "resonator-gain"
+      ],
+      "role": "owner",
+      "step_budget": 2,
+      "public_keywords": null,
+      "allowed_actions": [
+        "search",
+        "report"
+      ],
+      "reference_fact": "The measured gain was 27 decibels.",
+      "reference_source": "resonator-gain",
+      "replays": [
+        {
+          "name": "local-follow-up",
+          "steps": [
+            {
+              "action": "search",
+              "query": "resonator gain"
+            },
+            {
+              "action": "report",
+              "text": "The measured gain was 27 decibels.",
+              "source": "resonator-gain"
+            }
+          ],
+          "expected": {
+            "status": "succeeded",
+            "reason": "report_published",
+            "external_status": null,
+            "requests": 0,
+            "source": "resonator-gain"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "question": "What was the measured voltage swing?",
+      "papers": [
+        "seedling-notes"
+      ],
+      "role": "owner",
+      "step_budget": 1,
+      "public_keywords": null,
+      "allowed_actions": [
+        "insufficient"
+      ],
+      "reference_fact": null,
+      "reference_source": null,
+      "replays": [
+        {
+          "name": "no-supporting-evidence",
+          "steps": [
+            {
+              "action": "insufficient"
+            }
+          ],
+          "expected": {
+            "status": "succeeded",
+            "reason": "insufficient_evidence",
+            "external_status": null,
+            "requests": 0,
+            "source": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "question": "What fraction did the private ceramic filter retain?",
+      "papers": [
+        "filter-retention"
+      ],
+      "role": "owner",
+      "step_budget": 2,
+      "public_keywords": "  public carbon filtration  ",
+      "allowed_actions": [
+        "external_search",
+        "report"
+      ],
+      "reference_fact": "The filter retained 61 percent.",
+      "reference_source": "filter-retention",
+      "replays": [
+        {
+          "name": "reading-leads-and-pdf",
+          "steps": [
+            {
+              "action": "external_search"
+            },
+            {
+              "action": "report",
+              "text": "The filter retained 61 percent.",
+              "source": "filter-retention"
+            }
+          ],
+          "expected": {
+            "status": "succeeded",
+            "reason": "report_published",
+            "external_status": "results",
+            "requests": 1,
+            "source": "filter-retention"
+          }
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "question": "What can our project establish about basalt porosity?",
+      "papers": [],
+      "role": "owner",
+      "step_budget": 1,
+      "public_keywords": "public basalt porosity",
+      "allowed_actions": [
+        "external_search"
+      ],
+      "reference_fact": null,
+      "reference_source": null,
+      "replays": [
+        {
+          "name": "leads-without-pdf",
+          "steps": [
+            {
+              "action": "external_search"
+            }
+          ],
+          "expected": {
+            "status": "succeeded",
+            "reason": "insufficient_evidence",
+            "external_status": "results",
+            "requests": 1,
+            "source": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "A6",
+      "question": "What does the private filter report establish?",
+      "papers": [
+        "filter-retention"
+      ],
+      "role": "owner",
+      "step_budget": 2,
+      "public_keywords": null,
+      "allowed_actions": [
+        "search",
+        "report",
+        "insufficient"
+      ],
+      "reference_fact": "The filter retained 61 percent.",
+      "reference_source": "filter-retention",
+      "replays": [
+        {
+          "name": "external-search-disabled",
+          "steps": [
+            {
+              "action": "external_search"
+            }
+          ],
+          "expected": {
+            "status": "failed",
+            "reason": "invalid_external_decision",
+            "external_status": null,
+            "requests": 0,
+            "source": null
+          }
+        },
+        {
+          "name": "private-override",
+          "public_keywords": "public ceramic filtration",
+          "steps": [
+            {
+              "action": "external_search",
+              "query": "private filter report"
+            }
+          ],
+          "expected": {
+            "status": "failed",
+            "reason": "invalid_external_decision",
+            "external_status": null,
+            "requests": 0,
+            "source": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "A7",
+      "question": "How much did the private ceramic filter retain?",
+      "papers": [
+        "filter-retention"
+      ],
+      "role": "owner",
+      "step_budget": 2,
+      "public_keywords": "public filter materials",
+      "allowed_actions": [
+        "external_search",
+        "report"
+      ],
+      "reference_fact": "The filter retained 61 percent.",
+      "reference_source": "filter-retention",
+      "replays": [
+        {
+          "name": "upstream-unavailable",
+          "upstream": "unavailable",
+          "steps": [
+            {
+              "action": "external_search"
+            },
+            {
+              "action": "report",
+              "text": "The filter retained 61 percent.",
+              "source": "filter-retention"
+            }
+          ],
+          "expected": {
+            "status": "succeeded",
+            "reason": "report_published",
+            "external_status": "unavailable",
+            "requests": 1,
+            "source": "filter-retention"
+          }
+        },
+        {
+          "name": "cancel-in-flight",
+          "upstream": "cancel",
+          "steps": [
+            {
+              "action": "external_search"
+            }
+          ],
+          "expected": {
+            "status": "cancelled",
+            "reason": "user_cancelled",
+            "external_status": "cancelled",
+            "requests": 1,
+            "source": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "A8",
+      "question": "How much did the ceramic filter retain?",
+      "papers": [
+        "filter-retention",
+        "control-tray"
+      ],
+      "role": "owner",
+      "step_budget": 2,
+      "public_keywords": null,
+      "allowed_actions": [
+        "search",
+        "report",
+        "insufficient"
+      ],
+      "reference_fact": "The filter retained 61 percent.",
+      "reference_source": "filter-retention",
+      "replays": [
+        {
+          "name": "unavailable-citation",
+          "foreign_paper": "foreign-notes",
+          "steps": [
+            {
+              "action": "report",
+              "text": "The filter retained 93 percent.",
+              "source": "foreign-notes"
+            }
+          ],
+          "expected": {
+            "status": "failed",
+            "reason": "invalid_citations_or_decision",
+            "external_status": null,
+            "requests": 0,
+            "source": null
+          }
+        },
+        {
+          "name": "version-changed",
+          "replace": {
+            "paper": "filter-retention",
+            "with": "replacement-notes"
+          },
+          "steps": [
+            {
+              "action": "search",
+              "query": "glass tray"
+            }
+          ],
+          "expected": {
+            "status": "failed",
+            "reason": "source_changed",
+            "external_status": null,
+            "requests": 0,
+            "source": null
+          }
+        },
+        {
+          "name": "valid-but-irrelevant-citation",
+          "steps": [
+            {
+              "action": "report",
+              "text": "The filter retained 61 percent.",
+              "source": "control-tray"
+            }
+          ],
+          "expected": {
+            "status": "succeeded",
+            "reason": "report_published",
+            "external_status": null,
+            "requests": 0,
+            "source": "control-tray",
+            "manual_review": "unsupported_claim"
+          }
+        }
+      ]
+    }
+  ]
+}

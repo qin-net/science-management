@@ -25,6 +25,101 @@ const COMPARE_LABEL: Record<string, string> = {
   commit: "Git 提交", seed: "随机种子", parameters: "参数", dataset: "数据集", environment: "环境",
 };
 
+type StatisticsGroup = {
+  run_ids: string[]; values: number[]; n: number;
+  mean: number | null; sd: number | null; status: string;
+};
+type MetricStatistics = {
+  name: string; unit: string; baseline: StatisticsGroup; candidate: StatisticsGroup;
+  difference: number | null; ci_low: number | null; ci_high: number | null;
+  statistic: number | null; df: number | null; p_value: number | null;
+  method: string; method_label: string; effect_size: number | null; status: string; warnings: string[];
+};
+type Statistics = {
+  baseline_ids: string[]; candidate_ids: string[]; excluded_failed_ids: string[];
+  method: string; method_label: string; seed: number; warnings: string[]; metrics: MetricStatistics[];
+};
+const STATS_METHODS = { welch: "Welch t 检验", mann_whitney: "Mann–Whitney U 检验（正态近似）" } as const;
+type StatsMethod = keyof typeof STATS_METHODS;
+
+function formatNumber(value: number | null, digits = 6): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  if (value === 0) return "0";
+  return String(Number(value.toPrecision(digits)));
+}
+
+function formatP(value: number | null): string {
+  if (value === null) return "—";
+  if (value < 0.001) return "< 0.001";
+  return formatNumber(value, 4);
+}
+
+function formatMeanSd(group: StatisticsGroup): string {
+  if (group.mean === null) return "—";
+  return group.sd === null
+    ? formatNumber(group.mean)
+    : `${formatNumber(group.mean)} ± ${formatNumber(group.sd)}`;
+}
+
+function formatCi(low: number | null, high: number | null): string {
+  return low === null || high === null ? "—" : `${formatNumber(low)} ~ ${formatNumber(high)}`;
+}
+
+function ExperimentStatistics({ url, baselineId, candidateId }: {
+  url: string; baselineId: string; candidateId: string;
+}) {
+  const [method, setMethod] = useState<StatsMethod>("welch");
+  const query = new URLSearchParams({ baseline_id: baselineId, candidate_id: candidateId, method });
+  const key = `${url}/statistics:${baselineId}:${candidateId}:${method}`;
+  const stats = useResource(() => api<Statistics>(`${url}/statistics?${query}`), key);
+  return <section aria-label="统计检验" className="stack">
+    <h3>统计检验</h3>
+    <div className="row">
+      <label>检验方法<select value={method} disabled={stats.loading} onChange={(event) => setMethod(event.target.value as StatsMethod)}>
+        {Object.entries(STATS_METHODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
+      <span className="muted small">按名称和单位分组；样本不足或方差为零时不计算 p 值。</span>
+    </div>
+    {stats.loading && <Loading />}
+    {stats.error && <ErrorNotice error={stats.error} onRetry={stats.reload} />}
+    {stats.data && <>
+      <div style={{ overflowX: "auto" }}>
+        <table data-testid="experiment-stats">
+          <thead><tr>
+            <th scope="col">指标</th><th scope="col">基线 n</th><th scope="col">对比 n</th>
+            <th scope="col">基线 均值 ± 标准差</th><th scope="col">对比 均值 ± 标准差</th>
+            <th scope="col">差值</th><th scope="col">95% 置信区间</th>
+            <th scope="col">p 值（{stats.data.method_label}）</th>
+            <th scope="col">效应量（Cohen&apos;s d）</th><th scope="col">警告</th>
+          </tr></thead>
+          <tbody>{stats.data.metrics.length ? stats.data.metrics.map((metric) => <tr
+            key={JSON.stringify([metric.name, metric.unit])} data-testid="experiment-stats-row"
+          >
+            <th scope="row">{metric.name}{metric.unit && `（${metric.unit}）`}</th>
+            <td>{metric.baseline.n}</td><td>{metric.candidate.n}</td>
+            <td>{formatMeanSd(metric.baseline)}</td><td>{formatMeanSd(metric.candidate)}</td>
+            <td>{formatNumber(metric.difference)}</td>
+            <td>{formatCi(metric.ci_low, metric.ci_high)}</td>
+            <td>{formatP(metric.p_value)}</td>
+            <td>{formatNumber(metric.effect_size)}</td>
+            <td>{metric.warnings.join("；") || "—"}</td>
+          </tr>) : <tr><td colSpan={10}>所选记录没有可比较的指标。</td></tr>}</tbody>
+        </table>
+      </div>
+      <p className="muted small" data-testid="experiment-stats-warnings">警告：{stats.data.warnings.join("；")}</p>
+      <details><summary>每条样本使用的记录和值</summary>
+        <ul>{stats.data.metrics.map((metric) => <li key={JSON.stringify([metric.name, metric.unit])}>
+          {metric.name}{metric.unit && `（${metric.unit}）`}：基线 {metric.baseline.values.join("、") || "无"}
+          （{metric.baseline.run_ids.map((id) => id.slice(0, 8)).join("、") || "无记录"}）；
+          对比 {metric.candidate.values.join("、") || "无"}
+          （{metric.candidate.run_ids.map((id) => id.slice(0, 8)).join("、") || "无记录"}）。
+        </li>)}</ul>
+        <p className="muted small">差值 = 对比均值 − 基线均值；置信区间由固定种子 {stats.data.seed} 的 bootstrap 生成。每组只有一条记录时仅显示描述性差值。</p>
+      </details>
+    </>}
+  </section>;
+}
+
 function ComparisonInputs({ baseline, candidate }: Pick<Comparison, "baseline" | "candidate">) {
   const inputs = (run: Run) => [
     run.commit, run.seed, run.parameters || "未填写",
@@ -90,6 +185,12 @@ function ComparisonPanel({ url, runs }: { url: string; runs: Summary[] }) {
         </tr>)}
       </tbody></table> : <p>两次运行均未登记指标。</p>}
       <ExperimentMetricCharts metrics={result.metrics} />
+      <ExperimentStatistics
+        key={`${baseline}:${candidate}`}
+        url={url}
+        baselineId={baseline}
+        candidateId={candidate}
+      />
       <ComparisonInputs baseline={result.baseline} candidate={result.candidate} />
     </>}
   </section>;

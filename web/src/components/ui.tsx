@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
+import { NotificationBell } from "@/components/Notifications";
 import { ApiFailure, describeCode, sendJson } from "@/lib/api";
 import type { Job, JobStatus } from "@/lib/types";
 
@@ -20,6 +21,10 @@ export function Header({ children }: { children?: ReactNode }) {
       <Link className="brand" href="/">
         Research<span>OS</span>
       </Link>
+      <Link href="/time-machine" data-testid="time-machine-nav">
+        时间机器
+      </Link>
+      <NotificationBell />
       {children}
       <div className="spacer" />
       <button onClick={logout}>退出</button>

@@ -19,7 +19,14 @@ const SOURCE_NAMES: Record<SourceName, string> = {
   arxiv: "arXiv",
   openalex: "OpenAlex",
   crossref: "Crossref",
+  pubmed: "PubMed",
+  dblp: "DBLP",
+  semantic_scholar: "Semantic Scholar",
+  ieee: "IEEE Xplore",
+  acm: "ACM Digital Library",
 };
+const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as SourceName[];
+const DEFAULT_SOURCES: SourceName[] = ["arxiv", "openalex", "crossref"];
 
 const STATUS_LABELS: Record<SourceStatus, string> = {
   ok: "正常",
@@ -31,6 +38,7 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
   throttled: "本地限速",
   bad_request: "请求被拒",
   bad_response: "响应不可用",
+  unauthorized: "未授权",
 };
 
 const RANKING_NOTES: Record<SearchResponse["ranking_status"], string> = {
@@ -87,6 +95,7 @@ function SourceBadges({ sources }: { sources: SearchResponse["sources"] }) {
           data-testid="source-status"
           data-source={name}
           data-status={report.status}
+          data-reason={report.reason ?? undefined}
         >
           <span className={`badge ${report.status === "ok" ? "succeeded" : "failed"}`}>
             {SOURCE_NAMES[name]}：{STATUS_LABELS[report.status]}
@@ -125,9 +134,13 @@ function ResultItem({
   const [error, setError] = useState<ApiFailure | null>(null);
   const inProject = imported ?? result.in_project;
   const identifiable = Boolean(result.doi || result.arxiv_id);
+  const pubmedUrl = result.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${result.pmid}/` : null;
+  const pmcUrl = result.pmcid ? `https://pmc.ncbi.nlm.nih.gov/articles/${result.pmcid}/` : null;
   const links = [
     ["开放获取链接", httpUrl(result.open_access_url)],
-    ["来源页面", httpUrl(result.landing_url)],
+    ["来源页面", result.landing_url === pubmedUrl ? null : httpUrl(result.landing_url)],
+    [`PMID ${result.pmid}`, pubmedUrl],
+    [`PMCID ${result.pmcid}`, pmcUrl],
   ] as const;
 
   async function importIt() {
@@ -156,6 +169,7 @@ function ResultItem({
         来源：{result.sources.map((name) => SOURCE_NAMES[name]).join("、")}
         {result.doi && ` · DOI ${result.doi}`}
         {result.arxiv_id && ` · arXiv ${result.arxiv_id}`}
+        {result.ieee_id && ` · IEEE ${result.ieee_id}`}
       </span>
       {typeof result.relevance === "number" && (
         <span className="small" data-testid="result-relevance">语义相关性 {result.relevance.toFixed(3)}</span>
@@ -272,11 +286,17 @@ export function LiteratureSearch({
   const [query, setQuery] = useState("");
   const [yearFrom, setYearFrom] = useState("");
   const [yearTo, setYearTo] = useState("");
+  const [remoteSemantic, setRemoteSemantic] = useState(false);
+  const [sources, setSources] = useState<SourceName[]>(DEFAULT_SOURCES);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const dblpHasYears = sources.includes("dblp") && Boolean(yearFrom || yearTo);
+  const usesSemanticScholar = sources.includes("semantic_scholar");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await runSearch(query, yearFrom, yearTo);
+    const useRemote = remoteSemantic;
+    setRemoteSemantic(false);
+    await runSearch(query, yearFrom, yearTo, useRemote);
   }
 
   // A keyword from a search plan (specs/016) fills the form and runs the same search.
@@ -284,11 +304,14 @@ export function LiteratureSearch({
     setQuery(words);
     setYearFrom(from === null ? "" : String(from));
     setYearTo(to === null ? "" : String(to));
+    setRemoteSemantic(false);
     await runSearch(words, from === null ? "" : String(from), to === null ? "" : String(to));
   }
 
-  async function runSearch(words: string, from: string, to: string) {
-    const body: Record<string, unknown> = { query: words.trim() };
+  async function runSearch(words: string, from: string, to: string, useRemote = false) {
+    if (!sources.length || (sources.includes("dblp") && (from || to))) return;
+    const body: Record<string, unknown> = { query: words.trim(), sources };
+    if (useRemote && !usesSemanticScholar) body.remote_semantic = true;
     for (const [field, value] of [["year_from", from], ["year_to", to]]) {
       if (value.trim()) {
         body[field] = Number(value.trim());
@@ -299,7 +322,7 @@ export function LiteratureSearch({
     setResponse(null);
     setImported({});
     setFilters(EMPTY_FILTERS);
-    setAsked(Object.values(SOURCE_NAMES));
+    setAsked(sources.map((source) => SOURCE_NAMES[source]));
     try {
       setResponse(await sendJson<SearchResponse>(`/projects/${projectId}/papers/search`, "POST", body));
     } catch (failure) {
@@ -340,7 +363,7 @@ export function LiteratureSearch({
   return (
     <section className="panel" data-testid="literature-search">
       <h2>检索文献</h2>
-      <SearchPlans projectId={projectId} busy={searching} onSearch={searchFor} />
+      <SearchPlans projectId={projectId} busy={searching || !sources.length} onSearch={searchFor} />
       <form className="stack" onSubmit={(event) => void submit(event)}>
         <label>
           关键词
@@ -376,9 +399,58 @@ export function LiteratureSearch({
               onChange={(event) => setYearTo(event.target.value)}
             />
           </label>
-          <button className="primary" disabled={searching}>
+          <button className="primary" disabled={searching || !sources.length || dblpHasYears}>
             {searching ? "检索中…" : "检索"}
           </button>
+        </div>
+        <fieldset className="search-filters row">
+          <legend>检索来源</legend>
+          {SOURCE_OPTIONS.map((name) => (
+            <label className="row" key={name}>
+              <input type="checkbox" checked={sources.includes(name)} disabled={searching}
+                onChange={(event) => {
+                  const selected = event.target.checked;
+                  setSources((old) => selected ? [...old, name] : old.filter((item) => item !== name));
+                }} />{SOURCE_NAMES[name]}
+            </label>
+          ))}
+          {sources.includes("pubmed") && (
+            <a href="https://www.ncbi.nlm.nih.gov/About/disclaimer.html" target="_blank"
+              rel="noreferrer" className="small">NCBI 使用声明</a>
+          )}
+          {usesSemanticScholar && (
+            <a href="https://api.semanticscholar.org/license/" target="_blank"
+              rel="noreferrer" className="small">Semantic Scholar API 条款</a>
+          )}
+          {sources.includes("ieee") && (
+            <a href="https://developer.ieee.org/docs/read/Metadata_API_details" target="_blank"
+              rel="noreferrer" className="small">IEEE Xplore API 条款</a>
+          )}
+          {sources.includes("acm") && (
+            <span className="muted small" role="status" data-testid="acm-note">
+              ACM 记录来自 Crossref 的 10.1145 元数据，不抓取 ACM 页面。
+            </span>
+          )}
+        </fieldset>
+        {sources.includes("dblp") && (
+          <p className="muted small" role="status">DBLP 不支持年份范围。检索前请清除年份或取消选择 DBLP。</p>
+        )}
+        <div className="stack">
+          <label className="row small">
+            <input
+              type="checkbox"
+              aria-describedby="remote-ranking-description"
+              checked={remoteSemantic && !usesSemanticScholar}
+              disabled={searching || usesSemanticScholar}
+              onChange={(event) => setRemoteSemantic(event.target.checked)}
+            />
+            使用远端 BGE-M3 重排本次结果
+          </label>
+          <p id="remote-ranking-description" className="muted small">
+            {usesSemanticScholar
+              ? "选用 Semantic Scholar 时，在本服务内完成排序。"
+              : "发送本次检索词和公开文献的题名、摘要。"}
+          </p>
         </div>
       </form>
       {searching && (
@@ -394,6 +466,7 @@ export function LiteratureSearch({
           {response.results.length > 0 && (
             <>
               <p className="muted small" data-testid="ranking-note">
+                {response.ranking === "bge_m3_cosine" && "BGE-M3 · "}
                 {RANKING_NOTES[response.ranking_status]}
               </p>
               <fieldset className="stack search-filters">
@@ -416,6 +489,7 @@ export function LiteratureSearch({
                       <option value="">不限</option>
                       <option value="openalex">OpenAlex</option>
                       <option value="crossref">Crossref</option>
+                      <option value="semantic_scholar">Semantic Scholar</option>
                     </select>
                   </label>
                   {filters.citationSource && (

@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from researchos import events
+from researchos import events, team_roles
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError
@@ -58,7 +58,15 @@ def register(payload: RegisterRequest, response: Response, db: Session = Depends
     workspace = Workspace(name=name, created_by=user.id)
     db.add(workspace)
     db.flush()
-    db.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="owner"))
+    db.add(
+        WorkspaceMember(
+            workspace_id=workspace.id,
+            user_id=user.id,
+            role="owner",
+            research_role="owner",
+            capabilities=list(team_roles.CAPABILITIES),
+        )
+    )
     events.record(
         db,
         event_type="workspace.created",

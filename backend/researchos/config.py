@@ -2,9 +2,10 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +23,10 @@ class Settings(BaseSettings):
     # SQLAlchemy URL; postgresql+psycopg:// is the only supported driver.
     database_url: str = ""
     storage_dir: Path = REPO_ROOT / "data" / "files"
+    storage_backend: Literal["local", "s3"] = "local"
+    storage_s3_bucket: str = ""
+    storage_s3_endpoint: str = ""
+    storage_s3_region: str = "us-east-1"
     max_upload_mb: int = Field(default=50, gt=0)
 
     session_ttl_hours: int = Field(default=168, gt=0)
@@ -29,15 +34,41 @@ class Settings(BaseSettings):
     allow_registration: bool = True
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    pandoc_binary: str = "pandoc"
+    manuscript_xelatex_binary: str = "xelatex"
+    # WRITE-03 compile seam. This slice never executes a local TeX binary and has no
+    # sandboxed compiler adapter, so an empty value (or any value) reports
+    # ``compiler_unavailable`` instead of producing a PDF.
+    manuscript_latex_sandbox_compiler: str = ""
+
     parser_default: str = "pdfium"
     parse_timeout_seconds: int = Field(default=600, gt=0)
     parse_max_attempts: int = Field(default=3, gt=0)
     parse_retry_base_seconds: float = Field(default=5.0, ge=0)
     docling_python: str = ""
 
+    # Optional GROBID (READ-05). Empty disables it; the deterministic parser is always available.
+    grobid_base_url: str = ""
+    grobid_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+
     worker_poll_seconds: float = Field(default=1.0, gt=0)
     worker_lease_seconds: int = Field(default=60, ge=5)
     worker_stale_seconds: int = Field(default=30, ge=5)
+
+    # Notification outbox (AUDIT-08). Email is optional and is never sent unless SMTP is
+    # configured; tests inject a fake adapter instead.
+    notification_batch_size: int = Field(default=50, ge=1, le=500)
+    notification_max_attempts: int = Field(default=5, ge=1, le=50)
+    notification_retry_base_seconds: float = Field(default=30.0, ge=0)
+    notification_scan_seconds: float = Field(default=60.0, ge=0)
+    notification_meeting_lead_seconds: int = Field(default=3600, ge=0)
+    notification_task_due_days: int = Field(default=1, ge=0, le=30)
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from: str = ""
+    smtp_starttls: bool = True
 
     # Literature search (specs/002). Base URLs exist so tests and e2e can point at a local
     # upstream; production keeps the defaults.
@@ -46,13 +77,64 @@ class Settings(BaseSettings):
     arxiv_base_url: str = "https://export.arxiv.org"
     openalex_base_url: str = "https://api.openalex.org"
     crossref_base_url: str = "https://api.crossref.org"
+    pubmed_base_url: str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+    dblp_base_url: str = "https://dblp.org"
+    semantic_scholar_base_url: str = "https://api.semanticscholar.org"
+    semantic_scholar_api_key: SecretStr = SecretStr("")
+    # IEEE Xplore Metadata API (specs/ieee-acm-sources). Without the key the source reports
+    # itself unavailable and sends no request; it never falls back to scraping.
+    ieee_api_key: SecretStr = SecretStr("")
+    ieee_base_url: str = "https://ieeexploreapi.ieee.org"
+    # The ACM view is a filtered view of Crossref metadata for the DOI prefix 10.1145.
+    # Production talks to Crossref itself; the separate setting lets tests point at a stub.
+    acm_base_url: str = "https://api.crossref.org"
     search_source_timeout_seconds: float = Field(default=10.0, gt=0)
     search_max_wait_seconds: float = Field(default=8.0, ge=0)
     search_embedding_model_dir: str = ""
+    search_embedding_base_url: str = ""
+    search_embedding_api_key: str = ""
     search_embedding_budget_seconds: float = Field(default=12, gt=0, le=30)
     search_cache_ttl_seconds: int = Field(default=21600, ge=0)
     search_user_per_minute: int = Field(default=10, gt=0)
     arxiv_min_interval_seconds: float = Field(default=3.0, ge=0)
+
+    # Local full-text index (specs/044). Empty disables private embedding.
+    private_embedding_model_dir: str = ""
+    paperqa_enabled: bool = False
+
+    # Notebook execution seam (specs/lab-notebook-runner.md). The runner bridge fronts
+    # JupyterHub or a container runner. An empty URL means execution is explicitly
+    # unavailable; JupyterHub's own login URL is not an execution contract.
+    notebook_runner_url: str = ""
+    notebook_runner_token: SecretStr = SecretStr("")
+    notebook_runner_name: str = "container-runner"
+    notebook_runner_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    jupyterhub_url: str = ""
+
+    # Browser Worker (specs/browser-worker.md). Playwright is imported lazily; if it is not
+    # installed the tool answers 503 instead of pretending a page was read.
+    browser_user_per_minute: int = Field(default=10, gt=0)
+    browser_timeout_seconds: float = Field(default=15.0, gt=0, le=30)
+    browser_max_redirects: int = Field(default=5, ge=0, le=10)
+    browser_max_text_chars: int = Field(default=20_000, gt=0, le=100_000)
+    browser_screenshot_max_bytes: int = Field(default=2 * 1024 * 1024, gt=0)
+    browser_download_max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    # Comma-separated allowlist; empty means any public host that passes the SSRF rules.
+    browser_allowed_domains: str = ""
+
+    # Project test execution seam (specs/code-test-runs.md). This is a separate bridge
+    # contract from the notebook runner (/test-runs, not /jobs), so there is deliberately
+    # no fallback to NOTEBOOK_RUNNER_URL. Empty means code.test is explicitly unavailable.
+    code_test_runner_url: str = ""
+    code_test_runner_token: SecretStr = SecretStr("")
+    code_test_runner_name: str = "test-runner"
+
+    # Agent evaluation trace-export seam (specs/agent-evaluation.md). The adapter name is
+    # recorded in the report, but this slice never uploads traces. An empty adapter or URL
+    # means the report explicitly states unavailable.
+    agent_eval_trace_adapter: str = ""
+    agent_eval_trace_url: str = ""
+    agent_eval_trace_token: SecretStr = SecretStr("")
 
     # Model calls (specs/007). The key is only ever read from the environment and is never
     # logged or returned. The limits are placeholders until the user states a cost ceiling.

@@ -18,19 +18,21 @@ logger = logging.getLogger(__name__)
 _slot = threading.BoundedSemaphore(1)
 
 
-@lru_cache(maxsize=1)
-def _load(model_dir: str):
+@lru_cache(maxsize=2)
+def _load(model_dir: str, max_length: int = 192, *, memory_arena: bool = True):
     # Import the optional extra only after an operator configures local weights.
     from onnxruntime import InferenceSession, SessionOptions
     from tokenizers import Tokenizer
 
     path = Path(model_dir)
     tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
-    tokenizer.enable_truncation(max_length=192)
+    tokenizer.enable_truncation(max_length=max_length)
     padding = tokenizer.token_to_id("<pad>")
     if padding is None:
         raise ValueError("missing padding identifier")
     options = SessionOptions()
+    options.enable_cpu_mem_arena = memory_arena
+    options.enable_mem_pattern = memory_arena
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
     return (
@@ -62,6 +64,18 @@ def _vectors(tokenizer, padding: int, session, texts: list[str]):
     return pooled / np.linalg.norm(pooled, axis=1, keepdims=True)
 
 
+def passage_texts(candidates: list[Merged], char_limit: int) -> list[tuple[int, str]]:
+    return [
+        (index, content[:char_limit])
+        for index, item in enumerate(candidates)
+        if (
+            content := "\n".join(
+                part.strip() for part in (item.title, item.abstract) if part
+            ).strip()
+        )
+    ]
+
+
 def rerank(
     model_dir: str, budget: float, query: str, candidates: list[Merged]
 ) -> tuple[str, list[tuple[Merged, float | None]]]:
@@ -73,13 +87,8 @@ def rerank(
         return "budget_exceeded", fallback
 
     passages = [
-        (index, "passage: " + content[:MAX_INPUT_CHARS])
-        for index, item in enumerate(candidates)
-        if (
-            content := "\n".join(
-                part.strip() for part in (item.title, item.abstract) if part
-            ).strip()
-        )
+        (index, "passage: " + content)
+        for index, content in passage_texts(candidates, MAX_INPUT_CHARS)
     ]
     if not passages:
         return "no_text", fallback

@@ -32,6 +32,17 @@ test("S028 captures sources and displays a same-window baseline after reloading"
   await expect(radar.getByRole("heading", { name: "本窗口移出（0）" })).toBeVisible();
   await expect(radar.getByText(/（缓存）/)).toBeVisible();
   await expect(radar.getByText(/最近采样/)).toBeVisible();
+  await radar.getByRole("button", { name: "启用每日采样" }).click();
+  await expect(radar.getByRole("button", { name: "保存每日采样" })).toBeDisabled();
+  await radar.getByLabel("采样时区").selectOption("UTC");
+  await radar.getByLabel("每日采样时间").fill("00:15");
+  await radar.getByRole("checkbox", { name: /确认此范围的关键词可以发送/ }).check();
+  await radar.getByRole("button", { name: "保存每日采样" }).click();
+  await expect(radar.getByText(/每日 00:15（UTC） · 下次/)).toBeVisible();
+  await page.reload();
+  await expect(radar.getByText(/每日 00:15（UTC） · 下次/)).toBeVisible();
+  await radar.getByRole("button", { name: "暂停每日采样" }).click();
+  await expect(radar.getByText("每日采样已暂停")).toBeVisible();
   await radar.getByRole("button", { name: "取消追踪" }).click();
   await expect(radar.getByRole("button", { name: "取消追踪" })).toHaveCount(0);
   await expect(radar.getByRole("heading", { name: "本窗口移出（0）" })).toBeVisible();

@@ -13,7 +13,7 @@ async function control(page: Page, route: string) {
   expect(response.ok(), `control ${route}`).toBeTruthy();
 }
 
-async function openReader(page: Page, file: string) {
+async function openProject(page: Page) {
   await page.goto("/login");
   await page.getByRole("button", { name: "没有账号？去注册" }).click();
   await page.getByLabel("显示名称").fill("E2E User");
@@ -26,6 +26,10 @@ async function openReader(page: Page, file: string) {
   await page.getByRole("button", { name: "创建项目" }).click();
   await page.getByRole("link", { name }).first().click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+}
+
+async function openReader(page: Page, file: string) {
+  await openProject(page);
   await page.getByTestId("upload-input").setInputFiles(fixture(file));
   await expect(page.getByTestId("paper-row").getByTestId("job-status")).toHaveAttribute(
     "data-status",
@@ -54,8 +58,17 @@ test("Z1 and Z2: a cited summary shows its evidence and can be saved as a note",
   const notes = page.getByTestId("note");
   await expect(notes).toHaveCount(1);
   await expect(notes.first()).toContainText("核心贡献总结（模型生成，请核对原文）");
+  await expect(notes.first()).toContainText("原文 PDF 版本 ID");
   await expect(notes.first()).toContainText("Answer with evidence.（第 1 页）");
   await expect(notes.first()).toContainText("【无出处】Answer without a source.");
+
+  await control(page, "/model?mode=down");
+  const request = page.waitForRequest((entry) => entry.url().endsWith("/summary"));
+  await page.getByTestId("summary-refresh").click();
+  expect((await request).postDataJSON()).toMatchObject({ refresh: true });
+  await expect(page.getByTestId("summary-error")).toContainText("模型服务暂时不可用");
+  await expect(result.getByTestId("ask-segment")).toHaveCount(2);
+  await expect(page.getByTestId("summary-save")).toHaveText("已存为笔记");
 
   await page.reload();
   await expect(page.getByTestId("note")).toHaveCount(1);
@@ -84,4 +97,52 @@ test("Z4: markup in the summary and in the saved note stays text", async ({ page
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBe(
     undefined,
   );
+});
+
+test("project summaries retain successful papers and retry only failures", async ({ page }) => {
+  await control(page, "/model?mode=hostile");
+  await openProject(page);
+  await page.getByTestId("upload-input").setInputFiles([
+    fixture("multipage.pdf"),
+    fixture("hostile.pdf"),
+  ]);
+  await expect(page.getByTestId("job-status").and(page.locator('[data-status="succeeded"]')))
+    .toHaveCount(2);
+
+  const panel = page.getByTestId("multi-summary");
+  const picker = panel.getByLabel("添加文献");
+  const options = picker.locator("option");
+  await expect(options).toHaveCount(3);
+  const [first, second] = await options.evaluateAll(
+    (entries) => entries.slice(1).map((option) => (option as HTMLOptionElement).value),
+  );
+  await picker.selectOption(first);
+  await panel.getByRole("button", { name: "生成贡献总结" }).click();
+  const results = panel.getByTestId("multi-summary-item");
+  await expect(results).toHaveCount(1);
+  await expect(results.first().getByTestId("ask-segment")).toHaveCount(1);
+
+  await picker.selectOption(second);
+  await control(page, "/model?mode=down");
+  await panel.getByRole("button", { name: "生成贡献总结" }).click();
+  await expect(results).toHaveCount(2);
+  await expect(results.first()).toContainText("已读取缓存");
+  await expect(results.last().getByRole("alert")).toContainText("模型服务暂时不可用");
+  await results.first().getByText(/有依据/).click();
+  await expect(results.first().getByTestId("ask-evidence-link")).toHaveAttribute(
+    "href", new RegExp(`/papers/${first}\\?.*version=`),
+  );
+  await results.first().getByRole("button", { name: "存为笔记", exact: true }).click();
+  await expect(results.first().getByRole("button", { name: "已存为笔记" })).toBeDisabled();
+
+  await control(page, "/model?mode=hostile");
+  const request = page.waitForRequest(
+    (entry) => entry.method() === "POST" && entry.url().endsWith("/papers/summary"),
+  );
+  await panel.getByRole("button", { name: "只重试失败项（1）" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ paper_ids: [second], refresh: false });
+  await expect(results.last().getByTestId("ask-segment")).toHaveCount(1);
+  await expect(results.first().getByRole("button", { name: "已存为笔记" })).toBeDisabled();
+  const seen = await page.request.get(`${CONTROL}/model-seen`);
+  expect(await seen.json()).toEqual({ count: 1 });
 });

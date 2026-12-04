@@ -1,24 +1,30 @@
-"""Workspace overview for the home page (specs/005-p0-cockpit.md). Counts only, all from rows."""
+"""Workspace overview for the home page (specs/005-p0-cockpit.md)."""
 
 import uuid
+from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, nulls_last, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
-from researchos.api.tasks import overdue_condition, today_utc
+from researchos import reading, task_dependencies, writing_progress
+from researchos.api.tasks import overdue_condition
 from researchos.db import get_db
+from researchos.meeting_occurrences import next_workspace_meeting
 from researchos.models import (
     OPEN_TASK_STATUSES,
     TASK_STATUSES,
-    Meeting,
+    Milestone,
+    MilestoneVersion,
     Note,
     Paper,
     PaperVersion,
     Project,
     ResearchEvent,
+    SubmissionDeadline,
     Task,
+    TaskDependency,
     User,
 )
 from researchos.schemas import (
@@ -26,10 +32,15 @@ from researchos.schemas import (
     OverviewDay,
     OverviewEvent,
     OverviewMeeting,
+    OverviewMilestoneProgress,
     OverviewMyTasks,
     OverviewProject,
+    OverviewProjectProgress,
+    OverviewSubmission,
     OverviewTask,
     OverviewTotals,
+    OverviewWritingProgress,
+    ReadingCoverage,
 )
 from researchos.security import current_user, require_workspace
 
@@ -49,10 +60,15 @@ ACTIVITY_KINDS = {
 
 @router.get("/{workspace_id}/overview", response_model=Overview)
 def overview(
-    workspace_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)
+    workspace_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> Overview:
     require_workspace(db, user, workspace_id)
-    today = today_utc()
+    response.headers["Cache-Control"] = "private, no-store"
+    task_progress_at = datetime.now(UTC)
+    today = task_progress_at.date()
     projects = list(
         db.scalars(
             select(Project)
@@ -88,21 +104,52 @@ def overview(
             .group_by(Note.project_id)
         ).all()
     )
-    by_status: dict[tuple[uuid.UUID, str], int] = {
-        (project_id, status): count
-        for project_id, status, count in db.execute(
-            select(Task.project_id, Task.status, func.count())
-            .where(Task.workspace_id == workspace_id)
-            .group_by(Task.project_id, Task.status)
+    reading_coverage = reading.coverage_by_project(db, workspace_id, user.id)
+    no_current_pdf = ReadingCoverage(current_versions=0, read_versions=0)
+    writing = writing_progress.by_project(db, workspace_id)
+    no_manuscripts = OverviewWritingProgress()
+    milestone_counts = _milestone_progress(db, active, today)
+    no_milestones = OverviewMilestoneProgress(accepted=0, planned=0, overdue=0)
+    prerequisite = aliased(Task)
+    has_unfinished_prerequisite = (
+        select(TaskDependency.task_id)
+        .join(
+            prerequisite,
+            (prerequisite.id == TaskDependency.prerequisite_id)
+            & (prerequisite.project_id == TaskDependency.project_id),
         )
-    }
-    late: dict[uuid.UUID, int] = dict(
-        db.execute(
-            select(Task.project_id, func.count())
-            .where(Task.workspace_id == workspace_id, overdue_condition(today))
-            .group_by(Task.project_id)
-        ).all()
+        .where(
+            TaskDependency.project_id == Task.project_id,
+            TaskDependency.task_id == Task.id,
+            prerequisite.status != "done",
+        )
+        .correlate(Task)
+        .exists()
     )
+    # Count each task once, even when it waits for several prerequisites. Keep the task counts
+    # and both risk counts in one statement so they describe the same database snapshot.
+    task_rows = db.execute(
+        select(
+            Task.project_id,
+            Task.status,
+            func.count(),
+            func.count().filter(overdue_condition(today)),
+            func.count().filter(
+                Task.project_id.in_(active),
+                Task.status.in_(OPEN_TASK_STATUSES),
+                has_unfinished_prerequisite,
+            ),
+        )
+        .where(Task.workspace_id == workspace_id)
+        .group_by(Task.project_id, Task.status)
+    )
+    by_status: dict[tuple[uuid.UUID, str], int] = {}
+    late: dict[uuid.UUID, int] = defaultdict(int)
+    waiting: dict[uuid.UUID, int] = defaultdict(int)
+    for project_id, status, count, overdue_count, waiting_count in task_rows:
+        by_status[project_id, status] = count
+        late[project_id] += overdue_count
+        waiting[project_id] += waiting_count
     last_seen: dict[uuid.UUID, datetime] = {
         project_id: stamp
         for project_id, stamp in db.execute(
@@ -119,6 +166,24 @@ def overview(
     for project in projects:
         counts = {s: by_status.get((project.id, s), 0) for s in TASK_STATUSES}
         counts["overdue"] = late.get(project.id, 0)
+        progress = None
+        if project.id in active:
+            completed = counts["done"]
+            eligible_count = completed + sum(counts[s] for s in OPEN_TASK_STATUSES)
+            progress = OverviewProjectProgress(
+                completed_tasks=completed,
+                eligible_tasks=eligible_count,
+                # In a large project, 999/1000 complete must not be shown as 100%.
+                percent=completed * 100 // eligible_count if eligible_count else None,
+                waiting_tasks=waiting.get(project.id, 0),
+                overdue_tasks=counts["overdue"],
+                empty_reason=(
+                    None
+                    if eligible_count
+                    else ("all_cancelled" if counts["cancelled"] else "no_tasks")
+                ),
+                milestones=milestone_counts.get(project.id, no_milestones),
+            )
         cards.append(
             OverviewProject(
                 id=project.id,
@@ -128,6 +193,9 @@ def overview(
                 parsed_paper_count=parsed.get(project.id, 0),
                 noted_paper_count=noted.get(project.id, 0),
                 tasks=counts,
+                progress=progress,
+                reading_coverage=reading_coverage.get(project.id, no_current_pdf),
+                writing_progress=writing.get(project.id, no_manuscripts),
                 last_activity_at=last_seen.get(project.id),
             )
         )
@@ -157,7 +225,8 @@ def overview(
         # date already puts the overdue ones first, and undated tasks last.
         .order_by(nulls_last(Task.due_date.asc()), Task.created_at.desc(), Task.id)
         .limit(LIST_LIMIT)
-    )
+    ).all()
+    dependencies = task_dependencies.references(db, my_rows)
     my_items = [
         OverviewTask(
             id=t.id,
@@ -168,6 +237,7 @@ def overview(
             overdue=t.due_date is not None and t.due_date < today,
             project_id=t.project_id,
             project_name=names[t.project_id],
+            dependencies=dependencies.get(t.id, []),
         )
         for t in my_rows
     ]
@@ -187,18 +257,58 @@ def overview(
             project_name=names.get(event.project_id) if event.project_id else None,
             actor_name=actor_name,
             created_at=event.created_at,
+            milestone_id=event.object_id if event.object_type == "milestone" else None,
+            milestone_version=(
+                event.payload.get("version") if event.object_type == "milestone" else None
+            ),
         )
         for event, actor_name in event_rows
     ]
     return Overview(
         today=today,
+        task_progress_at=task_progress_at,
+        reading_coverage=ReadingCoverage(
+            current_versions=sum(
+                coverage.current_versions for coverage in reading_coverage.values()
+            ),
+            read_versions=sum(coverage.read_versions for coverage in reading_coverage.values()),
+        ),
         activity=_activity(db, workspace_id, today),
         next_meeting=_next_meeting(db, workspace_id, active, names),
+        next_submission=_next_submission(db, workspace_id, active, names),
         totals=totals,
         projects=cards,
         my_tasks=OverviewMyTasks(total=my_total, items=my_items),
         recent_events=recent,
     )
+
+
+def _milestone_progress(
+    db: Session, project_ids: set[uuid.UUID], today: date
+) -> dict[uuid.UUID, OverviewMilestoneProgress]:
+    if not project_ids:
+        return {}
+
+    planned = MilestoneVersion.state == "planned"
+    rows = db.execute(
+        select(
+            Milestone.project_id,
+            func.count().filter(MilestoneVersion.state == "accepted"),
+            func.count().filter(planned),
+            func.count().filter(planned, MilestoneVersion.due_date < today),
+        )
+        .join(
+            MilestoneVersion,
+            (MilestoneVersion.milestone_id == Milestone.id)
+            & (MilestoneVersion.version == Milestone.current_version),
+        )
+        .where(Milestone.project_id.in_(project_ids), MilestoneVersion.state != "archived")
+        .group_by(Milestone.project_id)
+    )
+    return {
+        project_id: OverviewMilestoneProgress(accepted=accepted, planned=pending, overdue=overdue)
+        for project_id, accepted, pending, overdue in rows
+    }
 
 
 def _activity(db: Session, workspace_id: uuid.UUID, today: date) -> list[OverviewDay]:
@@ -228,30 +338,56 @@ def _activity(db: Session, workspace_id: uuid.UUID, today: date) -> list[Overvie
 def _next_meeting(
     db: Session, workspace_id: uuid.UUID, active: set[uuid.UUID], names: dict[uuid.UUID, str]
 ) -> OverviewMeeting | None:
-    """The earliest meeting that has not started, in an active project. One query reads the clock
-    and the row together, so `seconds_until` cannot be negative."""
-    if not active:
-        return None
-    now = func.now()
-    row = db.execute(
-        select(Meeting, func.floor(func.extract("epoch", Meeting.starts_at - now)))
-        .where(
-            Meeting.workspace_id == workspace_id,
-            Meeting.project_id.in_(active),
-            Meeting.starts_at >= now,
-        )
-        .order_by(Meeting.starts_at, Meeting.created_at, Meeting.id)
-        .limit(1)
-    ).first()
+    """Select and count down to the earliest effective start using the same clock reading."""
+    now = datetime.now(UTC)
+    row = next_workspace_meeting(db, workspace_id, active, now)
     if row is None:
         return None
-    meeting, seconds = row
+    meeting, starts_at, occurrence_id = row
     return OverviewMeeting(
         id=meeting.id,
         title=meeting.title,
-        starts_at=meeting.starts_at,
+        starts_at=starts_at.astimezone(UTC),
         location=meeting.location,
         project_id=meeting.project_id,
         project_name=names[meeting.project_id],
-        seconds_until=max(0, int(seconds)),
+        seconds_until=max(0, int((starts_at - now).total_seconds())),
+        timezone=meeting.timezone,
+        occurrence_id=occurrence_id,
+    )
+
+
+def _next_submission(
+    db: Session, workspace_id: uuid.UUID, active: set[uuid.UUID], names: dict[uuid.UUID, str]
+) -> OverviewSubmission | None:
+    """Earliest deadline that has not passed, in an active project of this workspace."""
+    if not active:
+        return None
+    now = datetime.now(UTC)
+    item = db.scalar(
+        select(SubmissionDeadline)
+        .where(
+            SubmissionDeadline.workspace_id == workspace_id,
+            SubmissionDeadline.project_id.in_(active),
+            SubmissionDeadline.deadline_at >= now,
+        )
+        .order_by(
+            SubmissionDeadline.deadline_at,
+            SubmissionDeadline.created_at,
+            SubmissionDeadline.id,
+        )
+        .limit(1)
+    )
+    if item is None:
+        return None
+    return OverviewSubmission(
+        id=item.id,
+        venue=item.venue,
+        deadline_at=item.deadline_at.astimezone(UTC),
+        project_id=item.project_id,
+        project_name=names[item.project_id],
+        seconds_until=max(0, int((item.deadline_at - now).total_seconds())),
+        timezone=item.timezone,
+        date_source=item.date_source,
+        verified_at=item.verified_at.astimezone(UTC) if item.verified_at else None,
     )

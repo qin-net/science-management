@@ -1,7 +1,7 @@
 """One guarded call to one source: cache, cross-process pacing, cooldown, quota, retry.
 
-Pacing state lives in PostgreSQL so that several API processes share it. arXiv and Crossref
-are serialized with a session-level advisory lock held for the whole request; the lock is
+Pacing state lives in PostgreSQL so that several API processes share it. Sources in LOCK_KEYS
+are serialized with a session-level advisory lock held for the whole request. The lock is
 tied to the connection, so a crashed process releases it. Everything here runs on a dedicated
 autocommit connection, so no transaction is open during the network call.
 """
@@ -23,11 +23,32 @@ from researchos.literature.types import BadResponse, Record, SourceOutcome
 
 log = logging.getLogger("researchos.literature")
 
-LOCK_KEYS = {"arxiv": 740_001, "crossref": 740_002}
-NAMES = {"arxiv": "arXiv", "openalex": "OpenAlex", "crossref": "Crossref"}
+LOCK_KEYS = {
+    "arxiv": 740_001,
+    "crossref": 740_002,
+    "pubmed": 740_003,
+    "dblp": 740_004,
+    "semantic_scholar": 740_005,
+    "ieee": 740_006,
+    # The ACM view is Crossref metadata, so it shares Crossref's advisory lock.
+    "acm": 740_002,
+}
+NAMES = {
+    "arxiv": "arXiv",
+    "openalex": "OpenAlex",
+    "crossref": "Crossref",
+    "pubmed": "PubMed",
+    "dblp": "DBLP",
+    "semantic_scholar": "Semantic Scholar",
+    "ieee": "IEEE Xplore",
+    "acm": "ACM Digital Library",
+}
 OPENALEX_SPACING = 0.2
 DEFAULT_COOLDOWN = 60.0
 DEFAULT_CROSSREF_INTERVAL = 1.0
+DBLP_INTERVAL = 2.0
+SEMANTIC_SCHOLAR_INTERVAL = 1.0
+IEEE_INTERVAL = 1.0
 DEFAULT_SEARCH_COST_USD = 0.001
 RETRY_PAUSE = 0.3
 
@@ -145,6 +166,16 @@ def _interval(settings: Settings, source: str, learned: float | None) -> float:
     if source == "arxiv":
         return settings.arxiv_min_interval_seconds
     if source == "crossref":
+        return learned or DEFAULT_CROSSREF_INTERVAL
+    if source == "pubmed":
+        return http.PUBMED_SPACING
+    if source == "dblp":
+        return DBLP_INTERVAL
+    if source == "semantic_scholar":
+        return SEMANTIC_SCHOLAR_INTERVAL
+    if source == "ieee":
+        return IEEE_INTERVAL
+    if source == "acm":
         return learned or DEFAULT_CROSSREF_INTERVAL
     return OPENALEX_SPACING
 
@@ -276,11 +307,14 @@ def _execute(
     attempts = 0
     result = None
     failure = ""
-    max_attempts = 2 if retry else 1
+    # PubMed's ESearch followed by ESummary is one bounded operation, without a chain retry.
+    pubmed = source == "pubmed" and op == "search"
+    fetch = http.fetch_pubmed_search if pubmed else http.fetch
+    max_attempts = 2 if retry and not pubmed else 1
     while attempts < max_attempts:
         attempts += 1
         try:
-            result = http.fetch(request, timeout)
+            result = fetch(request, timeout)
             failure = ""
         except http.FetchTimeout:
             result, failure = None, "timeout"
@@ -296,7 +330,7 @@ def _execute(
         if attempts < max_attempts:
             time.sleep(max(RETRY_PAUSE, interval if source in LOCK_KEYS else 0.0))
     learned = None
-    if result is not None and source == "crossref":
+    if result is not None and source in ("crossref", "acm"):
         learned = _crossref_interval(result.headers)
     extra_state: dict = {"interval": learned}
 
@@ -312,12 +346,20 @@ def _execute(
     status = result.status
     if status == 429:
         return _rate_limited(conn, source, name, interval, result)
+    if source == "ieee" and status in (401, 403):
+        _finish(conn, source, interval, extra_state)
+        return SourceOutcome(
+            source,
+            "unauthorized",
+            message=f"{name} 拒绝了 API key（HTTP {status}），请检查 IEEE_API_KEY",
+            extra={"reason": "ieee_api_key_invalid"},
+        )
     if status == 404 and op == "lookup":
         _finish(conn, source, interval, extra_state)
         return SourceOutcome(source, "not_found", message=f"{name} 没有这条记录")
     if status == 400:
         _finish(conn, source, interval, extra_state)
-        reason = http.error_reason(result.body)
+        reason = None if source == "semantic_scholar" else http.error_reason(result.body)
         return SourceOutcome(
             source, "bad_request", message=f"{name} 拒绝了请求" + (f"：{reason}" if reason else "")
         )
@@ -325,7 +367,7 @@ def _execute(
         _finish(conn, source, interval, extra_state)
         return SourceOutcome(source, "bad_response", message=f"{name} 返回了 HTTP {status}")
     try:
-        records, total = parse(result.body)
+        records, total = result.parsed if result.parsed is not None else parse(result.body)
     except BadResponse as exc:
         _finish(conn, source, interval, extra_state)
         return SourceOutcome(source, "bad_response", message=f"{name} 的响应不可用：{exc}")

@@ -148,6 +148,8 @@ test("N3: a viewer sees the marked text and the note, with no way to add one", a
   await viewer.goto(paperUrl);
   await expect(notes(viewer).getByTestId("note-jump")).toHaveText("Marker");
   await expect(blockWith(viewer, "Marker text 1").getByTestId("block-mark")).toHaveText("Marker");
+  await expect(viewer.getByTestId("pdf-annotation-highlight")).toBeVisible();
+  await expect(viewer.getByTestId("pdf-selection")).toHaveCount(0);
   await selectWords(viewer, "Marker text 1", "text");
   await expect(notes(viewer).getByTestId("annotate-selection")).toHaveCount(0);
   await expect(notes(viewer).getByTestId("annotate-selected")).toHaveCount(0);
@@ -155,7 +157,7 @@ test("N3: a viewer sees the marked text and the note, with no way to add one", a
   await context.close();
 });
 
-test("N4: a selection that crosses two blocks offers nothing and shows no error", async ({
+test("READ-08: a selection over three pages stores exact parts and highlights each page", async ({
   page,
 }) => {
   await signUp(page);
@@ -166,25 +168,84 @@ test("N4: a selection that crosses two blocks offers nothing and shows no error"
   await expect(blocks).toHaveCount(4);
   await blocks.first().evaluate((element) => {
     const others = document.querySelectorAll('[data-testid="block"]');
-    const other = others[1] ?? element;
+    const other = others[2] ?? element;
     const first = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
     const lastWalker = document.createTreeWalker(other, NodeFilter.SHOW_TEXT);
     let last = lastWalker.nextNode();
     for (let next = lastWalker.nextNode(); next; next = lastWalker.nextNode()) last = next;
     if (!first || !last) throw new Error("no text to select");
     const range = document.createRange();
-    range.setStart(first, 0);
-    range.setEnd(last, last.textContent?.length ?? 0);
+    range.setStart(first, 7);
+    range.setEnd(last, 6);
     const selection = window.getSelection();
     selection?.removeAllRanges();
     selection?.addRange(range);
-    element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    other.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   });
 
-  await expect(notes(page).getByTestId("annotate-selection")).toHaveCount(0);
-  // Next.js renders a role="alert" route announcer of its own, so match the app's notice instead.
-  await expect(page.locator('.notice.error[role="alert"]')).toHaveCount(0);
-  await expect(notes(page).getByTestId("note")).toHaveCount(0);
+  const save = notes(page).getByTestId("annotate-selection");
+  await expect(save).toHaveText("批注所选文字（第 1–3 页）");
+  await save.click();
+  const quote = notes(page).getByTestId("note-jump");
+  await expect(quote).toHaveText("text 1 Marker text 2 Marker");
+  await expect(notes(page).getByTestId("note-where")).toContainText("跨 3 个文本块");
+  await page.reload();
+  await expect(quote).toHaveText("text 1 Marker text 2 Marker");
+  await expect(page.getByTestId("block-mark")).toHaveText(["text 1", "Marker text 2", "Marker"]);
+  const nextPage = page.getByRole("button", { name: "下一页" });
+  const highlight = page.getByTestId("pdf-annotation-highlight");
+  await expect(highlight).toHaveCount(1);
+  for (const number of [2, 3]) {
+    await nextPage.click();
+    await expect(page.getByTestId("pdf-page")).toHaveAttribute("data-rendered-page", String(number));
+    await expect(highlight).toHaveCount(1);
+  }
+  await nextPage.click();
+  await expect(page.getByTestId("pdf-page")).toHaveAttribute("data-rendered-page", "4");
+  await expect(highlight).toHaveCount(0);
+  await quote.click();
+  await expect(page.getByTestId("pdf-page")).toHaveAttribute("data-rendered-page", "1");
+  await expect(highlight).toHaveCount(1);
+});
+
+test("READ-08: reverse canvas drag across lines marks separate glyph boxes", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await uploadAndOpen(page, "cross-block-annotation.pdf");
+  const firstLine = blockWith(page, "First selected line");
+  const lastLine = blockWith(page, "Last selected line");
+  await expect(firstLine).toBeVisible();
+  await expect(lastLine).toBeVisible();
+  const [project, paperId] = page.url().split("/projects/")[1].split("/").filter((v) => v !== "papers");
+  const base = `/api/v1/projects/${project}/papers/${paperId}`;
+  const paper = await (await page.request.get(base)).json();
+  const geometry = await (await page.request.get(
+    `${base}/versions/${paper.current_version.id}/selection-geometry?page=1`,
+  )).json();
+  const firstId = await firstLine.getAttribute("data-block-id");
+  const lastId = await lastLine.getAttribute("data-block-id");
+  const first = geometry.items.find((item: { block_id: string }) => item.block_id === firstId);
+  const last = geometry.items.find((item: { block_id: string }) => item.block_id === lastId);
+  const layer = page.getByTestId("pdf-selection");
+  await expect(layer).toBeVisible();
+  const frame = await layer.boundingBox();
+  expect(frame).not.toBeNull();
+  const point = (box: number[]) => ({
+    x: frame!.x + ((box[0] + box[2]) / 2) * frame!.width,
+    y: frame!.y + ((box[1] + box[3]) / 2) * frame!.height,
+  });
+  const start = point(last.boxes[3]);
+  const end = point(first.boxes[6]);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  await expect(page.getByTestId("pdf-preview-highlight")).toHaveCount(3);
+  await page.mouse.up();
+  await notes(page).getByTestId("annotate-selection").click();
+  await expect(notes(page).getByTestId("note-jump")).toHaveText("selected line The line in the middle Last");
+  await expect(page.getByTestId("pdf-annotation-highlight")).toHaveCount(3);
+  await page.reload();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toHaveCount(3);
 });
 
 test("Unicode range quotes and highlights the original text after reload", async ({ page }) => {
@@ -198,4 +259,54 @@ test("Unicode range quotes and highlights the original text after reload", async
   await expect(notes(page).getByTestId("note-jump")).toHaveText(word);
   await page.reload();
   await expect(blockWith(page, source).getByTestId("block-mark")).toHaveText(word);
+});
+
+test("R2: dragging on the actual canvas saves and restores the exact glyph range", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await uploadAndOpen(page, "multipage.pdf");
+  const block = blockWith(page, "Marker text 1");
+  await expect(block).toBeVisible();
+  const id = await block.getAttribute("data-block-id");
+  const [projectId, paperId] = page.url().split("/projects/")[1].split("/").filter((v) => v !== "papers");
+  const base = `/api/v1/projects/${projectId}/papers/${paperId}`;
+  const paper = await (await page.request.get(base)).json();
+  const version = paper.current_version.id;
+  const geometry = await (await page.request.get(`${base}/versions/${version}/selection-geometry?page=1`)).json();
+  const glyph = geometry.items.find((item: { block_id: string }) => item.block_id === id).boxes;
+  const layer = page.getByTestId("pdf-selection");
+  await expect(layer).toBeVisible();
+  const frame = await layer.boundingBox();
+  expect(frame).not.toBeNull();
+  const point = (box: number[]) => ({
+    x: frame!.x + ((box[0] + box[2]) / 2) * frame!.width,
+    y: frame!.y + ((box[1] + box[3]) / 2) * frame!.height,
+  });
+  const first = point(glyph[7]);
+  const last = point(glyph[10]);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(last.x, last.y, { steps: 6 });
+  await expect(page.getByTestId("pdf-preview-highlight")).toBeVisible();
+  await page.mouse.up();
+  await notes(page).getByTestId("annotate-selection").click();
+  await expect(notes(page).getByTestId("note-jump")).toHaveText("text");
+  await expect(page.getByTestId("pdf-annotation-highlight")).toBeVisible();
+  const before = await page.getByTestId("pdf-annotation-highlight").boundingBox();
+  expect(before!.width).toBeLessThan(point(glyph[10]).x - point(glyph[0]).x);
+  expect(before!.x).toBeCloseTo(frame!.x + glyph[7][0] * frame!.width, 0);
+
+  await page.reload();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toBeVisible();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toHaveCount(0);
+  await notes(page).getByTestId("note-jump").click();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toBeVisible();
+
+  await page.getByLabel("上传新版本").setInputFiles(fixture("crop-rotate-90.pdf"));
+  await expect(page.getByRole("button", { name: /v2.*当前/ })).toBeDisabled();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toHaveCount(0);
+  await notes(page).getByTestId("note-jump").click();
+  await expect(page.getByRole("button", { name: "v1", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("pdf-annotation-highlight")).toBeVisible();
 });

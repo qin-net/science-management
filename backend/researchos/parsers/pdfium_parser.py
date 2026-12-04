@@ -55,7 +55,11 @@ MAX_RENDER_SIDE = 2400
 CROP_PAD = 0.005
 GRAPHIC_TYPES = (raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_FORM)
 
-Line = tuple[str, tuple[float, float, float, float]]
+MAX_PAGE_CHAR_BOXES = 12_000
+MAX_DOCUMENT_CHAR_BOXES = 250_000
+
+RawBox = tuple[float, float, float, float]
+Line = tuple[str, RawBox, list[RawBox | None]]
 Box = list[float]
 
 
@@ -67,27 +71,45 @@ def _char(code: int) -> str:
     return chr(code)
 
 
+def _bounds(boxes: list[RawBox]) -> RawBox:
+    return (
+        min(box[0] for box in boxes),
+        min(box[1] for box in boxes),
+        max(box[2] for box in boxes),
+        max(box[3] for box in boxes),
+    )
+
+
+def _code_point_boxes(
+    chars: list[str], boxes: list[RawBox | None], decoded: str
+) -> list[RawBox | None]:
+    if len(chars) == len(decoded):
+        return boxes
+    merged = []
+    index = 0
+    for char in decoded:
+        # PDFium may represent a supplementary character as a single value or as two units.
+        width = 2 if ord(char) > 0xFFFF and 0xD800 <= ord(chars[index]) <= 0xDBFF else 1
+        candidates = [box for box in boxes[index : index + width] if box is not None]
+        merged.append(_bounds(candidates) if candidates else None)
+        index += width
+    return merged
+
+
 def _page_lines(textpage) -> list[Line]:
     lines = []
     chars: list[str] = []
-    boxes: list[tuple[float, float, float, float]] = []
+    boxes: list[RawBox | None] = []
 
     def flush() -> None:
-        # PDFium may report a supplementary character as two adjacent UTF-16 units.
         units = "".join(chars).encode("utf-16-le", errors="surrogatepass")
-        text = units.decode("utf-16-le", errors="replace").strip()
-        if text and boxes:
-            lines.append(
-                (
-                    text,
-                    (
-                        min(b[0] for b in boxes),
-                        min(b[1] for b in boxes),
-                        max(b[2] for b in boxes),
-                        max(b[3] for b in boxes),
-                    ),
-                )
-            )
+        decoded = units.decode("utf-16-le", errors="replace")
+        text = decoded.strip()
+        visible = [box for box in boxes if box is not None]
+        if text and visible:
+            start = len(decoded) - len(decoded.lstrip())
+            by_char = _code_point_boxes(chars, boxes, decoded)[start : start + len(text)]
+            lines.append((text, _bounds(visible), by_char))
         chars.clear()
         boxes.clear()
 
@@ -96,12 +118,16 @@ def _page_lines(textpage) -> list[Line]:
         if char in LINE_BREAKS:
             flush()
             continue
+        if not char:
+            continue
         chars.append("-" if char in HYPHEN_MARKERS else char)
-        # Generated spaces have no ink, so they must not widen the box.
+        # Whitespace and synthesized characters have no reliable ink position.
+        box = None
         if char.strip() and not raw.FPDFText_IsGenerated(textpage, index):
-            box = textpage.get_charbox(index)
-            if box[2] > box[0] and box[3] > box[1]:
-                boxes.append(box)
+            candidate = textpage.get_charbox(index)
+            if candidate[2] > candidate[0] and candidate[3] > candidate[1]:
+                box = candidate
+        boxes.append(box)
     flush()
     return lines
 
@@ -196,7 +222,7 @@ def _page_figures(
     page, lines: list[Line], page_box, rotation, page_no: int, out_dir: Path | None
 ) -> list[ParsedFigure]:
     located = []
-    for text, box in lines:
+    for text, box, _ in lines:
         bbox = display_bbox(*box, page_box, rotation)
         if bbox[2] > bbox[0] and bbox[3] > bbox[1]:
             located.append((text, bbox))
@@ -235,6 +261,7 @@ def parse(path: str, figure_dir: str | None = None) -> ParseResult:
         seen: set[tuple[str, int]] = set()
         no_text_pages: list[int] = []
         page_count = len(pdf)
+        remaining_document = MAX_DOCUMENT_CHAR_BOXES
         for page_index in range(page_count):
             page = pdf[page_index]
             textpage = page.get_textpage()
@@ -264,10 +291,21 @@ def parse(path: str, figure_dir: str | None = None) -> ParseResult:
                         granularity="page",
                     )
                 )
-            for text, box in lines:
+            remaining_page = min(remaining_document, MAX_PAGE_CHAR_BOXES)
+            for text, box, raw_char_boxes in lines:
                 bbox = display_bbox(*box, page_box, rotation)
                 # Text clipped away by the crop box collapses to an edge: it has no location.
                 located = bbox[2] > bbox[0] and bbox[3] > bbox[1]
+                char_boxes = None
+                if located and len(text) <= remaining_page:
+                    char_boxes = []
+                    for char_box in raw_char_boxes:
+                        shown = display_bbox(*char_box, page_box, rotation) if char_box else None
+                        char_boxes.append(
+                            shown if shown and shown[2] > shown[0] and shown[3] > shown[1] else None
+                        )
+                    remaining_page -= len(text)
+                    remaining_document -= len(text)
                 blocks.append(
                     ParsedBlock(
                         page_no=page_index + 1,
@@ -275,6 +313,7 @@ def parse(path: str, figure_dir: str | None = None) -> ParseResult:
                         text=text,
                         bbox=bbox if located else None,
                         granularity="block" if located else "page",
+                        char_boxes=char_boxes,
                     )
                 )
         meta = pdf.get_metadata_dict()

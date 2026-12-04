@@ -6,18 +6,50 @@ import { type ChangeEvent, type FormEvent, useState } from "react";
 
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { AskPanel } from "@/components/AskPanel";
+import { BrainGraphPanel } from "@/components/BrainGraph";
+import { BrowserWorkerPanel } from "@/components/BrowserWorkerPanel";
+import { ConflictsPanel } from "@/components/ConflictsPanel";
+import { DebatePanel } from "@/components/DebatePanel";
+import { BrainStarMap } from "@/components/BrainStarMap";
+import { CodeWorkspace } from "@/components/CodeWorkspace";
+import { Decisions } from "@/components/Decisions";
+import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
+import { ExperimentMemoryPanel } from "@/components/ExperimentMemory";
+import { ProjectMemoryPanel } from "@/components/ProjectMemory";
+import { LabNotebook } from "@/components/LabNotebook";
+import { LabOpportunityPanel } from "@/components/LabOpportunityPanel";
+import { LabFlowPanel } from "@/components/LabFlowPanel";
+import { LiteratureComparison } from "@/components/LiteratureComparison";
 import { LiteratureMatrix } from "@/components/LiteratureMatrix";
 import { LiteratureSearch } from "@/components/LiteratureSearch";
+import { MultiRoundSearch } from "@/components/MultiRoundSearch";
+import { MultiSummaryPanel } from "@/components/MultiSummaryPanel";
 import { Notes } from "@/components/Notes";
+import { ExperimentProtocols } from "@/components/ExperimentProtocols";
 import { ExperimentRuns } from "@/components/ExperimentRuns";
+import { EvaluationPanel } from "@/components/EvaluationPanel";
+import { LabAutoml } from "@/components/LabAutoml";
 import { ExportCitations } from "@/components/ExportCitations";
 import { Glossary } from "@/components/Glossary";
+import { IdeaGalaxy } from "@/components/IdeaGalaxy";
+import { MeetingIntelligence } from "@/components/MeetingIntelligence";
 import { Meetings } from "@/components/Meetings";
+import { ProjectAnalytics } from "@/components/ProjectAnalytics";
 import { ProjectMaterials } from "@/components/ProjectMaterials";
+import { ProjectPlanning } from "@/components/ProjectPlanning";
+import { ProjectOutcomes } from "@/components/ProjectOutcomes";
+import { ProjectUpdateSettings } from "@/components/ProjectUpdateSettings";
 import { RadarPanel } from "@/components/RadarPanel";
+import { ResearchDna } from "@/components/ResearchDna";
+import { RelatedWorkPanel } from "@/components/RelatedWorkPanel";
 import { ResearchQuestions } from "@/components/ResearchQuestions";
+import { Submissions } from "@/components/Submissions";
+import { SurveyPanel } from "@/components/SurveyPanel";
+import { TeamRolesPanel } from "@/components/TeamRolesPanel";
 import { WeeklyReport } from "@/components/WeeklyReport";
+import { WorkspaceCopilot } from "@/components/WorkspaceCopilot";
 import { Tasks } from "@/components/Tasks";
+import { Milestones } from "@/components/Milestones";
 import {
   ErrorNotice,
   formatBytes,
@@ -183,13 +215,16 @@ function Papers({
   return (
     <>
     {writable && (
-      <LiteratureSearch
-        projectId={project.id}
-        onImported={async () => {
-          await papers.reload();
-          onPapersChanged();
-        }}
-      />
+      <>
+        <LiteratureSearch
+          projectId={project.id}
+          onImported={async () => {
+            await papers.reload();
+            onPapersChanged();
+          }}
+        />
+        <MultiRoundSearch projectId={project.id} />
+      </>
     )}
     <section className="panel" id="project-papers">
       <div className="row-between">
@@ -245,6 +280,18 @@ function Papers({
         ))}
       </ul>
     </section>
+    {canWrite && papers.data && (
+      <SurveyPanel key={`survey-${project.id}`} projectId={project.id} papers={papers.data.items} />
+    )}
+    {canWrite && papers.data?.items.some((paper) => paper.current_version?.current_parse_job_id) && (
+      <MultiSummaryPanel
+        key={project.id}
+        projectId={project.id}
+        papers={papers.data.items}
+        canSave={writable}
+        onSaved={onPapersChanged}
+      />
+    )}
     {canWrite && papers.data && <AskPanel projectId={project.id} papers={papers.data.items} />}
     </>
   );
@@ -478,14 +525,40 @@ export default function ProjectPage() {
                 <span className="badge cancelled">已归档，只读</span>
               )}
             </div>
+            <WorkspaceCopilot
+              key={`copilot:${project.data.id}`}
+              workspaceId={project.data.workspace_id}
+              project={{ id: project.data.id, name: project.data.name }}
+            />
             <ProjectMaterials key={project.data.id} projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"} refresh={notesRefresh} />
+            <BrainGraphPanel key={`brain-graph:${project.data.id}`} projectId={project.data.id} />
+            <BrainStarMap key={`brain-star-map:${project.data.id}`} projectId={project.data.id} />
+            <ProjectAnalytics key={`analytics:${project.data.id}`} projectId={project.data.id} />
+            <ProjectPlanning
+              key={`planning:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <ProjectUpdateSettings
+              key={`update:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+              onChanged={project.reload}
+            />
+            <ResearchDna key={`dna:${project.data.id}`} projectId={project.data.id} />
+            <DigitalTwinPanel key={`twin:${project.data.id}`} projectId={project.data.id} />
             <div className="grid-2">
               <div className="stack">
                 <Papers
                   project={project.data}
                   canWrite={canWrite}
                   onPapersChanged={() => setNotesRefresh((value) => value + 1)}
+                />
+                <BrowserWorkerPanel
+                  key={`browser:${project.data.id}`}
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
                 />
                 <RadarPanel
                   key={`radar:${project.data.id}`}
@@ -501,6 +574,32 @@ export default function ProjectPage() {
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />
+                <MeetingIntelligence
+                  projectId={project.data.id}
+                  workspaceId={project.data.workspace_id}
+                  canWrite={canWrite}
+                />
+                <Submissions
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <ProjectOutcomes
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <ProjectMemoryPanel
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <DebatePanel key={`debate:${project.data.id}`} projectId={project.data.id} />
+                <ExperimentMemoryPanel
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
+                <Decisions
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
                 <Glossary
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
@@ -511,7 +610,9 @@ export default function ProjectPage() {
                   canWrite={canWrite && project.data.status === "active"}
                   refresh={notesRefresh}
                 />
-                <section className="panel">
+                <Milestones key={project.data.id} projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"} />
+                <section className="panel" id="notes">
                   <Notes
                     projectId={project.data.id}
                     canWrite={canWrite && project.data.status === "active"}
@@ -537,11 +638,50 @@ export default function ProjectPage() {
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />
+                <LabOpportunityPanel
+                  key={`lab:${project.data.id}:${notesRefresh}`}
+                  projectId={project.data.id}
+                  canWrite={canWrite && project.data.status === "active"}
+                />
                 {workspace && <Members workspace={workspace} />}
+                {workspace && (
+                  <TeamRolesPanel workspace={workspace} project={project.data} />
+                )}
               </div>
             </div>
+            <IdeaGalaxy key={`galaxy:${project.data.id}`} projectId={project.data.id} />
+            <ExperimentProtocols
+              key={`protocols:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
             <ExperimentRuns
               key={`experiment:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <LabNotebook
+              key={`lab-notebook:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <LabAutoml
+              key={`lab-automl:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <LabFlowPanel
+              key={`lab-flow:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <CodeWorkspace
+              key={`code:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <EvaluationPanel
+              key={`agent-evaluation:${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />
@@ -552,6 +692,17 @@ export default function ProjectPage() {
             />
             <LiteratureMatrix
               key={project.data.id}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <LiteratureComparison key={`comparison:${project.data.id}`} projectId={project.data.id} />
+            <ConflictsPanel
+              key={`conflicts:${project.data.id}`}
+              projectId={project.data.id}
+              canWrite={canWrite && project.data.status === "active"}
+            />
+            <RelatedWorkPanel
+              key={`related-work-${project.data.id}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />

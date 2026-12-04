@@ -109,6 +109,12 @@ test("D1 a new user imports a paper and reads it, and it survives a reload", asy
   const paperId = page.url().split("/papers/")[1];
   const base = `/api/v1/projects/${projectId}/papers/${paperId}`;
   const paper = await (await page.request.get(base)).json();
+  const ranged = await page.request.get(`${base}/versions/${paper.current_version.id}/file`, {
+    headers: { Range: "bytes=0-4" },
+  });
+  expect(ranged.status()).toBe(206);
+  expect(ranged.headers()["content-range"]).toMatch(/^bytes 0-4\/[1-9][0-9]*$/);
+  expect((await ranged.body()).toString("ascii")).toBe("%PDF-");
   const stored = await (
     await page.request.get(`${base}/versions/${paper.current_version.id}/blocks?limit=2000`)
   ).json();
@@ -118,6 +124,56 @@ test("D1 a new user imports a paper and reads it, and it survives a reload", asy
   await page.reload();
   await waitForRender(page, 1);
   await expect(blocks).toHaveCount(stored.total);
+});
+
+test("PDFium keeps text and pages readable when the structure parser is disabled", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await upload(page, fixture("multipage.pdf"));
+  await openOnlyPaper(page, "succeeded");
+  const structure = page.getByTestId("paper-structure");
+  await expect(structure).toContainText("当前解析使用 PDFium");
+  await expect(structure).toContainText("此服务器未启用 Docling");
+  await expect(structure.getByRole("button", { name: "使用 Docling 识别" })).toHaveCount(0);
+  await page.getByTestId("block").first().click();
+  await waitForRender(page, 1);
+});
+
+test("a versioned structure item opens its PDF page and highlights the region", async ({ page }) => {
+  await signUp(page);
+  await createProject(page);
+  await upload(page, fixture("multipage.pdf"));
+  await openOnlyPaper(page, "succeeded");
+  const apiBase = `/api/v1${new URL(page.url()).pathname}`;
+  const paper = await (await page.request.get(apiBase)).json();
+  const version = paper.current_version;
+  const exactBox = [0.15, 0.2, 0.65, 0.5];
+  // The service projection is covered by test_paper_structure.py. This exercises its reader UI.
+  await page.route(`**${apiBase}/versions/${version.id}/structure`, async (route) => {
+    await route.fulfill({
+      json: {
+        version_id: version.id,
+        parse_job_id: version.current_parse_job_id,
+        parser: "docling",
+        docling_available: true,
+        truncated: false,
+        items: [
+          { id: randomUUID(), seq: 0, kind: "section_header", title: "Methods section", page_no: 2,
+            bbox: exactBox },
+          { id: randomUUID(), seq: 1, kind: "table", title: null, page_no: 1, bbox: null },
+        ],
+      },
+    });
+  });
+  await page.reload();
+  const structure = page.getByTestId("paper-structure");
+  await structure.getByRole("button", { name: /Methods section/ }).click();
+  await waitForRender(page, 2);
+  const shown = await highlightBox(page);
+  shown.forEach((coordinate, i) => expect(coordinate).toBeCloseTo(exactBox[i], 2));
+  await structure.getByRole("button", { name: /表格.*仅页级定位/ }).click();
+  await waitForRender(page, 1);
+  await expect(page.getByTestId("pdf-highlight")).toHaveCount(0);
 });
 
 test("D1 the real paper has real blocks", async ({ page }) => {

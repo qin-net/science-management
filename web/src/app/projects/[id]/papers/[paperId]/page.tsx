@@ -4,11 +4,27 @@ import { useParams, useSearchParams } from "next/navigation";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AskPanel } from "@/components/AskPanel";
+import { BilingualView } from "@/components/BilingualView";
+import { CitationNetworkPanel } from "@/components/CitationNetworkPanel";
 import { FiguresPanel } from "@/components/FiguresPanel";
+import { LimitationsPanel } from "@/components/LimitationsPanel";
+import { MindmapPanel } from "@/components/MindmapPanel";
 import { Notes } from "@/components/Notes";
+import { PaperCodePanel } from "@/components/PaperCodePanel";
+import { PaperReadingMark } from "@/components/PaperReadingMark";
+import { PaperStructurePanel } from "@/components/PaperStructurePanel";
 import { PdfOutline, type ReaderOutline } from "@/components/PdfOutline";
+import { rangeBounds } from "@/components/PdfSelection";
 import { PdfView } from "@/components/PdfView";
+import { ReferencePanel } from "@/components/ReferencePanel";
+import { MethodAnimationPanel } from "@/components/MethodAnimationPanel";
 import { MotivationPanel } from "@/components/MotivationPanel";
+import { ExperimentDataPanel } from "@/components/ExperimentDataPanel";
+import { ExperimentDesignPanel } from "@/components/ExperimentDesignPanel";
+import { FormulaPanel } from "@/components/FormulaPanel";
+import { RelatedResearchPanel } from "@/components/RelatedResearchPanel";
+import { ReproducibilityPanel } from "@/components/ReproducibilityPanel";
+import { SpeechControls } from "@/components/SpeechControls";
 import { SummaryPanel } from "@/components/SummaryPanel";
 import { type TranslationLanguage, TranslationPanel } from "@/components/TranslationPanel";
 import {
@@ -30,14 +46,27 @@ import type {
   NotesPage,
   Paper,
   Project,
+  SelectionGeometry,
   Translation,
   TranslationsResult,
   Version,
   Workspace,
 } from "@/lib/types";
 import { type Resource, useResource } from "@/lib/useResource";
+import { useSpeech } from "@/lib/useSpeech";
 
 const BLOCK_PAGE_SIZE = 2000;
+const OPENALEX_WORK_URL = /^https?:\/\/openalex\.org\/(W[1-9][0-9]*)\/?$/;
+
+/** The related-research endpoint needs a public DOI or OpenAlex ID in the paper metadata. */
+function hasPublicRelatedId(paper: Paper): boolean {
+  const links = paper.source_links;
+  return Boolean(
+    paper.doi
+    || links?.openalex_id
+    || OPENALEX_WORK_URL.test(links?.landing_url ?? ""),
+  );
+}
 
 async function loadAllBlocks(base: string): Promise<BlocksPage> {
   const first = await api<BlocksPage>(`${base}/blocks?limit=${BLOCK_PAGE_SIZE}`);
@@ -56,34 +85,63 @@ async function loadAllBlocks(base: string): Promise<BlocksPage> {
 
 export type BlockSelection = { block: Block; start: number; end: number };
 
-/** Where a point sits in the element's text, counting every text node in order. */
+/** Where a DOM selection boundary sits in the text, including between marked spans. */
 function offsetOf(element: Element, node: Node, offset: number): number | null {
-  if (!element.contains(node)) {
-    return null;
-  }
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  let total = 0;
-  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
-    if (current === node) {
-      return node.nodeType === Node.TEXT_NODE ? total + offset : null;
-    }
-    total += current.textContent?.length ?? 0;
-  }
-  return null;
+  if (!element.contains(node)) return null;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(element);
+  prefix.setEnd(node, offset);
+  return prefix.toString().length;
 }
 
-/** Character offsets of a selection inside one block, or null when it is not one block. */
-function offsetsIn(block: Block, range: Range): [number, number] | null {
-  const element = document.querySelector(`[data-block-id="${block.id}"]`);
-  if (!element) {
-    return null;
+function selectionBetween(
+  blocks: Block[], firstId: string, start: number, lastId: string, end: number,
+): BlockSelection[] | null {
+  const first = blocks.findIndex((block) => block.id === firstId);
+  const last = blocks.findIndex((block) => block.id === lastId);
+  if (first < 0 || last < first || last - first >= 16) return null;
+  const parts: BlockSelection[] = [];
+  let total = 0;
+  for (let index = first; index <= last; index++) {
+    const block = blocks[index];
+    const chars = Array.from(block.text);
+    const from = index === first ? start : 0;
+    const to = index === last ? end : chars.length;
+    if (from < 0 || from >= to || to > chars.length) return null;
+    if (first !== last) {
+      total += chars.length;
+      if (total > 20_000 || block.seq !== blocks[first].seq + index - first
+        || !chars.slice(from, to).join("").trim()) return null;
+    }
+    parts.push({ block, start: from, end: to });
   }
-  const a = offsetOf(element, range.startContainer, range.startOffset);
-  const b = offsetOf(element, range.endContainer, range.endOffset);
-  if (a === null || b === null) {
-    return null;
+  return parts;
+}
+
+function textSelection(container: Element, blocks: Block[]): BlockSelection[] | null {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  function blockElement(node: Node) {
+    return (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>("[data-block-id]");
   }
-  return codePointRange(block.text, a, b);
+  const startElement = blockElement(range.startContainer);
+  const endElement = blockElement(range.endContainer);
+  if (!startElement || !endElement || !container.contains(startElement)
+    || !container.contains(endElement)) return null;
+  const first = blocks.find((block) => block.id === startElement.dataset.blockId);
+  const last = blocks.find((block) => block.id === endElement.dataset.blockId);
+  if (!first || !last) return null;
+  const a = offsetOf(startElement, range.startContainer, range.startOffset);
+  const b = offsetOf(endElement, range.endContainer, range.endOffset);
+  if (a === null || b === null) return null;
+  if (first.id === last.id) {
+    const span = codePointRange(first.text, a, b);
+    return span ? [{ block: first, start: span[0], end: span[1] }] : null;
+  }
+  const head = codePointRange(first.text, a, first.text.length);
+  const tail = codePointRange(last.text, 0, b);
+  return head && tail ? selectionBetween(blocks, first.id, head[0], last.id, tail[1]) : null;
 }
 
 function BlockList({
@@ -91,6 +149,8 @@ function BlockList({
   selected,
   annotations,
   translations,
+  versionId,
+  page,
   onSelect,
   onRange,
 }: {
@@ -98,9 +158,14 @@ function BlockList({
   selected: Block | null;
   annotations: { blockId: string; start: number; end: number }[];
   translations: Map<string, Translation>;
+  versionId: string;
+  page: number;
   onSelect: (block: Block) => void;
-  onRange: (selection: BlockSelection | null) => void;
+  onRange: (selection: BlockSelection[] | null) => void;
 }) {
+  // A new version or PDF page is a new reading context: useSpeech cancels on the key change,
+  // and unmounting the reader cancels through its effect cleanup.
+  const speech = useSpeech(`${versionId}:${page}`);
   const pages = useMemo(() => {
     const grouped = new Map<number, Block[]>();
     for (const block of blocks) {
@@ -110,13 +175,19 @@ function BlockList({
   }, [blocks]);
 
   return (
-    <>
+    <div onMouseUp={(event) => onRange(textSelection(event.currentTarget, blocks))}>
+      {blocks.length > 0 && <SpeechControls speech={speech} />}
       {pages.map(([page, items]) => (
         <div key={page}>
           <div className="block-page-label">第 {page} 页</div>
           {items.map((block) =>
             block.text ? (
-              <div key={block.id}>
+              <div
+                className="block-entry"
+                data-testid="block-row"
+                data-block-id={block.id}
+                key={block.id}
+              >
                 <div
                   role="button"
                   tabIndex={0}
@@ -130,15 +201,6 @@ function BlockList({
                     if (event.key === "Enter" || event.key === " ") {
                       onSelect(block);
                     }
-                  }}
-                  onMouseUp={() => {
-                    const selection = window.getSelection();
-                    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-                      onRange(null);
-                      return;
-                    }
-                    const offsets = offsetsIn(block, selection.getRangeAt(0));
-                    onRange(offsets ? { block, start: offsets[0], end: offsets[1] } : null);
                   }}
                 >
                   {markedText(
@@ -154,6 +216,22 @@ function BlockList({
                     ),
                   )}
                 </div>
+                {speech.supported && (
+                  <div className="block-tools">
+                    <button
+                      type="button"
+                      className="block-speak"
+                      data-testid="speak-block"
+                      data-speaking={speech.blockId === block.id && speech.status !== "idle"}
+                      aria-label={`朗读第 ${block.page_no} 页的文本块`}
+                      onClick={() => speech.speak(block.id, block.text)}
+                    >
+                      {speech.blockId === block.id && speech.status === "speaking"
+                        ? "朗读中"
+                        : "朗读"}
+                    </button>
+                  </div>
+                )}
                 {/* Beside the block, never inside it: the block's text must stay exactly the
                     source text, so selection offsets match what the server checks. */}
                 {translations.has(block.id) && (
@@ -177,7 +255,7 @@ function BlockList({
           )}
         </div>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -186,8 +264,10 @@ function Blocks({
   translations,
   paper,
   version,
+  page,
   selected,
   focusId,
+  focusRange,
   notes,
   onSelect,
   onRange,
@@ -196,27 +276,26 @@ function Blocks({
   translations: Map<string, Translation>;
   paper: Paper;
   version: Version;
+  page: number;
   selected: Block | null;
   focusId: string | null;
+  focusRange: [number, number] | null;
   notes: Note[];
   onSelect: (block: Block) => void;
-  onRange: (selection: BlockSelection | null) => void;
+  onRange: (selection: BlockSelection[] | null) => void;
 }) {
   const job = version.id === paper.current_version?.id ? paper.parse_job : null;
   // Only located, ranged anchors of the version on screen can be drawn; everything else would
   // be a guess about where the text went.
   const annotations = notes.flatMap((note) => {
     const anchor = note.anchor;
-    if (
-      !anchor ||
-      anchor.status !== "located" ||
-      !anchor.block_id ||
-      !anchor.range ||
-      anchor.version_id !== version.id
-    ) {
-      return [];
-    }
-    return [{ blockId: anchor.block_id, start: anchor.range[0], end: anchor.range[1] }];
+    if (!anchor || anchor.status !== "located" || anchor.version_id !== version.id
+      || anchor.parse_job_id !== version.current_parse_job_id) return [];
+    return (anchor.segments ?? [anchor]).flatMap((part) =>
+      part.block_id && part.range
+        ? [{ blockId: part.block_id, start: part.range[0], end: part.range[1] }]
+        : [],
+    );
   });
 
   // A link from an answer (?block=) opens the reader with that block already picked. Waits for a
@@ -230,8 +309,11 @@ function Blocks({
     setFocused(focusId);
     if (target) {
       onSelect(target);
+      if (focusRange && focusRange[1] <= Array.from(target.text).length) {
+        onRange([{ block: target, start: focusRange[0], end: focusRange[1] }]);
+      }
     }
-  }, [focusId, focused, blocks.data, onSelect]);
+  }, [focusId, focusRange, focused, blocks.data, onSelect, onRange]);
 
   return (
     <>
@@ -263,6 +345,8 @@ function Blocks({
         selected={selected}
         annotations={annotations}
         translations={translations}
+        versionId={version.id}
+        page={page}
         onSelect={onSelect}
         onRange={onRange}
       />
@@ -442,6 +526,7 @@ function NoPdfView({
   projectId,
   projectName,
   readOnly,
+  showRelated,
   onChanged,
 }: {
   paper: Paper;
@@ -449,6 +534,7 @@ function NoPdfView({
   projectId: string;
   projectName: string;
   readOnly: boolean;
+  showRelated: boolean;
   onChanged: () => Promise<void>;
 }) {
   const links = [
@@ -504,6 +590,11 @@ function NoPdfView({
             />
           </section>
         </div>
+        {!readOnly && <CitationNetworkPanel key={paper.doi ?? paper.arxiv_id ?? paper.id}
+          base={base} hasPublicId={Boolean(paper.doi || paper.arxiv_id)} />}
+        {showRelated && <RelatedResearchPanel
+          key={`related-${paper.doi ?? paper.source_links?.openalex_id ?? paper.id}`}
+          base={base} hasPublicId={hasPublicRelatedId(paper)} />}
         <section className="panel">
           <Notes projectId={projectId} paperId={paper.id} canWrite={!readOnly} />
         </section>
@@ -517,17 +608,24 @@ export default function ReaderPage() {
   const query = useSearchParams();
   const focusId = query.get("block");
   const linkedVersionId = query.get("version");
+  const start = Number(query.get("start"));
+  const end = Number(query.get("end"));
+  const focusRange: [number, number] | null =
+    query.has("start") && Number.isSafeInteger(start) && Number.isSafeInteger(end)
+    && start >= 0 && end > start ? [start, end] : null;
   return (
-    <Reader key={JSON.stringify([projectId, paperId, linkedVersionId, focusId])}
-      projectId={projectId} paperId={paperId} linkedVersionId={linkedVersionId} focusId={focusId} />
+    <Reader key={JSON.stringify([projectId, paperId, linkedVersionId, focusId, focusRange])}
+      projectId={projectId} paperId={paperId} linkedVersionId={linkedVersionId}
+      focusId={focusId} focusRange={focusRange} />
   );
 }
 
-function Reader({ projectId, paperId, linkedVersionId, focusId }: {
+function Reader({ projectId, paperId, linkedVersionId, focusId, focusRange }: {
   projectId: string;
   paperId: string;
   linkedVersionId: string | null;
   focusId: string | null;
+  focusRange: [number, number] | null;
 }) {
   const base = `/projects/${projectId}/papers/${paperId}`;
   const paper = useResource(() => api<Paper>(base), base, (data) => isActive(data.parse_job));
@@ -535,21 +633,17 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
   const workspaces = useResource(() => api<Workspace[]>("/workspaces"), "workspaces");
   const [chosenVersion, setChosenVersion] = useState<Version | null>(null);
   const [page, setPage] = useState(1);
+  const [bilingual, setBilingual] = useState(false);
   const [outline, setOutline] = useState<ReaderOutline | null>(null);
   const [selected, setSelected] = useState<Block | null>(null);
-  const [range, setRange] = useState<BlockSelection | null>(null);
+  const [range, setRange] = useState<BlockSelection[] | null>(null);
+  const [geometry, setGeometry] = useState<SelectionGeometry | null>(null);
   const [actionError, setActionError] = useState<ApiFailure | null>(null);
   const [notesRefresh, setNotesRefresh] = useState(0);
   const versions = useResource(
     () => api<Version[]>(`${base}/versions`),
     `${base}:${paper.data?.current_version?.id ?? "none"}`,
   );
-  // The same notes the panel below shows: one read, so the marks and the list never disagree.
-  const notes = useResource(
-    () => api<NotesPage>(`/projects/${projectId}/notes?paper_id=${paperId}&limit=200`),
-    `${projectId}:${paperId}:${notesRefresh}`,
-  );
-
   const role = workspaces.data?.find((item) => item.id === project.data?.workspace_id)?.role;
   const readOnly = !role || role === "viewer" || project.data?.status !== "active";
   // The current version carries live job state; an older pick is only a read-only view.
@@ -561,6 +655,32 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
   const job = paper.data?.parse_job ?? null;
   const pdfUrl = version ? `/api/v1${base}/versions/${version.id}/file` : "";
   const parseKey = `${version?.id}:${version?.current_parse_job_id}`;
+  const notes = useResource(
+    () => api<NotesPage>(`/projects/${projectId}/notes?paper_id=${paperId}&limit=200`),
+    `${projectId}:${paperId}:${parseKey}:${notesRefresh}`,
+  );
+  const geometryUrl = (!readOnly || Boolean(focusRange)) && version?.current_parse_job_id
+    ? `${base}/versions/${version.id}/selection-geometry?page=${page}` : null;
+  useEffect(() => {
+    if (!geometryUrl) return;
+    let current = true;
+    api<SelectionGeometry>(geometryUrl).then(
+      (data) => { if (current) setGeometry(data); },
+      () => { if (current) setGeometry(null); },
+    );
+    return () => { current = false; };
+  }, [geometryUrl, parseKey]);
+
+  const pageGeometry = geometryUrl && geometry && geometry.version_id === version?.id
+    && geometry.parse_job_id === version.current_parse_job_id && geometry.page_no === page
+    ? geometry.items : [];
+  const annotationBoxes = (notes.data?.items ?? []).flatMap(({ id, anchor }) => {
+    if (!anchor || anchor.status !== "located" || anchor.version_id !== version?.id
+      || anchor.parse_job_id !== version?.current_parse_job_id) return [];
+    return (anchor.segments ?? [anchor]).flatMap((part, index) =>
+      part.page_no === page && part.range_bbox ? [{ id: `${id}:${index}`, box: part.range_bbox }] : [],
+    );
+  });
   const blocks = useResource(
     () =>
       version
@@ -568,6 +688,16 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
         : Promise.resolve({ items: [], total: 0, offset: 0, limit: 0, parsed: false }),
     parseKey,
   );
+  const activeRange = range?.every(({ block }) => blocks.data?.items.some(({ id }) => id === block.id))
+    ? range : null;
+  const firstRange = activeRange?.[0];
+  const lastRange = activeRange?.at(-1);
+  const singleRange = activeRange?.length === 1 ? firstRange : undefined;
+  const pendingBoxes = (activeRange ?? []).flatMap(({ block, start, end }) => {
+    const line = pageGeometry.find(({ block_id }) => block_id === block.id);
+    const box = line ? rangeBounds(line.boxes, start, end) : null;
+    return box ? [{ id: block.id, box }] : [];
+  });
   const [language, setLanguage] = useState<TranslationLanguage>("zh");
   const translations = useResource(
     () =>
@@ -588,27 +718,34 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
     setPage(block.page_no);
   }
 
-  // The note carries what it needs to light up the block: the server already matched it to a
-  // block of the version's current parse, so no second lookup is made here.
+  function selectPdfRange(blockId: string, start: number, end: number, endBlockId: string) {
+    const parts = selectionBetween(blocks.data?.items ?? [], blockId, start, endBlockId, end);
+    if (!parts || parts.some(({ block }) => block.page_no !== page)) return;
+    window.getSelection()?.removeAllRanges();
+    setSelected(parts[0].block);
+    setRange(parts);
+  }
+
   function jumpTo(note: Note, versions: Version[] | null) {
     const anchor = note.anchor;
-    if (!anchor || anchor.status !== "located" || !anchor.block_id || !anchor.bbox) {
-      return;
-    }
-    const target = versions?.find((item) => item.id === anchor.version_id);
-    if (target && target.id !== version?.id) {
-      switchVersion(target);
-    }
-    pick({
+    if (!anchor) return;
+    const target = version?.id === anchor.version_id
+      ? version : versions?.find((item) => item.id === anchor.version_id);
+    if (!target) return;
+    if (target.id !== version?.id) switchVersion(target);
+    const located = anchor.status === "located" && anchor.parse_job_id === target.current_parse_job_id;
+    setRange(null);
+    setPage(anchor.page_no);
+    setSelected(located && anchor.block_id ? {
       id: anchor.block_id,
       seq: 0,
       page_no: anchor.page_no,
       kind: "text_line",
       text: anchor.text,
-      bbox: anchor.bbox,
+      bbox: anchor.range_bbox ?? (anchor.segments ? null : anchor.bbox),
       granularity: anchor.granularity,
       content_hash: "",
-    });
+    } : null);
   }
 
   function switchVersion(next: Version) {
@@ -667,6 +804,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
         projectId={projectId}
         projectName={project.data?.name ?? "返回项目"}
         readOnly={readOnly}
+        showRelated={Boolean(role)}
         onChanged={async () => {
           setChosenVersion(null);
           await paper.reload();
@@ -687,6 +825,28 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
       ) : (
         <div className="reader">
           <aside className="reader-pane left">
+            <div className="row" data-testid="reader-mode">
+              <button
+                type="button"
+                aria-pressed={!bilingual}
+                onClick={() => setBilingual(false)}
+              >
+                PDF 阅读
+              </button>
+              <button
+                type="button"
+                data-testid="bilingual-toggle"
+                aria-pressed={bilingual}
+                onClick={() => setBilingual(true)}
+              >
+                全文双语
+              </button>
+            </div>
+            <PaperReadingMark
+              key={version.id}
+              base={`${base}/versions/${version.id}`}
+              canMark={Boolean(role) && project.data?.status === "active" && version.id === current?.id}
+            />
             {outline && outline.url === pdfUrl && (
               <PdfOutline key={pdfUrl} outline={outline} onPage={(target) => {
                 setSelected(null);
@@ -694,27 +854,74 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
                 setPage(target);
               }} />
             )}
+            <PaperStructurePanel
+              key={parseKey}
+              base={`${base}/versions/${version.id}`}
+              version={version}
+              onLocate={(item) => {
+                setRange(null);
+                pick(blocks.data?.items.find((block) => block.id === item.id) ?? {
+                  id: item.id,
+                  seq: item.seq,
+                  page_no: item.page_no,
+                  kind: item.kind,
+                  text: item.title ?? "",
+                  bbox: item.bbox,
+                  granularity: item.bbox ? "block" : "page",
+                  content_hash: "",
+                });
+              }}
+              onParse={!readOnly && version.id === current?.id && !isActive(job)
+                ? (parser) => void run(() =>
+                    sendJson(`${base}/versions/${version.id}/parse?parser=${parser}`, "POST"),
+                  )
+                : undefined}
+              offerPdfium={job?.parser === "docling" && job.status === "failed"}
+            />
             <Blocks
               blocks={blocks}
               translations={translated}
               paper={paper.data}
               version={version}
+              page={page}
               selected={selected}
               focusId={chosenVersion ? null : focusId}
+              focusRange={focusRange}
               notes={notes.data?.items ?? []}
               onSelect={pick}
               onRange={setRange}
             />
           </aside>
           <main className="reader-pane center">
-            <PdfView
-              key={version.id}
-              url={pdfUrl}
-              onOutline={setOutline}
-              page={page}
-              highlight={selected}
-              onPageChange={setPage}
-            />
+            {bilingual ? (
+              <BilingualView
+                key={`bilingual-${version.id}:${version.current_parse_job_id}:${language}`}
+                base={`${base}/versions/${version.id}`}
+                language={language}
+                canTranslate={role === "member" || role === "admin" || role === "owner"}
+                onLanguage={setLanguage}
+              />
+            ) : (
+              <PdfView
+                key={version.id}
+                url={pdfUrl}
+                onOutline={setOutline}
+                page={page}
+                highlight={selected}
+                annotationBoxes={annotationBoxes}
+                pendingBoxes={pendingBoxes}
+                geometry={blocks.data?.parsed ? pageGeometry : []}
+                onSelectRange={selectPdfRange}
+                onSelectionStart={() => {
+                  setRange(null);
+                  setSelected(null);
+                }}
+                onPageChange={(next) => {
+                  setRange(null);
+                  setPage(next);
+                }}
+              />
+            )}
           </main>
           <aside className="reader-pane right">
             <div className="row-between">
@@ -750,11 +957,34 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
               </button>
             )}
             <FiguresPanel
-              key={parseKey}
+              key={`figures-${parseKey}`}
               base={`${base}/versions/${version.id}`}
               onPage={(next) => {
                 setSelected(null);
                 setPage(next);
+              }}
+            />
+            <MindmapPanel
+              key={`mindmap-${parseKey}`}
+              base={`${base}/versions/${version.id}`}
+              version={version}
+              paperTitle={paper.data.title}
+              filename={version.original_filename}
+              blocks={blocks.data?.items ?? []}
+              blocksLoading={blocks.loading}
+              onJump={(ref) => {
+                setRange(null);
+                if (ref.blockId) {
+                  const target = blocks.data?.items.find((block) => block.id === ref.blockId);
+                  if (target) {
+                    pick(target);
+                    return;
+                  }
+                }
+                if (ref.pageNo) {
+                  setSelected(null);
+                  setPage(ref.pageNo);
+                }
               }}
             />
             <h2>文献信息</h2>
@@ -764,6 +994,18 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
               disabled={readOnly}
               onSaved={paper.reload}
             />
+            {!readOnly && <CitationNetworkPanel
+              key={paper.data.doi ?? paper.data.arxiv_id ?? paperId} base={base}
+              hasPublicId={Boolean(paper.data.doi || paper.data.arxiv_id)}
+            />}
+            {Boolean(role) && (
+              <RelatedResearchPanel
+                key={`related-${paper.data.doi ?? paper.data.source_links?.openalex_id
+                  ?? paper.data.id}`}
+                base={base}
+                hasPublicId={hasPublicRelatedId(paper.data)}
+              />
+            )}
             {blocks.data?.parsed && (
               <TranslationPanel
                 base={`${base}/versions/${version.id}`}
@@ -783,18 +1025,27 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
               />
             )}
             {role && role !== "viewer" && (
-              <AskPanel key={parseKey} projectId={projectId} reader={{
+              <AskPanel key={`ask-${parseKey}`} projectId={projectId} reader={{
                 paperId,
                 versionId: version.id,
                 versionNo: version.version_no,
                 unavailable: blocks.loading ? "正在读取此版本的解析文本。"
                   : blocks.data?.items.length ? null : "此版本暂无可用于问答的解析文本。",
+                selection: singleRange
+                  ? {
+                      blockId: singleRange.block.id,
+                      start: singleRange.start,
+                      end: singleRange.end,
+                      pageNo: singleRange.block.page_no,
+                      text: Array.from(singleRange.block.text).slice(singleRange.start, singleRange.end).join(""),
+                    }
+                  : undefined,
                 onLocate: (evidence) => {
                   if (evidence.paper_id !== paperId || evidence.version_id !== version.id) return false;
                   const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
                   if (!target) return false;
                   setRange(null);
-                  pick(target);
+                  pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
                   return true;
                 },
               }} />
@@ -813,6 +1064,150 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
               canWrite={!readOnly}
               onSaved={() => setNotesRefresh((count) => count + 1)}
             />
+            {version && (
+              <ExperimentDesignPanel
+                key={`experiment-design-${version.id}:${version.current_parse_job_id}`}
+                projectId={projectId}
+                paperId={paperId}
+                versionId={version.id}
+                versionNo={version.version_no}
+                canAnalyse={role === "member" || role === "admin" || role === "owner"}
+                available={blocks.loading ? null : Boolean(blocks.data?.items.length)}
+              />
+            )}
+            {version && (
+              <>
+                <FormulaPanel
+                  key={`formula-${version.id}:${version.current_parse_job_id}`}
+                  projectId={projectId}
+                  paperId={paperId}
+                  versionId={version.id}
+                  versionNo={version.version_no}
+                  canAnalyse={role === "member" || role === "admin" || role === "owner"}
+                  available={blocks.loading ? null : Boolean(blocks.data?.items.length)}
+                  selection={singleRange ? {
+                    blockId: singleRange.block.id,
+                    pageNo: singleRange.block.page_no,
+                    text: Array.from(singleRange.block.text).slice(
+                      singleRange.start,
+                      singleRange.end,
+                    ).join(""),
+                  } : null}
+                  onLocate={(evidence) => {
+                    if (evidence.paper_id !== paperId || evidence.version_id !== version.id) return false;
+                    const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                    if (!target) return false;
+                    setRange(null);
+                    pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                    return true;
+                  }}
+                />
+                <ExperimentDataPanel
+                  key={`experiment-data-${version.id}:${version.current_parse_job_id}`}
+                  projectId={projectId}
+                  paperId={paperId}
+                  versionId={version.id}
+                  versionNo={version.version_no}
+                  canExtract={role === "member" || role === "admin" || role === "owner"}
+                  available={blocks.loading ? null : Boolean(blocks.data?.items.length)}
+                  onLocate={(evidence) => {
+                    if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                      return false;
+                    }
+                    const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                    if (!target) {
+                      return false;
+                    }
+                    setRange(null);
+                    pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                    return true;
+                  }}
+                />
+              </>
+            )}
+            <LimitationsPanel
+              projectId={projectId}
+              paperId={paperId}
+              canAsk={role === "member" || role === "admin" || role === "owner"}
+              onLocate={(evidence) => {
+                if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                  return false;
+                }
+                const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                if (!target) {
+                  return false;
+                }
+                setRange(null);
+                pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                return true;
+              }}
+            />
+            <PaperCodePanel
+              key={`paper-code-${parseKey}`}
+              projectId={projectId}
+              paperId={paperId}
+              versionId={version.id}
+              canAsk={role === "member" || role === "admin" || role === "owner"}
+              selectedBlockIds={activeRange ? [...new Set(activeRange.map(({ block }) => block.id))] : []}
+              onLocate={(evidence) => {
+                if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                  return false;
+                }
+                const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                if (!target) {
+                  return false;
+                }
+                setRange(null);
+                pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                return true;
+              }}
+            />
+            <ReproducibilityPanel
+              projectId={projectId}
+              paperId={paperId}
+              versionId={version.id}
+              canAsk={role === "member" || role === "admin" || role === "owner"}
+              parsed={blocks.data ? Boolean(blocks.data.parsed) : null}
+            />
+            <ReferencePanel
+              projectId={projectId}
+              paperId={paperId}
+              versionId={version.id}
+              onLocate={(evidence) => {
+                if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                  return false;
+                }
+                const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                if (!target) {
+                  return false;
+                }
+                setRange(null);
+                pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                return true;
+              }}
+            />
+            <MethodAnimationPanel
+              key={`method-animation-${version.id}:${version.current_parse_job_id}`}
+              projectId={projectId}
+              paperId={paperId}
+              versionId={version.id}
+              canGenerate={
+                !readOnly && (role === "member" || role === "admin" || role === "owner")
+              }
+              parsed={blocks.data ? Boolean(blocks.data.parsed) : null}
+              onLocate={(evidence) => {
+                if (evidence.paper_id !== paperId || evidence.version_id !== version.id) {
+                  return false;
+                }
+                const target = blocks.data?.items.find((block) => block.id === evidence.block_id);
+                if (!target) {
+                  return false;
+                }
+                setRange(null);
+                pick(evidence.range_bbox ? { ...target, bbox: evidence.range_bbox } : target);
+                return true;
+              }}
+            />
             <Notes
               refresh={notesRefresh}
               projectId={projectId}
@@ -824,17 +1219,22 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
                   : null
               }
               selection={
-                range
+                firstRange && lastRange
                   ? {
                       versionId: version.id,
-                      blockId: range.block.id,
-                      pageNo: range.block.page_no,
-                      start: range.start,
-                      end: range.end,
+                      blockId: firstRange.block.id,
+                      pageNo: firstRange.block.page_no,
+                      start: firstRange.start,
+                      end: lastRange.end,
+                      through: lastRange !== firstRange
+                        ? { blockId: lastRange.block.id, pageNo: lastRange.block.page_no } : undefined,
                     }
                   : null
               }
-              onAnnotated={() => setRange(null)}
+              onAnnotated={() => {
+                if (range) setSelected(null);
+                setRange(null);
+              }}
               onNotesChanged={() => setNotesRefresh((count) => count + 1)}
               currentVersionNo={version.version_no}
               onJump={(note) => jumpTo(note, versions.data)}
@@ -849,6 +1249,7 @@ function Reader({ projectId, paperId, linkedVersionId, focusId }: {
                 if (linkedVersionId || focusId) window.history.replaceState(null, "", window.location.pathname);
                 setChosenVersion(null);
                 setSelected(null);
+                setRange(null);
                 setPage(1);
                 await paper.reload();
               }}

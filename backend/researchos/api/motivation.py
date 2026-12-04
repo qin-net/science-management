@@ -12,7 +12,10 @@ from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.models import User
 from researchos.schemas import AnswerSegmentOut, AskUsageOut, MotivationOut, SummaryRequest
-from researchos.security import current_user, require_project
+from researchos.security import (
+    current_user,
+    require_capability_project,
+)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["motivation"])
 
@@ -96,7 +99,7 @@ def analyse(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MotivationOut:
-    project, _ = require_project(db, user, project_id, "member")
+    project, _ = require_capability_project(db, user, project_id, "run")
     sources, _unavailable = collect_sources(db, project.id, settings, [paper_id])
     prompt = build_prompt(sources, MOTIVATION_QUESTIONS[body.language])
 

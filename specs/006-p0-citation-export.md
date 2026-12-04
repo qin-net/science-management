@@ -1,6 +1,6 @@
 # 006 P0.7：引用导出（BibTeX、RIS）
 
-- 状态：已实现，验收证据见第 7 节（READ-10 仍为进行中：只有 BibTeX 与 RIS，没有 CSL 格式化文本）
+- 状态：BibTeX、RIS 和 CSL 格式化已实现，验收见第 7–9 节。EndNote 桌面导入与 LaTeX 编译待实测。
 - 需求映射：`READ-10`（引用导出）
 - 依赖：[001](./001-p0-workspace-paper-import.md)（文献与元数据）、[002](./002-p0-literature-search.md)（DOI、arXiv ID、来源标注）；决策新增 D-020
 
@@ -110,8 +110,8 @@ RIS 没有引用键。
 ```ris
 TY  - GEN
 T1  - Attention Is All You Need
-AU  - Ashish Vaswani
-AU  - Noam Shazeer
+AU  - Vaswani, Ashish
+AU  - Shazeer, Noam
 PY  - 2017
 T2  - NeurIPS
 AN  - 1706.03762
@@ -225,3 +225,50 @@ ER  -
 测试通过迁移、API 和浏览器，不包含 Zotero、EndNote 桌面软件实际导入。READ-10 继续标为进行中。
 
 仓库级检查 `bash scripts/check.sh` 退出 0。后端 542 passed、12 skipped、1 项依赖弃用警告；ruff、mypy、迁移漂移检查、需求映射 152/152、前端类型与生产构建均通过。
+
+## 9. READ-10 APA 与 GB/T 7714 格式化参考文献
+
+### 9.1 目标与范围
+
+项目成员可把已经整理好的文献下载为适合复制到论文的纯文本。增量覆盖 APA 7、GB/T 7714—2025 顺序编码制和仍用于旧模板的 GB/T 7714—2015 顺序编码制。数据仍来自当前项目的元数据。现有 BibTeX、RIS 和稳定引用键沿用。包含 Zotero 官方导入实现的文件兼容验证。正文插入引文、用户上传任意 CSL、期刊样式库和 Word 插件属于后续功能。
+
+### 9.2 用户与接口契约
+
+项目页保留现有导出入口，增加样式选择和「导出参考文献」。空项目禁用，下载期间防重复提交。格式化出错使用现有错误提示。viewer 有项目读取权限即可导出。匿名和跨项目访问遵循原接口；无法访问的子集 ID 返回 404。
+
+沿用 `GET /api/v1/projects/{id}/papers/export` 的 `paper_id`、500 篇上限、标题过滤、计数头和下载头。新增 `format=apa`、`format=gbt7714-2025`、`format=gbt7714-2015`，分别下载 `references-apa.txt`、`references-gbt7714-2025.txt` 和 `references-gbt7714-2015.txt`。未知格式返回 422。纯文本使用 UTF-8、`nosniff` 和附件响应。编号按原接口的稳定项目列表顺序产生，APA 按样式排序。没有可导出的文献返回原错误。
+
+### 9.3 数据与依赖
+
+无数据库迁移。把标题、姓名、年份、来源、DOI 和确定的 arXiv ID 映射到 CSL JSON。带逗号的姓名按姓和名拆分，其余姓名只在格式明确时拆分，中文姓名和单名保留原文。不能从来源名推断期刊、图书或会议类型。缺失卷期、页码、出版地、作者和年份由样式按缺失值处理。arXiv URL 与 DOI 沿用已校验标识，不发送原始 PDF、摘要或项目资料到外部服务。
+
+固定使用 Pandoc 3.14 的 `--citeproc` 和上游 CSL v1.0.2 提供的独立样式。样式原样存放并保留署名，采用 CC BY-SA 3.0。Pandoc 是独立调用的可执行程序，使用 `PANDOC_BINARY` 或 PATH，开发机安装包校验官方 SHA-256。格式化进程接收标准输入里的 CSL JSON，使用固定参数、沙箱和 10 秒超时，每个 API 进程同时运行一个格式化进程。超过 4 MiB 的序列化元数据返回 422，可提交更小的子集。渲染器不可用时格式化导出返回 503，可继续使用现有交换格式。禁用自动下载和远程样式。保存两个国标年份便于选择，现行标准见[国家标准信息公共服务平台](https://std.samr.gov.cn/gb/search/gbDetailed?id=4507EFE13D37CB6AE06397BE0A0A601F)。
+
+Zotero 的 RIS 导入将没有逗号的作者字段解释为单字段名称。RIS 导出对带显式分隔的姓名和两个拉丁文字词组成的姓名使用「姓, 名」。先移除重音再识别词形，输出保留原始重音和拼写。中文、单名和结构不明的姓名保持原文。源元数据的顺序与内容保留。
+
+### 9.4 验收
+
+- C1 已知中英文文献，APA 输出作者、年、标题和标识，缺字段按样式显示。两个国标选项均输出完整的顺序编号和中文原文。相同输入重复请求的字节一致。
+- C2 viewer 可下载；匿名、跨项目和无权子集与旧接口结果一致。恶意标记保持纯文本，不能引入样式文件、文献或资源请求。空集、非法格式、渲染器缺失或失败有可复现错误。
+- C3 浏览器选择两类样式并下载真实 UTF-8 文件，核对文件名、格式与内容。常规 BibTeX/RIS 的回归用例继续通过。
+- C4 用固定版本的 Zotero 官方导入实现读取实际导出的 BibTeX 和 RIS，核对至少标题、作者、年份、DOI 和条数。测试运行在隔离环境，使用公开或合成书目，不上传用户书库。EndNote 桌面导入单独记录实际验证情况。
+
+### 9.5 实施与完成定义
+
+先取固定工具和样式，通过中英文与缺字段样例验证，再接通现有导出接口和项目页，最后在实际 PostgreSQL、Web 和 Zotero 导入实现上跑验收。样式许可、固定版本、命令、实际通过的用例及限制写入本节和依赖清单。以真实下载与导入证据更新 READ-10。
+
+### 9.6 新开发机验收（2026-12-03）
+
+Pandoc 3.14 Linux amd64 发布包 SHA-256 为 `c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8`，已与官方发布摘要核对。固定样式及 SHA-256 见 `third_party.lock.yaml`。使用中英文合成书目确认同作者同年生成 a/b 后缀，两份国标样式均按输入顺序编号。[Pandoc 3.14](https://github.com/jgm/pandoc/releases/tag/3.14)
+
+Zotero Translation Server 2.0.5 使用固定提交及子模块。以 Node 24.15.0 在它的项目目录执行 `NODE_CONFIG='{"host":"127.0.0.1","port":19699}' node src/server.js`，再从 ResearchOS 的 `backend` 目录运行：
+
+```bash
+PANDOC_BINARY=/path/to/pandoc TEST_ZOTERO_URL=http://127.0.0.1:19699 \
+  .venv/bin/python -m pytest -q tests/test_citations.py \
+  tests/test_foundation.py::test_models_and_migrations_do_not_drift
+```
+
+26 passed。使用全新 PostgreSQL 临时库，覆盖 CSL 两种国标年份、APA、权限、部分导出、缺标题、纯文本保留和渲染器不可用。Zotero 官方 `/import` 从实际下载的 BibTeX 和 RIS 读回两条记录，核对中文标题与英文作者名、年份、DOI。Ruff 与 mypy（66 个源文件）通过。EndNote 桌面与 LaTeX 实际编译仍待验证。[Zotero 导入接口](https://github.com/zotero/translation-server/blob/35d54072bf14a5be674640696a20e4e4095b590a/README.md#import-translation)
+
+浏览器验收从仓库根目录运行 `PANDOC_BINARY=/path/to/pandoc backend/.venv/bin/python scripts/e2e.py export.spec.ts --workers=1`。使用 Next.js 生产构建、真实 API 与隔离 PostgreSQL。Chromium 5 passed，覆盖三种 CSL 文本下载以及原有 BibTeX/RIS、只读用户、空项目和引用键编辑。验收结束后核对了原实例容器清单与备份 SHA-256，代理重启次数为 0。

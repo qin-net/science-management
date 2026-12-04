@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
+import { NoteBody, NoteBodyEditor } from "@/components/NoteBody";
 import { ErrorNotice, formatTime, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
-import type { Note, NotesPage } from "@/lib/types";
+import type { Note, NoteBodyFormat, NotesPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
 const KIND_LABELS = { project: "项目笔记", paper: "无来源", annotation: "批注" } as const;
@@ -14,9 +15,16 @@ const KIND_LABELS = { project: "项目笔记", paper: "无来源", annotation: "
 // or version to anchor to, and the server checks both again.
 export type AnnotationTarget = { versionId: string; blockId: string; pageNo: number };
 
-// A selection inside one block (specs/011). Offsets are characters of that block's own text, and
-// the server cuts the quote from the block itself.
-export type TextSelection = AnnotationTarget & { start: number; end: number };
+// The server takes the exact text from the endpoint blocks and all intervening blocks.
+export type TextSelection = AnnotationTarget & {
+  start: number;
+  end: number;
+  through?: { blockId: string; pageNo: number };
+};
+
+function pageLabel(first: number, last = first): string {
+  return first === last ? `第 ${first} 页` : `第 ${first}–${last} 页`;
+}
 
 function Anchor({
   note,
@@ -31,16 +39,22 @@ function Anchor({
   if (!anchor) {
     return null;
   }
-  const where = `第 ${anchor.page_no} 页 · v${anchor.version_no}`;
+  const sections = anchor.segments;
+  const where = `${pageLabel(anchor.page_no, sections?.at(-1)?.page_no)} · v${anchor.version_no}`;
   const older = currentVersionNo !== null && anchor.version_no !== currentVersionNo;
   // A ranged note quotes only its range; a whole-block one still quotes the whole block.
-  const quote = anchor.quote ?? anchor.text;
+  const quote = sections?.map((segment) => segment.quote).join("\n") ?? anchor.quote ?? anchor.text;
   return (
     <div className="stack" data-testid="note-anchor" data-status={anchor.status}>
       <span className="muted small" data-testid="note-where">
         {where}
         {older ? "（来自旧版本）" : ""}
-        {anchor.range ? " · 部分文字" : ""}
+        {sections ? ` · 跨 ${sections.length} 个文本块` : anchor.range ? " · 部分文字" : ""}
+        {anchor.range && anchor.status === "located" && (
+          sections
+            ? sections.some((segment) => !segment.range_bbox) && " · 部分文字仅在解析文本中高亮"
+            : !anchor.range_bbox && (anchor.bbox ? " · 仅定位到整块" : " · 仅定位到本页")
+        )}
       </span>
       {anchor.status === "located" && onJump ? (
         <button className="note-quote jump" data-testid="note-jump" onClick={() => onJump(note)}>
@@ -58,6 +72,9 @@ function Anchor({
         <span className="small" data-testid="note-stale">
           原文位置已变化，上面是记录时的引用，无法定位到当前解析结果。
         </span>
+      )}
+      {anchor.status !== "located" && onJump && (
+        <button className="note-quote jump" onClick={() => onJump(note)}>查看记录页</button>
       )}
       {anchor.status === "unparsed" && (
         <span className="small" data-testid="note-unparsed">
@@ -83,20 +100,21 @@ function NoteItem({
   onJump?: (note: Note) => void;
   onChanged: () => Promise<void>;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(note.body);
+  const [draft, setDraft] = useState<Pick<Note, "body" | "body_format" | "version"> | null>(null);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function save() {
+    if (!draft) return;
     setBusy(true);
     setError(null);
     try {
       await sendJson(`/projects/${projectId}/notes/${note.id}`, "PATCH", {
-        body: draft,
-        expected_version: note.version,
+        body: draft.body,
+        body_format: draft.body_format,
+        expected_version: draft.version,
       });
-      setEditing(false);
+      setDraft(null);
       await onChanged();
     } catch (failure) {
       // The draft stays in the box: a conflict must not cost the user what they typed.
@@ -139,19 +157,20 @@ function NoteItem({
         </Link>
       )}
       <Anchor note={note} currentVersionNo={currentVersionNo} onJump={onJump} />
-      {editing ? (
+      {draft ? (
         <>
-          <textarea
-            aria-label="编辑笔记"
-            value={draft}
-            maxLength={20000}
-            rows={4}
-            onChange={(event) => setDraft(event.target.value)}
+          <NoteBodyEditor
+            editing
+            body={draft.body}
+            format={draft.body_format}
+            disabled={busy}
+            onBodyChange={(body) => setDraft({ ...draft, body })}
+            onFormatChange={(body_format) => setDraft({ ...draft, body_format })}
           />
           <div className="row">
             <button
               className="primary"
-              disabled={busy || (note.kind !== "annotation" && draft.trim() === "")}
+              disabled={busy || (note.kind !== "annotation" && draft.body.trim() === "")}
               onClick={() => void save()}
             >
               保存
@@ -159,8 +178,7 @@ function NoteItem({
             <button
               disabled={busy}
               onClick={() => {
-                setEditing(false);
-                setDraft(note.body);
+                setDraft(null);
                 setError(null);
               }}
             >
@@ -169,22 +187,17 @@ function NoteItem({
           </div>
         </>
       ) : (
-        note.body && (
-          <p className="note-body" data-testid="note-body">
-            {note.body}
-          </p>
-        )
+        note.body && <NoteBody body={note.body} format={note.body_format} testId="note-body" />
       )}
       {error && <ErrorNotice error={error} />}
-      {!editing && (note.editable || note.deletable) && (
+      {!draft && (note.editable || note.deletable) && (
         <div className="row">
           {note.editable && (
             <button
               disabled={busy}
-              onClick={() => {
-                setDraft(note.body);
-                setEditing(true);
-              }}
+              onClick={() =>
+                setDraft({ body: note.body, body_format: note.body_format, version: note.version })
+              }
             >
               编辑
             </button>
@@ -235,6 +248,7 @@ export function Notes({
     `${projectId}:${paperId ?? "all"}:${refresh}`,
   );
   const [body, setBody] = useState("");
+  const [bodyFormat, setBodyFormat] = useState<NoteBodyFormat>("plain");
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -242,7 +256,7 @@ export function Notes({
     setBusy(true);
     setError(null);
     try {
-      const payload: Record<string, unknown> = { body };
+      const payload: Record<string, unknown> = { body, body_format: bodyFormat };
       if (paperId) {
         payload.paper_id = paperId;
       }
@@ -252,12 +266,14 @@ export function Notes({
           block_id: selection.blockId,
           start: selection.start,
           end: selection.end,
+          ...(selection.through && { end_block_id: selection.through.blockId }),
         };
       } else if (anchored === "block" && target) {
         payload.anchor = { version_id: target.versionId, block_id: target.blockId };
       }
       await sendJson(`/projects/${projectId}/notes`, "POST", payload);
       setBody("");
+      setBodyFormat("plain");
       await notes.reload();
       onNotesChanged?.();
       if (anchored === "selection") {
@@ -280,17 +296,13 @@ export function Notes({
       <h2>笔记{notes.data ? `（${notes.data.total}）` : ""}</h2>
       {canWrite && (
         <form className="stack" onSubmit={submit}>
-          <label>
-            笔记内容
-            <textarea
-              name="note"
-              value={body}
-              maxLength={20000}
-              rows={3}
-              disabled={busy}
-              onChange={(event) => setBody(event.target.value)}
-            />
-          </label>
+          <NoteBodyEditor
+            body={body}
+            format={bodyFormat}
+            onBodyChange={setBody}
+            onFormatChange={setBodyFormat}
+            disabled={busy}
+          />
           <div className="row">
             <button className="primary" disabled={busy || body.trim() === ""}>
               {paperId ? "添加文献笔记（无来源）" : "添加项目笔记"}
@@ -302,7 +314,7 @@ export function Notes({
                 disabled={busy}
                 onClick={() => void create("selection")}
               >
-                批注所选文字（第 {selection.pageNo} 页）
+                批注所选文字（{pageLabel(selection.pageNo, selection.through?.pageNo)}）
               </button>
             )}
             {target && (

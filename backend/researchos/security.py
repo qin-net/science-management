@@ -11,6 +11,7 @@ from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from researchos import team_roles
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError
@@ -91,26 +92,96 @@ def workspace_role(db: Session, user_id: uuid.UUID, workspace_id: uuid.UUID) -> 
     )
 
 
+def membership(db: Session, user_id: uuid.UUID, workspace_id: uuid.UUID) -> WorkspaceMember | None:
+    return db.get(WorkspaceMember, (workspace_id, user_id))
+
+
+def _capabilities(member: WorkspaceMember) -> set[str]:
+    return set(member.capabilities or ())
+
+
+def _require_membership(
+    db: Session, user: User, workspace_id: uuid.UUID, minimum: str = "viewer"
+) -> WorkspaceMember:
+    member = membership(db, user.id, workspace_id)
+    if member is None:
+        # Same answer for "absent" and "not yours": workspace existence does not leak.
+        raise ApiError(404, "not_found", "workspace not found")
+    if team_roles.is_expired(member):
+        # The caller knows this workspace, so an explicit denial is clearer than a 404.
+        raise ApiError(
+            403,
+            "membership_expired",
+            "this external collaboration has expired; ask an owner to extend it",
+        )
+    capabilities = _capabilities(member)
+    if minimum == "owner":
+        if member.role != "owner" or "manage" not in capabilities:
+            raise ApiError(403, "forbidden", "this action needs the owner role")
+    elif minimum == "admin":
+        # Admin endpoints stay tied to the legacy rank so an advisor cannot administer
+        # the whole workspace just because it has the manage capability.
+        if member.role not in {"owner", "admin"} or "manage" not in capabilities:
+            raise ApiError(403, "forbidden", f"this action needs the {minimum} role")
+    else:
+        required = team_roles.MINIMUM_CAPABILITY.get(minimum)
+        if required is None:
+            raise ValueError(f"unknown minimum role {minimum!r}")
+        if required not in capabilities:
+            raise ApiError(403, "forbidden", f"this action needs the {required} capability")
+    return member
+
+
 def require_workspace(
     db: Session, user: User, workspace_id: uuid.UUID, minimum: str = "viewer"
 ) -> str:
-    role = workspace_role(db, user.id, workspace_id)
-    if role is None:
-        # Same answer for "absent" and "not yours": workspace existence does not leak.
-        raise ApiError(404, "not_found", "workspace not found")
-    if ROLE_RANK[role] < ROLE_RANK[minimum]:
-        raise ApiError(403, "forbidden", f"this action needs the {minimum} role")
-    return role
+    return _require_membership(db, user, workspace_id, minimum).role
+
+
+def require_capability(
+    db: Session, user: User, workspace_id: uuid.UUID, capability: str
+) -> str:
+    member = _require_membership(db, user, workspace_id, "viewer")
+    if capability not in _capabilities(member):
+        raise ApiError(403, "forbidden", f"this action needs the {capability} capability")
+    return member.role
+
+
+def _load_project(db: Session, project_id: uuid.UUID) -> Project:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise ApiError(404, "not_found", "project not found")
+    return project
 
 
 def require_project(
     db: Session, user: User, project_id: uuid.UUID, minimum: str = "viewer"
 ) -> tuple[Project, str]:
-    project = db.get(Project, project_id)
-    if project is None:
-        raise ApiError(404, "not_found", "project not found")
+    project = _load_project(db, project_id)
     role = require_workspace(db, user, project.workspace_id, minimum)
     return project, role
+
+
+def require_capability_project(
+    db: Session, user: User, project_id: uuid.UUID, capability: str
+) -> tuple[Project, str]:
+    """Enforce an object capability without changing the archived-project rules.
+
+    Used where the old endpoint allowed read-only/archived projects to run a safe,
+    non-destructive operation (for example asking a question about an archived project).
+    """
+    project = _load_project(db, project_id)
+    member = _require_membership(db, user, project.workspace_id, "viewer")
+    if capability not in _capabilities(member):
+        raise ApiError(403, "forbidden", f"this action needs the {capability} capability")
+    return project, member.role
+
+
+def require_run_project(db: Session, user: User, project_id: uuid.UUID) -> Project:
+    project, _ = require_capability_project(db, user, project_id, "run")
+    if project.status != "active":
+        raise ApiError(409, "project_archived", "archived projects are read-only")
+    return project
 
 
 def require_writable_project(db: Session, user: User, project_id: uuid.UUID) -> Project:

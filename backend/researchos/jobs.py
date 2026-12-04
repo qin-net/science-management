@@ -15,13 +15,15 @@ PARSE_KIND = "paper.parse"
 
 def enqueue_parse(db: Session, version: PaperVersion, user: User, parser: str | None = None) -> Job:
     settings = get_settings()
-    parser = parser or settings.parser_default
-    if parser not in parser_commands():
+    commands = parser_commands()
+    if not parser:
+        parser = settings.parser_default if settings.parser_default in commands else "pdfium"
+    if parser not in commands:
         raise ApiError(
             409,
             "parser_unavailable",
             f"parser {parser!r} is not available on this server",
-            {"available": sorted(parser_commands())},
+            {"available": sorted(commands)},
         )
     job = Job(
         id=uuid.uuid4(),

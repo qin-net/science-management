@@ -97,6 +97,59 @@ test("L2: a paper note says it has no source, and the project panel links to the
   await expect(notes(page).getByTestId("note-body")).toHaveText("这篇值得精读");
 });
 
+test("READ-08: Markdown tools preview and persist reader notes while legacy text stays literal", async ({
+  page,
+}) => {
+  await signUp(page);
+  await createProject(page);
+  await uploadAndOpen(page, "multipage.pdf");
+
+  const panel = notes(page);
+  const composer = panel.getByLabel("笔记内容");
+  const add = panel.getByRole("button", { name: "添加文献笔记（无来源）" });
+  await composer.fill("**历史字面量**");
+  await add.click();
+  await expect(panel.getByTestId("note-body")).toHaveText("**历史字面量**");
+
+  await panel.getByLabel("笔记格式").selectOption("markdown");
+  await composer.fill("需要复核");
+  await composer.evaluate((textarea: HTMLTextAreaElement) => {
+    textarea.setSelectionRange(0, textarea.value.length);
+  });
+  await panel.getByRole("button", { name: "加粗" }).click();
+  await expect(composer).toHaveValue("**需要复核**");
+
+  const markup = "<img src=ignored alt=外部图片>";
+  const link = "[链接](javascript:note-placeholder)";
+  await composer.fill(`**需要复核**\n*方法* \`case\`\n- 数据\n- 结论\n${markup}\n${link}`);
+  await panel.getByText("预览笔记", { exact: true }).click();
+  await expect(panel.locator("details strong")).toHaveText("需要复核");
+  await add.click();
+
+  await expect(panel.getByTestId("note")).toHaveCount(2);
+  await page.reload();
+  const saved = panel.getByTestId("note").filter({ hasText: "需要复核" });
+  const body = saved.getByTestId("note-body");
+  await expect(body.locator("strong")).toHaveText("需要复核");
+  await expect(body.locator("em")).toHaveText("方法");
+  await expect(body.locator("code")).toHaveText("case");
+  await expect(body.locator("ul li")).toHaveText(["数据", "结论"]);
+  await expect(body).toContainText(markup);
+  await expect(body).toContainText(link);
+  await expect(body.locator("img, a")).toHaveCount(0);
+  const plain = panel.getByTestId("note-body").filter({ hasText: "历史字面量" });
+  await expect(plain).toHaveText("**历史字面量**");
+  await expect(plain.locator("strong")).toHaveCount(0);
+
+  await saved.getByRole("button", { name: "编辑", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "编辑笔记", exact: true });
+  const editing = panel.getByTestId("note").filter({ has: editor });
+  await expect(editing.getByRole("combobox", { name: "笔记格式", exact: true })).toHaveValue("markdown");
+  await editor.fill("**已复核**");
+  await editing.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(panel.getByTestId("note-body").locator("strong")).toHaveText("已复核");
+});
+
 test("L3: when the text on the page changed, the note says so and does not jump", async ({
   page,
 }) => {

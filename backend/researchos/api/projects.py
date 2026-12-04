@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from researchos import events
+from researchos import events, project_update
 from researchos.db import get_db
 from researchos.errors import ApiError
 from researchos.models import (
@@ -19,13 +19,27 @@ from researchos.models import (
     Meeting,
     Paper,
     Project,
+    ProjectUpdateProposal,
     ResearchEvent,
     ResearchHypothesis,
     ResearchQuestion,
     User,
     WeeklyReportVersion,
 )
-from researchos.schemas import EventOut, ProjectIn, ProjectOut, ProjectPatch
+from researchos.schemas import (
+    EventOut,
+    ProjectIn,
+    ProjectOut,
+    ProjectPatch,
+    ProjectUpdateConfirm,
+    ProjectUpdateIn,
+    ProjectUpdateOut,
+    ProjectUpdatePolicyIn,
+    ProjectUpdateProposalOut,
+    ProjectUpdateProposalsOut,
+    ProjectUpdateReject,
+    ProjectUpdateSettingsOut,
+)
 from researchos.security import current_user, require_project, require_workspace
 
 router = APIRouter(tags=["projects"])
@@ -247,4 +261,284 @@ def list_events(
             .order_by(ResearchEvent.created_at.desc())
             .limit(limit)
         )
+    )
+
+
+# --- project.update (AUDIT-07) -------------------------------------------------------------
+
+
+def _locked_update_project(
+    db: Session, user: User, project_id: uuid.UUID, minimum: str = "member"
+) -> tuple[Project, str]:
+    project, role = require_project(db, user, project_id, minimum)
+    locked = db.get_one(
+        Project, project.id, with_for_update=True, populate_existing=True
+    )
+    return locked, role
+
+
+def _update_names(db: Session, proposals: list[ProjectUpdateProposal]) -> dict[uuid.UUID, str]:
+    ids = {p.requested_by for p in proposals}
+    ids |= {p.decided_by for p in proposals if p.decided_by}
+    if not ids:
+        return {}
+    return dict(db.execute(select(User.id, User.display_name).where(User.id.in_(ids))).all())
+
+
+def _update_response(
+    project: Project,
+    action: str,
+    result: dict,
+    message_zh: str,
+    proposal: ProjectUpdateProposal | None = None,
+    names: dict[uuid.UUID, str] | None = None,
+) -> ProjectUpdateOut:
+    return ProjectUpdateOut(
+        applied=result["applied"],
+        action=action,
+        project_id=project.id,
+        project_version=project.version,
+        changes=result.get("changes") or {},
+        statistics=result.get("statistics"),
+        tasks=result.get("tasks") or [],
+        proposal=(
+            project_update.render_proposal(proposal, result["now"], names)
+            if proposal is not None
+            else None
+        ),
+        message_zh=message_zh,
+        now=result["now"],
+    )
+
+
+@router.post("/projects/{project_id}/updates", response_model=ProjectUpdateOut)
+def apply_project_update(
+    project_id: uuid.UUID,
+    payload: ProjectUpdateIn,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ProjectUpdateOut:
+    """Apply a validated update or store a pending proposal for a restricted action."""
+    project, _ = _locked_update_project(db, user, project_id)
+    project_update.ensure_active(project)
+    project_update.check_version(project, payload.expected_version)
+    source = project_update.resolve_source_event(db, project, payload.source_event_id)
+    at = project_update.now_utc()
+    settings = project_update.read_settings(db, project)
+    policy = project_update.effective_policy(settings)
+
+    if project_update.requires_confirmation(payload.action, policy):
+        proposal = project_update.create_proposal(db, project, user, payload, source, at)
+        db.commit()
+        response.headers["Cache-Control"] = "private, no-store"
+        return _update_response(
+            project,
+            payload.action,
+            {"applied": False, "changes": {}, "now": at},
+            "该动作需要确认，已生成待确认提议；未修改项目内容。",
+            proposal,
+            {user.id: user.display_name},
+        )
+
+    result = project_update.apply_direct(db, project, user, payload, source, at)
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    created = sum(1 for item in result["tasks"] if item["created"])
+    reused = len(result["tasks"]) - created
+    if payload.action == "create_tasks":
+        message = f"已创建 {created} 个任务；{reused} 个因幂等键已存在而复用。"
+    elif payload.action == "refresh_statistics":
+        message = "已刷新统计；只包含派生计数。"
+    else:
+        message = "已更新项目摘要。"
+    return _update_response(project, payload.action, result, message)
+
+
+@router.post(
+    "/projects/{project_id}/update-proposals",
+    status_code=201,
+    response_model=ProjectUpdateProposalOut,
+)
+def create_update_proposal(
+    project_id: uuid.UUID,
+    payload: ProjectUpdateIn,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ProjectUpdateProposalOut:
+    project, _ = _locked_update_project(db, user, project_id)
+    project_update.ensure_active(project)
+    project_update.check_version(project, payload.expected_version)
+    source = project_update.resolve_source_event(db, project, payload.source_event_id)
+    at = project_update.now_utc()
+    proposal = project_update.create_proposal(db, project, user, payload, source, at)
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return project_update.render_proposal(proposal, at, {user.id: user.display_name})
+
+
+@router.get(
+    "/projects/{project_id}/update-proposals", response_model=ProjectUpdateProposalsOut
+)
+def list_update_proposals(
+    project_id: uuid.UUID,
+    response: Response,
+    status: str | None = Query(
+        default=None,
+        pattern="^(pending_confirmation|confirmed|rejected|expired)$",
+    ),
+    limit: int = Query(default=50, ge=1, le=100),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ProjectUpdateProposalsOut:
+    project, _ = require_project(db, user, project_id, "viewer")
+    at = project_update.now_utc()
+    proposals = list(
+        db.scalars(
+            select(ProjectUpdateProposal)
+            .where(ProjectUpdateProposal.project_id == project.id)
+            .order_by(ProjectUpdateProposal.created_at.desc())
+            .limit(limit)
+        )
+    )
+    names = _update_names(db, proposals)
+    items = [project_update.render_proposal(item, at, names) for item in proposals]
+    if status is not None:
+        items = [item for item in items if item["status"] == status]
+    response.headers["Cache-Control"] = "private, no-store"
+    return ProjectUpdateProposalsOut(items=items, total=len(items), now=at)
+
+
+@router.post(
+    "/projects/{project_id}/update-proposals/{proposal_id}/confirm",
+    response_model=ProjectUpdateOut,
+)
+def confirm_update_proposal(
+    project_id: uuid.UUID,
+    proposal_id: uuid.UUID,
+    payload: ProjectUpdateConfirm,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ProjectUpdateOut:
+    project, _ = _locked_update_project(db, user, project_id)
+    project_update.ensure_active(project)
+    project_update.check_version(project, payload.expected_version)
+    proposal = db.scalar(
+        select(ProjectUpdateProposal)
+        .where(
+            ProjectUpdateProposal.id == proposal_id,
+            ProjectUpdateProposal.project_id == project.id,
+        )
+        .with_for_update()
+    )
+    if proposal is None:
+        raise ApiError(404, "not_found", "proposal not found")
+    at = project_update.now_utc()
+    if payload.reason:
+        proposal.decision_reason = payload.reason
+    result = project_update.confirm_proposal(db, project, user, proposal, at)
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return _update_response(
+        project,
+        proposal.action,
+        result,
+        "提议已确认并执行复核；实际效果见 changes 与 effect_zh。",
+        proposal,
+        {user.id: user.display_name},
+    )
+
+
+@router.post(
+    "/projects/{project_id}/update-proposals/{proposal_id}/reject",
+    response_model=ProjectUpdateProposalOut,
+)
+def reject_update_proposal(
+    project_id: uuid.UUID,
+    proposal_id: uuid.UUID,
+    payload: ProjectUpdateReject,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ProjectUpdateProposalOut:
+    project, _ = _locked_update_project(db, user, project_id)
+    project_update.ensure_active(project)
+    proposal = db.scalar(
+        select(ProjectUpdateProposal)
+        .where(
+            ProjectUpdateProposal.id == proposal_id,
+            ProjectUpdateProposal.project_id == project.id,
+        )
+        .with_for_update()
+    )
+    if proposal is None:
+        raise ApiError(404, "not_found", "proposal not found")
+    at = project_update.now_utc()
+    project_update.reject_proposal(db, project, user, proposal, payload.reason, at)
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return project_update.render_proposal(proposal, at, {user.id: user.display_name})
+
+
+@router.get(
+    "/projects/{project_id}/update-settings", response_model=ProjectUpdateSettingsOut
+)
+def get_update_settings(
+    project_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ProjectUpdateSettingsOut:
+    project, _ = require_project(db, user, project_id, "viewer")
+    settings = project_update.read_settings(db, project)
+    response.headers["Cache-Control"] = "private, no-store"
+    return ProjectUpdateSettingsOut(
+        project_id=project.id,
+        summary=settings.summary if settings is not None else "",
+        description=settings.description if settings is not None else "",
+        update_policy=project_update.effective_policy(settings),
+        policy_default=settings is None,
+        project_version=project.version,
+        read_only=project.status != "active",
+        updated_at=settings.updated_at if settings is not None else None,
+    )
+
+
+@router.put(
+    "/projects/{project_id}/update-policy", response_model=ProjectUpdateSettingsOut
+)
+def put_update_policy(
+    project_id: uuid.UUID,
+    payload: ProjectUpdatePolicyIn,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ProjectUpdateSettingsOut:
+    project, _ = _locked_update_project(db, user, project_id)
+    project_update.ensure_active(project)
+    project_update.check_version(project, payload.expected_version)
+    at = project_update.now_utc()
+    policy = project_update.update_policy(
+        db,
+        project,
+        user,
+        auto_summary=payload.auto_summary,
+        auto_tasks=payload.auto_tasks,
+        require_confirmation=payload.require_confirmation,
+        at=at,
+    )
+    db.commit()
+    settings = project_update.read_settings(db, project)
+    response.headers["Cache-Control"] = "private, no-store"
+    return ProjectUpdateSettingsOut(
+        project_id=project.id,
+        summary=settings.summary if settings is not None else "",
+        description=settings.description if settings is not None else "",
+        update_policy=policy,
+        policy_default=False,
+        project_version=project.version,
+        read_only=project.status != "active",
+        updated_at=settings.updated_at if settings is not None else None,
     )

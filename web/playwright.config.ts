@@ -12,6 +12,9 @@ export default defineConfig({
   use: {
     baseURL: process.env.E2E_BASE_URL,
     trace: "retain-on-failure",
+    connectOptions: process.env.E2E_BROWSER_WS_ENDPOINT
+      ? { wsEndpoint: process.env.E2E_BROWSER_WS_ENDPOINT }
+      : undefined,
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], deviceScaleFactor: 1 } }],
 });

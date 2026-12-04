@@ -1,0 +1,133 @@
+.summary {
+  display: grid;
+  gap: 4px;
+}
+
+.summary p {
+  margin: 0;
+}
+
+.radarWrap {
+  overflow-x: auto;
+}
+
+.radar {
+  width: min(100%, 420px);
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.grid {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.axis {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.area {
+  fill: rgba(34, 211, 238, 0.18);
+  stroke: var(--cyan);
+  stroke-width: 2;
+}
+
+.point {
+  fill: var(--cyan);
+}
+
+.label {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.value {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.item summary {
+  cursor: pointer;
+}
+
+.item summary > * {
+  margin-right: 10px;
+}
+
+.item summary::marker {
+  color: var(--muted);
+}
+
+.definition {
+  margin: 8px 0 4px;
+}
+
+.formula {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.evidence {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.ids {
+  margin: 2px 0 6px;
+  padding-left: 18px;
+  max-height: 120px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.measured {
+  color: var(--green);
+}
+
+.noData {
+  color: var(--muted);
+}
+
+.selfForm {
+  display: grid;
+  gap: 8px;
+}
+
+.selfRow {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 90px minmax(140px, 2fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.selfRow label {
+  display: grid;
+  gap: 2px;
+}
+
+.applied {
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}

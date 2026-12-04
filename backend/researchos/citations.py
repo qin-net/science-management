@@ -35,6 +35,7 @@ _TEX = {
 }
 _TEX_RE = re.compile("[" + re.escape("".join(_TEX)) + "]")
 _UNSAFE_IN_BIBTEX_DOI = re.compile(r"[{}\\]")
+_SIMPLE_AUTHOR = re.compile(r"[A-Za-z][A-Za-z.'’-]* [A-Za-z][A-Za-z.'’-]*")
 
 
 class Citable(Protocol):
@@ -50,6 +51,21 @@ class Citable(Protocol):
 def _flat(value: str) -> str:
     """One line: controls dropped, every run of whitespace (newlines included) a single space."""
     return _SPACE.sub(" ", _CONTROL.sub("", value)).strip()
+
+
+def split_author(value: str) -> tuple[str, str] | None:
+    """Return family and given names for explicit or simple Latin two-part names."""
+    family, comma, given = value.partition(",")
+    if comma:
+        family, given = family.strip(), given.strip()
+        return (family, given) if family and given else None
+    folded = "".join(
+        char for char in unicodedata.normalize("NFKD", value) if not unicodedata.combining(char)
+    )
+    if _SIMPLE_AUTHOR.fullmatch(folded):
+        given, family = value.split(" ")
+        return family, given
+    return None
 
 
 def _tex(value: str) -> str:
@@ -175,7 +191,10 @@ def ris(papers: Sequence[Citable]) -> str:
     for paper in papers:
         lines.append("TY  - GEN")
         lines.append(f"T1  - {_flat(paper.title or '')}")
-        lines.extend(f"AU  - {_flat(a)}" for a in paper.authors if _flat(a))
+        for author in paper.authors:
+            if name := _flat(author):
+                parts = split_author(name)
+                lines.append(f"AU  - {', '.join(parts) if parts else name}")
         if paper.year is not None:
             lines.append(f"PY  - {paper.year}")
         if paper.venue and _flat(paper.venue):

@@ -25,7 +25,7 @@ from researchos.models import (
     User,
     utcnow,
 )
-from researchos.security import require_writable_project
+from researchos.security import require_run_project
 
 BATCH = 8
 EXCERPT = 1400
@@ -173,11 +173,11 @@ def _recheck_access(db: Session, user: User, project_id: uuid.UUID) -> None:
         raise ApiError(403, "forbidden", "account is not active")
     # Refresh project status too: the identity map may predate the outbound request.
     db.get(Project, project_id, populate_existing=True)
-    require_writable_project(db, user, project_id)
+    require_run_project(db, user, project_id)
 
 
 def cancel(db: Session, user: User, project_id: uuid.UUID, execution_id: uuid.UUID):
-    require_writable_project(db, user, project_id)
+    require_run_project(db, user, project_id)
     run, point = lock_run(db, project_id, execution_id)
     _owner(user, run)
     if run.status in ("queued", "running"):
@@ -398,7 +398,7 @@ def advance(
     *,
     automatic: bool = False,
 ) -> tuple[AgentExecution, AnalysisCheckpoint]:
-    project = require_writable_project(db, user, project_id)
+    project = require_run_project(db, user, project_id)
     run, point = lock_run(db, project_id, execution_id)
     _owner(user, run)
     if automatic != point.automatic:

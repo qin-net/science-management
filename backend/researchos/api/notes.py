@@ -1,19 +1,31 @@
 """Notes and block-anchored annotations (specs/003-p0-notes-annotations.md)."""
 
 import uuid
+from collections import defaultdict
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, func, select, tuple_
+from sqlalchemy.orm import Session, undefer
 
 from researchos import events
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.models import Note, Paper, PaperBlock, PaperVersion, Project, User
-from researchos.schemas import NoteAnchorOut, NoteCreate, NoteOut, NotePatch, NotesPage
+from researchos.pdf_geometry import range_box
+from researchos.schemas import (
+    NoteAnchorOut,
+    NoteAnchorSegmentOut,
+    NoteCreate,
+    NoteOut,
+    NotePatch,
+    NotesPage,
+)
 from researchos.security import ROLE_RANK, current_user, require_project
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["notes"])
+MAX_SELECTION_BLOCKS = 16
+MAX_SELECTION_CHARS = 20_000
+BlockLocation = tuple[uuid.UUID, uuid.UUID, int, str]
 
 
 def _kind(note: Note) -> str:
@@ -25,6 +37,83 @@ def _kind(note: Note) -> str:
 def _event_payload(note: Note) -> dict:
     # No body and no quoted text: the activity log is read by people who may not need either.
     return {"kind": _kind(note), "paper_id": str(note.paper_id) if note.paper_id else None}
+
+
+def _match_block(matches: list[PaperBlock], snapshot: dict) -> PaperBlock | None:
+    if not snapshot.get("range"):
+        return min(matches, key=lambda block: block.seq, default=None)
+    previous_box = snapshot.get("bbox")
+    if len(matches) == 1 and not previous_box:
+        return matches[0]
+    same_position = [block for block in matches if previous_box and block.bbox == previous_box]
+    return same_position[0] if len(same_position) == 1 else None
+
+
+def _location(version: PaperVersion, snapshot: dict) -> BlockLocation:
+    assert version.current_parse_job_id is not None
+    return (version.id, version.current_parse_job_id, snapshot["page_no"], snapshot["content_hash"])
+
+
+def _match_segment(matches: list[PaperBlock], snapshot: dict) -> PaperBlock | None:
+    candidates = [block for block in matches if block.text == snapshot["text"]]
+    for block in candidates:
+        if str(block.id) == snapshot["source_block_id"]:
+            return block
+    return _match_block(candidates, snapshot)
+
+
+def _segment_out(snapshot: dict, block: PaperBlock | None) -> NoteAnchorSegmentOut:
+    span = snapshot.get("range")
+    return NoteAnchorSegmentOut(
+        page_no=snapshot["page_no"],
+        text=snapshot["text"],
+        block_id=block.id if block else None,
+        bbox=block.bbox if block else None,
+        granularity=block.granularity if block else snapshot["granularity"],
+        range=span,
+        quote=snapshot.get("quote"),
+        range_bbox=range_box(block, span) if block else None,
+    )
+
+
+def _anchor_out(
+    snapshot: dict, version: PaperVersion, found: dict[BlockLocation, list[PaperBlock]]
+) -> NoteAnchorOut:
+    snapshots = [snapshot, *snapshot.get("continuations", [])]
+    composite = len(snapshots) > 1
+    blocks: list[PaperBlock] = []
+    status = "unparsed"
+    if version.current_parse_job_id is not None:
+        for item in snapshots:
+            candidates = found.get(_location(version, item), [])
+            block = (
+                _match_segment(candidates, item) if composite else _match_block(candidates, item)
+            )
+            if block is None:
+                break
+            if composite:
+                start, end = item["range"]
+                if (
+                    not 0 <= start < end <= len(block.text)
+                    or block.text[start:end] != item["quote"]
+                ):
+                    break
+                if blocks and block.seq != blocks[-1].seq + 1:
+                    break
+            blocks.append(block)
+        status = "located" if len(blocks) == len(snapshots) else "stale"
+    segments = [
+        _segment_out(item, blocks[index] if status == "located" else None)
+        for index, item in enumerate(snapshots)
+    ]
+    return NoteAnchorOut(
+        **segments[0].model_dump(),
+        version_id=version.id,
+        version_no=version.version_no,
+        status=status,
+        parse_job_id=version.current_parse_job_id,
+        segments=segments if composite else None,
+    )
 
 
 def _render(
@@ -48,23 +137,32 @@ def _render(
     if version_ids:
         found_versions = db.scalars(select(PaperVersion).where(PaperVersion.id.in_(version_ids)))
         versions = {v.id: v for v in found_versions}
-    # Smallest seq wins when several blocks on a page share a hash.
-    job_ids: set[uuid.UUID] = set()
-    hashes: set[str] = set()
+    locations: set[BlockLocation] = set()
     for n in notes:
-        job_id = versions[n.version_id].current_parse_job_id if n.version_id else None
-        if n.anchor and job_id:
-            job_ids.add(job_id)
-            hashes.add(n.anchor["content_hash"])
-    found: dict[tuple[uuid.UUID, int, str], PaperBlock] = {}
-    if job_ids:
-        rows = db.scalars(
-            select(PaperBlock)
-            .where(PaperBlock.parse_job_id.in_(job_ids), PaperBlock.content_hash.in_(hashes))
-            .order_by(PaperBlock.seq.desc())
+        version = versions[n.version_id] if n.version_id else None
+        if n.anchor and version and version.current_parse_job_id:
+            for item in [n.anchor, *n.anchor.get("continuations", [])]:
+                locations.add(_location(version, item))
+    found: dict[BlockLocation, list[PaperBlock]] = defaultdict(list)
+    if locations:
+        location = tuple_(
+            PaperBlock.paper_version_id,
+            PaperBlock.parse_job_id,
+            PaperBlock.page_no,
+            PaperBlock.content_hash,
         )
-        for block in rows:  # descending, so the last write per key is the smallest seq
-            found[(block.parse_job_id, block.page_no, block.content_hash)] = block
+        blocks_query = select(PaperBlock).where(
+            location.in_(locations),
+            PaperBlock.project_id == project.id,
+            PaperBlock.workspace_id == project.workspace_id,
+        )
+        if any(note.anchor and note.anchor.get("range") for note in notes):
+            blocks_query = blocks_query.options(undefer(PaperBlock.char_boxes))
+        rows = db.scalars(blocks_query)
+        for block in rows:
+            found[
+                (block.paper_version_id, block.parse_job_id, block.page_no, block.content_hash)
+            ].append(block)
 
     writable = project.status == "active" and ROLE_RANK[role] >= ROLE_RANK["member"]
     manager = ROLE_RANK[role] >= ROLE_RANK["admin"]
@@ -72,31 +170,7 @@ def _render(
     for note in notes:
         anchor = None
         if note.anchor is not None and note.version_id is not None:
-            version = versions[note.version_id]
-            located: PaperBlock | None = None
-            if version.current_parse_job_id is None:
-                status = "unparsed"
-            else:
-                key = (
-                    version.current_parse_job_id,
-                    note.anchor["page_no"],
-                    note.anchor["content_hash"],
-                )
-                located = found.get(key)
-                status = "located" if located else "stale"
-            anchor = NoteAnchorOut(
-                version_id=version.id,
-                version_no=version.version_no,
-                page_no=note.anchor["page_no"],
-                text=note.anchor["text"],
-                status=status,
-                block_id=located.id if located else None,
-                bbox=located.bbox if located else None,
-                granularity=located.granularity if located else note.anchor["granularity"],
-                # Older anchors (specs/003) carry neither, and keep meaning "the whole block".
-                range=note.anchor.get("range"),
-                quote=note.anchor.get("quote"),
-            )
+            anchor = _anchor_out(note.anchor, versions[note.version_id], found)
         mine = note.author_id == user.id
         out.append(
             NoteOut(
@@ -107,6 +181,7 @@ def _render(
                 author_id=note.author_id,
                 author_name=authors.get(note.author_id, ""),
                 body=note.body,
+                body_format=note.body_format,
                 version=note.version,
                 editable=writable and mine,
                 deletable=writable and (mine or manager),
@@ -133,40 +208,39 @@ def _anchor_snapshot(
     version_id: uuid.UUID,
     block_id: uuid.UUID,
     requested_range: tuple[int, int] | None = None,
+    end_block_id: uuid.UUID | None = None,
 ) -> tuple[PaperVersion, dict]:
-    version = db.scalar(
-        select(PaperVersion).where(
-            PaperVersion.id == version_id, PaperVersion.project_id == project.id
-        )
+    query = select(PaperVersion).where(
+        PaperVersion.id == version_id, PaperVersion.project_id == project.id
     )
+    # Hold the current-parse pointer in place until the new composite snapshot is stored.
+    version = db.scalar(query.with_for_update(read=True) if end_block_id else query)
     if version is None:
         raise not_found("paper version")
     if version.paper_id != paper.id:
         raise ApiError(422, "invalid_anchor", "the version does not belong to this paper")
-    block = None
-    if version.current_parse_job_id is not None:
-        block = db.scalar(
-            select(PaperBlock).where(
-                PaperBlock.id == block_id,
-                PaperBlock.paper_version_id == version.id,
-                PaperBlock.parse_job_id == version.current_parse_job_id,
-            )
+    block_query = select(PaperBlock).where(
+        PaperBlock.workspace_id == project.workspace_id,
+        PaperBlock.project_id == project.id,
+        PaperBlock.paper_version_id == version.id,
+        PaperBlock.parse_job_id == version.current_parse_job_id,
+    )
+    if end_block_id is not None:
+        assert requested_range is not None
+        return version, _composite_snapshot(
+            db, block_query, block_id, end_block_id, requested_range
         )
-    if block is None:
+    block = db.scalar(block_query.where(PaperBlock.id == block_id))
+    if not block:
         raise ApiError(
             422,
             "invalid_anchor",
             "the block is not part of the current parse of this version",
         )
-    if requested_range is not None:
-        start, end = requested_range
-        if not 0 <= start < end <= len(block.text):
-            raise ApiError(
-                422,
-                "invalid_anchor",
-                "the range does not fit inside the block's text",
-                {"length": len(block.text)},
-            )
+    return version, _block_snapshot(block, requested_range)
+
+
+def _block_snapshot(block: PaperBlock, span: tuple[int, int] | None) -> dict:
     snapshot = {
         "page_no": block.page_no,
         "text": block.text,
@@ -175,12 +249,65 @@ def _anchor_snapshot(
         "granularity": block.granularity,
         "block_seq": block.seq,
     }
-    if requested_range is not None:
-        start, end = requested_range
+    if span is not None:
+        start, end = span
+        if not 0 <= start < end <= len(block.text):
+            raise ApiError(
+                422,
+                "invalid_anchor",
+                "the range does not fit inside the block's text",
+                {"length": len(block.text)},
+            )
         # The quote is cut here, from the block the server just read; a client cannot supply it.
         snapshot["range"] = [start, end]
         snapshot["quote"] = block.text[start:end]
-    return version, snapshot
+    return snapshot
+
+
+def _composite_snapshot(
+    db: Session,
+    query: Select[tuple[PaperBlock]],
+    first_id: uuid.UUID,
+    last_id: uuid.UUID,
+    span: tuple[int, int],
+) -> dict:
+    endpoints = dict(
+        db.execute(
+            query.with_only_columns(PaperBlock.id, PaperBlock.seq).where(
+                PaperBlock.id.in_((first_id, last_id))
+            )
+        )
+        .tuples()
+        .all()
+    )
+    if first_id not in endpoints or last_id not in endpoints:
+        raise ApiError(422, "invalid_anchor", "both blocks must belong to the current parse")
+    first_seq, last_seq = endpoints[first_id], endpoints[last_id]
+    if not 1 <= last_seq - first_seq < MAX_SELECTION_BLOCKS:
+        raise ApiError(422, "invalid_anchor", "the selection must cover 2 to 16 ordered blocks")
+
+    blocks = list(
+        db.scalars(
+            query.where(PaperBlock.seq.between(first_seq, last_seq)).order_by(PaperBlock.seq)
+        )
+    )
+    if len(blocks) != last_seq - first_seq + 1:
+        raise ApiError(422, "invalid_anchor", "the selection must cover consecutive blocks")
+    if sum(len(block.text) for block in blocks) > MAX_SELECTION_CHARS:
+        raise ApiError(422, "invalid_anchor", "the selected blocks exceed 20000 characters")
+
+    snapshots = []
+    for index, block in enumerate(blocks):
+        start = span[0] if index == 0 else 0
+        end = span[1] if index == len(blocks) - 1 else len(block.text)
+        snapshot = _block_snapshot(block, (start, end))
+        if not snapshot["quote"].strip():
+            raise ApiError(422, "invalid_anchor", "each selected block must contain text")
+        snapshot["source_block_id"] = str(block.id)
+        snapshots.append(snapshot)
+    first, *continuations = snapshots
+    first["continuations"] = continuations
+    return first
 
 
 @router.get("/notes", response_model=NotesPage)
@@ -240,8 +367,16 @@ def create_note(
             raise ApiError(422, "invalid_anchor", "start and end must be given together")
         if payload.anchor.start is not None and payload.anchor.end is not None:
             wanted = (payload.anchor.start, payload.anchor.end)
+        if payload.anchor.end_block_id is not None and wanted is None:
+            raise ApiError(422, "invalid_anchor", "a cross-block selection needs both offsets")
         version, anchor = _anchor_snapshot(
-            db, project, paper, payload.anchor.version_id, payload.anchor.block_id, wanted
+            db,
+            project,
+            paper,
+            payload.anchor.version_id,
+            payload.anchor.block_id,
+            wanted,
+            payload.anchor.end_block_id,
         )
         version_id = version.id
     note = Note(
@@ -251,6 +386,7 @@ def create_note(
         version_id=version_id,
         author_id=user.id,
         body=payload.body,
+        body_format=payload.body_format,
         anchor=anchor,
         version=1,
     )
@@ -295,6 +431,8 @@ def update_note(
     if note.anchor is None and not payload.body:
         raise ApiError(422, "validation_error", "the note is empty", {"fields": [{"loc": "body"}]})
     note.body = payload.body
+    if "body_format" in payload.model_fields_set:
+        note.body_format = payload.body_format
     note.version += 1
     events.record(
         db,

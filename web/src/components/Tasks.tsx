@@ -1,22 +1,29 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { type FormEvent, useRef, useState } from "react";
 
+import { TaskDependencyPicker, WaitingFor } from "@/components/TaskDependencies";
 import { TaskDrafts } from "@/components/TaskDrafts";
 import { TaskSchedule } from "@/components/TaskSchedule";
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 import { PRIORITY_LABELS, STATUS_LABELS, STATUSES } from "@/lib/taskLabels";
-import type { Member, PapersPage, Task, TaskPriority, TaskStatus, TasksPage } from "@/lib/types";
+import type { Member, PapersPage, Task, TaskPriority, TaskReference, TaskStatus, TasksPage } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
 const PAGE_SIZE = 50;
+const TaskGraph = dynamic(() => import("./TaskGraph").then((module) => module.TaskGraph), {
+  ssr: false,
+  loading: () => <Loading />,
+});
 
-type View = "board" | "timeline" | "calendar";
-const VIEW_LABELS: Record<View, string> = { board: "看板", timeline: "时间轴", calendar: "日历" };
+type View = "board" | "timeline" | "calendar" | "graph";
+const VIEW_LABELS: Record<View, string> = { board: "看板", timeline: "时间轴", calendar: "日历", graph: "依赖图" };
 
 export type Choices = {
+  projectId: string;
   members: Member[];
   papers: { id: string; title: string }[];
 };
@@ -30,6 +37,7 @@ export type Fields = {
   due_date: string;
   paper_id: string;
   blocked_reason: string;
+  dependencies: TaskReference[];
 };
 
 export const EMPTY: Fields = {
@@ -41,6 +49,7 @@ export const EMPTY: Fields = {
   due_date: "",
   paper_id: "",
   blocked_reason: "",
+  dependencies: [],
 };
 
 function fieldsOf(task: Task): Fields {
@@ -53,6 +62,7 @@ function fieldsOf(task: Task): Fields {
     due_date: task.due_date ?? "",
     paper_id: task.paper_id ?? "",
     blocked_reason: task.blocked_reason ?? "",
+    dependencies: task.dependencies ?? [],
   };
 }
 
@@ -184,6 +194,13 @@ export function FieldInputs({
           </select>
         </label>
       </div>
+      <TaskDependencyPicker
+        projectId={choices.projectId}
+        excludeId={task?.id}
+        value={value.dependencies}
+        onChange={(next) => set("dependencies", next)}
+        disabled={disabled}
+      />
     </>
   );
 }
@@ -258,6 +275,7 @@ function TaskCard({
       start_date: draft.start_date || null,
       due_date: draft.due_date || null,
       paper_id: draft.paper_id || null,
+      dependency_ids: draft.dependencies.map((item) => item.id),
     };
     if (task.status === "blocked") {
       body.blocked_reason = draft.blocked_reason;
@@ -275,6 +293,7 @@ function TaskCard({
 
   return (
     <li
+      id={`task-${task.id}`}
       className="list-item task"
       data-testid="task"
       data-status={task.status}
@@ -348,6 +367,16 @@ function TaskCard({
             <Link href={`/projects/${projectId}/papers/${task.paper_id}`} data-testid="task-paper">
               {task.paper_title ?? "（标题未知）"}
             </Link>
+          )}
+          {task.dependencies?.length > 0 && (
+            <div data-testid="task-dependencies">
+              <WaitingFor dependencies={task.dependencies} />
+              <ul className="list small muted" aria-label="前置任务">
+                {task.dependencies.map((item) => (
+                  <li className="note-body" key={item.id}>{item.title}（{STATUS_LABELS[item.status]}）</li>
+                ))}
+              </ul>
+            </div>
           )}
           {task.status === "blocked" && task.blocked_reason && (
             <span className="note-body small" data-testid="task-blocked-reason">
@@ -453,6 +482,7 @@ export function Tasks({
   const [busy, setBusy] = useState(false);
 
   const choices: Choices = {
+    projectId,
     members: members.data ?? [],
     papers: (papers.data?.items ?? []).map((paper) => ({
       id: paper.id,
@@ -479,6 +509,7 @@ export function Tasks({
         start_date: draft.start_date || null,
         due_date: draft.due_date || null,
         paper_id: draft.paper_id || null,
+        dependency_ids: draft.dependencies.map((item) => item.id),
       });
       setDraft(EMPTY);
       await afterCreate();
@@ -491,7 +522,7 @@ export function Tasks({
 
   const counts = page.data?.counts;
   return (
-    <section className="panel" data-testid="tasks-panel">
+    <section className="panel" id="tasks" data-testid="tasks-panel">
       <div className="row-between">
         <div className="row">
           <h2>任务</h2>
@@ -547,7 +578,11 @@ export function Tasks({
       )}
       {canWrite && <TaskDrafts projectId={projectId} choices={choices} onAccepted={afterCreate} />}
       {error && <ErrorNotice error={error} />}
-      {view !== "board" && (
+      {view === "graph" && (
+        <TaskGraph key={`${projectId}:${assignee}`} projectId={projectId} assignee={assignee}
+          refresh={`${refresh}:${scheduleRefresh}`} />
+      )}
+      {(view === "timeline" || view === "calendar") && (
         <TaskSchedule
           view={view}
           projectId={projectId}

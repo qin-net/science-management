@@ -21,3 +21,12 @@ test("split surrogate endpoints cannot be submitted", () => {
   assert.equal(codePointRange(source, 2, 4), null);
   assert.equal(codePointRange(source, 1, 2), null);
 });
+
+test("overlapping annotations keep the entire selected union without changing the source", () => {
+  const parts = markedText("abcd efg", [{ start: 1, end: 4 }, { start: 3, end: 7 }]);
+  assert.deepEqual(parts, [
+    { text: "a", marked: false },
+    { text: "bcd ef", marked: true },
+    { text: "g", marked: false },
+  ]);
+});

@@ -1,3 +1,5 @@
+@import "@xyflow/react/style.css";
+
 :root {
   --bg: #080b14;
   --panel: #101625;
@@ -332,6 +334,22 @@ button.danger {
   pointer-events: none;
 }
 
+.pdf-highlight-annotation {
+  background: rgba(255, 190, 40, 0.38);
+  outline: none;
+}
+
+.pdf-highlight-preview {
+  background: rgba(34, 211, 238, 0.32);
+  outline: 1px solid var(--cyan);
+}
+
+.pdf-selection {
+  position: absolute;
+  inset: 0;
+  cursor: text;
+}
+
 .block-page-label {
   position: sticky;
   top: -12px;
@@ -364,6 +382,57 @@ button.danger {
   background: rgba(250, 204, 21, 0.35);
   color: inherit;
   border-radius: 2px;
+}
+
+/* Speech reading: the per-block control sits outside the block, never inside its text. */
+.block-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 6px;
+}
+
+.block-entry .block {
+  width: auto;
+}
+
+.block-tools {
+  padding-top: 3px;
+}
+
+.block-entry .block-translation {
+  grid-column: 1 / -1;
+}
+
+.block-speak {
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.block-speak[data-speaking="true"] {
+  border-color: var(--blue);
+  color: var(--text);
+}
+
+.speech-panel {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.speech-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+}
+
+.speech-controls select {
+  width: auto;
+  padding: 4px 8px;
 }
 
 .meta-table {
@@ -773,4 +842,366 @@ button.note-quote.jump {
 }
 .search-filters p {
   margin: 0;
+}
+
+
+.task-flow {
+  height: clamp(23rem, 60vh, 36rem);
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.task-flow .react-flow__node-default {
+  width: 184px;
+  text-align: left;
+  padding: 0.65rem 0.8rem;
+  color: var(--text);
+  background: var(--panel-raised);
+  border-color: var(--line);
+}
+
+.task-flow .task-node-waiting { border-left: 3px solid var(--amber); }
+.task-flow .task-node-ready { border-left: 3px solid var(--cyan); }
+.task-flow .react-flow__node.selected { border-color: var(--cyan); }
+.task-flow .task-edge-done .react-flow__edge-path { stroke: var(--green); }
+.task-flow .task-edge-waiting .react-flow__edge-path { stroke: var(--amber); }
+
+.task-node-label { display: grid; gap: 0.2rem; }
+.task-node-label strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-node-label span { color: var(--muted); font-size: 0.75rem; }
+
+/* Matrix trend timeline (specs/matrix-trend-timeline). Native CSS only, no chart runtime. */
+.trend-axis {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 0;
+}
+.trend-year {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 2.8rem;
+  padding: 4px 6px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.trend-year:hover:not(:disabled) { background: var(--panel-raised); }
+.trend-year.selected { border-color: var(--cyan); background: var(--panel-raised); }
+.trend-year .trend-bar {
+  display: block;
+  width: 1.4rem;
+  min-height: 6px;
+  border-radius: 4px 4px 0 0;
+  background: var(--cyan);
+  opacity: 0.55;
+}
+.trend-year.selected .trend-bar { opacity: 1; }
+.trend-count { color: var(--muted); font-size: 0.75rem; }
+.trend-tag {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.8rem;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.trend-tag a { font-size: 0.75rem; }
+.trend-bucket.selected summary { color: var(--cyan); }
+
+/* LAB-18/19/20/22 experiment flow editor and digital twin (React Flow). */
+.flow-editor-grid {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr) 292px;
+  gap: 0.8rem;
+  align-items: stretch;
+}
+.flow-palette,
+.flow-inspector {
+  min-width: 0;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--bg);
+  max-height: 38rem;
+  overflow: auto;
+}
+.flow-palette h3,
+.flow-inspector h3 {
+  margin: 0.4rem 0;
+  font-size: 0.9rem;
+}
+.flow-palette-button {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  margin-bottom: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  text-align: left;
+  cursor: grab;
+}
+.flow-palette-button span {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+.flow-canvas,
+.flow-twin-canvas {
+  height: clamp(24rem, 58vh, 38rem);
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--bg);
+  overflow: hidden;
+}
+.flow-node {
+  width: 196px;
+  padding: 0.55rem 0.65rem;
+  text-align: left;
+  color: var(--text);
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  font-size: 0.78rem;
+}
+.react-flow__node.selected .flow-node,
+.flow-node:focus-within {
+  border-color: var(--cyan);
+}
+.flow-node-head {
+  display: grid;
+  gap: 0.12rem;
+  margin-bottom: 0.3rem;
+}
+.flow-node-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-node-kind {
+  color: var(--cyan);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+}
+.flow-node-ports {
+  display: grid;
+  gap: 0.1rem;
+  color: var(--muted);
+  font-size: 0.65rem;
+  line-height: 1.3;
+}
+.flow-node-status {
+  display: inline-block;
+  margin-top: 0.3rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.66rem;
+}
+.flow-node-status.status-succeeded { color: var(--green); border-color: var(--green); }
+.flow-node-status.status-failed,
+.flow-node-status.status-blocked { color: var(--red); border-color: var(--red); }
+.flow-node-status.status-running { color: var(--cyan); border-color: var(--cyan); }
+.flow-node-status.status-pending,
+.flow-node-status.status-not_executed { color: var(--muted); }
+.flow-twin-node.flow-run-succeeded { border-left: 3px solid var(--green); }
+.flow-twin-node.flow-run-failed,
+.flow-twin-node.flow-run-blocked { border-left: 3px solid var(--red); }
+.flow-twin-node.flow-run-running { border-left: 3px solid var(--cyan); }
+.flow-twin-node.flow-run-not_executed,
+.flow-twin-node.flow-run-pending { border-left: 3px solid var(--amber); }
+.flow-edge-succeeded .react-flow__edge-path { stroke: var(--green); }
+.flow-edge-failed .react-flow__edge-path,
+.flow-edge-blocked .react-flow__edge-path { stroke: var(--red); }
+.flow-edge-running .react-flow__edge-path { stroke: var(--cyan); }
+.flow-handle {
+  width: 9px;
+  height: 9px;
+  background: var(--cyan);
+  border-color: var(--bg);
+}
+.flow-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.8rem;
+  margin-top: 0.7rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--line);
+}
+.flow-save-bar label { width: min(28rem, 100%); }
+.flow-history {
+  margin-top: 0.3rem;
+}
+.flow-version {
+  display: grid;
+  width: 100%;
+  gap: 0.1rem;
+  padding: 0.35rem 0.45rem;
+  text-align: left;
+  font-size: 0.75rem;
+}
+.flow-version.active {
+  border-color: var(--cyan);
+}
+.flow-node-detail {
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--bg);
+}
+.flow-node-detail h3 { margin: 0; font-size: 1rem; }
+.flow-node-detail h4 { margin: 0 0 0.25rem; font-size: 0.78rem; color: var(--muted); }
+.flow-io-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+.flow-json {
+  max-height: 10rem;
+  margin: 0;
+  padding: 0.4rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.7rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 1100px) {
+  .flow-editor-grid { grid-template-columns: 1fr; }
+  .flow-palette, .flow-inspector { max-height: none; }
+  .flow-io-grid { grid-template-columns: 1fr; }
+/* WRITE-02: manuscript comments and the collaborative editor. */
+.comment-thread {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  background: var(--panel);
+}
+.comment-thread.active {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan) inset;
+}
+.comment-thread .quote-button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+  background: var(--panel-raised);
+}
+.comment-thread .comment-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+.comment-thread .comment-list > li {
+  border-left: 2px solid var(--line);
+  padding-left: 0.6rem;
+}
+#comment-preview mark,
+[data-testid="comment-preview"] mark {
+  background: color-mix(in srgb, var(--amber) 32%, transparent);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.collab-editor {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 0.6rem 0.8rem;
+}
+.collab-editor .ProseMirror {
+  min-height: 160px;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.collab-editor .ProseMirror p {
+  margin: 0.35rem 0;
+}
+.collab-editor .ProseMirror:focus {
+  outline: 1px solid var(--cyan);
+  border-radius: 6px;
+/* Notification bell and inbox */
+.notification-shell {
+  position: relative;
+}
+
+.notification-bell {
+  position: relative;
+}
+
+.notification-count {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #fff;
+  font-size: 10px;
+  line-height: 17px;
+  text-align: center;
+}
+
+.notification-panel {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(460px, calc(100vw - 32px));
+  max-height: 72vh;
+  overflow: auto;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
+}
+
+.notification-panel fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+.notification-panel legend {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 4px;
+}
+
+.notification-panel .grid-2 {
+  grid-template-columns: 1fr 1fr;
 }

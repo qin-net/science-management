@@ -4,6 +4,7 @@ import threading
 import uuid
 
 import pytest
+from fpdf import FPDF
 from sqlalchemy import text
 
 from researchos.db import get_engine
@@ -50,6 +51,42 @@ def setup(owner: Account):
     project = owner.new_project()
     paper_id, version_id, blocks = parsed_paper(owner, project["id"])
     return project["id"], paper_id, version_id, blocks
+
+
+def test_note_body_format_is_opt_in_and_follows_the_note_version(owner: Account):
+    project_id = owner.new_project()["id"]
+    notes = api(project_id, "/notes")
+    body = "**保留正文**\n- 示例"
+    created = owner.client.post(notes, json={"body": body})
+    assert created.status_code == 201, created.text
+    note = created.json()
+    assert (note["body"], note["body_format"]) == (body, "plain")
+    url = f"{notes}/{note['id']}"
+
+    for value in ("html", None):
+        invalid = {"body": body, "body_format": value}
+        assert owner.client.post(notes, json=invalid).status_code == 422
+        assert owner.client.patch(url, json={**invalid, "expected_version": 1}).status_code == 422
+
+    formatted = {"body": body, "body_format": "markdown", "expected_version": 1}
+    updated = owner.client.patch(url, json=formatted)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["version"] == 2
+    assert owner.client.patch(url, json={**formatted, "body_format": "plain"}).status_code == 409
+
+    # Older clients omit the format when editing. Their write must preserve the current format.
+    updated_body = f"{body}\n新行"
+    updated = owner.client.patch(url, json={"body": updated_body, "expected_version": 2})
+    assert updated.status_code == 200, updated.text
+    viewer = add_member(owner, "viewer")
+    saved = viewer.client.get(notes).json()["items"][0]
+    assert (saved["body"], saved["body_format"], saved["version"]) == (updated_body, "markdown", 3)
+    assert saved["editable"] is False
+
+    plain = {"body": updated_body, "body_format": "plain", "expected_version": 3}
+    updated = owner.client.patch(url, json=plain)
+    assert updated.status_code == 200, updated.text
+    assert (updated.json()["body"], updated.json()["body_format"]) == (updated_body, "plain")
 
 
 # --- K1, K2, K3, K4: who may do what -------------------------------------------------------
@@ -552,6 +589,112 @@ def ranged(
     )
 
 
+def cross_block_payload(paper: str, version: str, first: dict, last: dict) -> dict:
+    return {
+        "body": "跨块批注",
+        "paper_id": paper,
+        "anchor": {
+            "version_id": version,
+            "block_id": first["id"],
+            "start": 7,
+            "end_block_id": last["id"],
+            "end": 6,
+        },
+    }
+
+
+def test_cross_block_anchor_keeps_exact_quotes_on_reparse_and_fails_closed(owner: Account):
+    project = owner.new_project()["id"]
+    paper, version, blocks = parsed_paper(owner, project, pages=3)
+    first, middle, last = blocks[:3]
+    notes_url = api(project, "/notes")
+    payload = cross_block_payload(paper, version, first, last)
+    response = owner.client.post(notes_url, json=payload)
+    assert response.status_code == 201, response.text
+    note = response.json()
+    anchor = note["anchor"]
+    expected = ["text 1", "Marker text 2", "Marker"]
+    assert anchor["status"] == "located" and anchor["block_id"] == first["id"]
+    assert anchor["quote"] == expected[0] and anchor["range"] == [7, len(first["text"])]
+    assert [part["quote"] for part in anchor["segments"]] == expected
+    assert [part["page_no"] for part in anchor["segments"]] == [1, 2, 3]
+    assert [part["block_id"] for part in anchor["segments"]] == [
+        first["id"],
+        middle["id"],
+        last["id"],
+    ]
+    assert all(part["range_bbox"] for part in anchor["segments"])
+
+    viewer = add_member(owner, "viewer")
+    assert viewer.client.post(notes_url, json=payload).status_code == 403
+    assert viewer.client.get(notes_url).json()["items"][0]["anchor"] == anchor
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE paper_blocks SET char_boxes = NULL WHERE id = :id"), {"id": middle["id"]}
+        )
+    fallback = viewer.client.get(notes_url).json()["items"][0]["anchor"]
+    assert fallback["status"] == "located"
+    assert [bool(part["range_bbox"]) for part in fallback["segments"]] == [True, False, True]
+
+    reparse(owner, project, paper, version)
+    latest = viewer.client.get(notes_url).json()["items"][0]["anchor"]
+    assert latest["status"] == "located" and latest["parse_job_id"] != anchor["parse_job_id"]
+    assert [part["quote"] for part in latest["segments"]] == expected
+    assert latest["block_id"] != first["id"]
+    assert owner.client.post(notes_url, json=payload).status_code == 422
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE paper_blocks SET text = 'different text' WHERE id = :id"),
+            {"id": latest["segments"][1]["block_id"]},
+        )
+    stale = viewer.client.get(notes_url).json()["items"][0]["anchor"]
+    assert stale["status"] == "stale" and stale["block_id"] is None
+    assert [part["quote"] for part in stale["segments"]] == expected
+    assert all(
+        part["block_id"] is None and part["bbox"] is None and part["range_bbox"] is None
+        for part in stale["segments"]
+    )
+
+
+def test_cross_block_anchor_rejects_invalid_endpoints_and_unreadable_intermediate_block(
+    owner: Account,
+):
+    project = owner.new_project()["id"]
+    paper, version, blocks = parsed_paper(owner, project, pages=17)
+    first, middle, last = blocks[:3]
+    other_project = owner.new_project("Other paper project")["id"]
+    _, _, other = parsed_paper(owner, other_project)
+    notes_url = api(project, "/notes")
+    payload = cross_block_payload(paper, version, first, last)
+    for given in (
+        {"end_block_id": first["id"]},
+        {"end_block_id": blocks[16]["id"]},
+        {"end_block_id": other[0]["id"]},
+        {"block_id": last["id"], "end_block_id": first["id"]},
+        {"start": None, "end": None},
+        {"start": len(first["text"])},
+        {"end": len(last["text"]) + 1},
+        {"quote": "not a source quote"},
+    ):
+        anchor = {**payload["anchor"], **given}
+        response = owner.client.post(notes_url, json={**payload, "anchor": anchor})
+        assert response.status_code == 422, response.text
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE paper_blocks SET text = repeat('x', 20001) WHERE id = :id"),
+            {"id": middle["id"]},
+        )
+    assert owner.client.post(notes_url, json=payload).status_code == 422
+
+    with get_engine().begin() as conn:
+        conn.execute(text("UPDATE paper_blocks SET text = '' WHERE id = :id"), {"id": middle["id"]})
+    assert owner.client.post(notes_url, json=payload).status_code == 422
+    assert count_notes() == 0
+
+
 def marker_block(blocks):
     block = next(b for b in blocks if "Marker text" in b["text"])
     return block, block["text"].index("Marker")
@@ -699,3 +842,84 @@ def test_m9_events_hold_no_quoted_words(owner: Account, setup):
             text("SELECT payload FROM research_events WHERE event_type = 'note.created'")
         ).all()
     assert rows and "SECRET" not in str(rows) and "Marker" not in str(rows)
+
+
+def test_r3_range_geometry_permissions_and_old_parse_fallback(owner: Account, setup):
+    project, paper, version, blocks = setup
+    block = blocks[0]
+    marker = block["text"].index("text")
+    geometry_path = api(project, f"/papers/{paper}/versions/{version}/selection-geometry")
+    viewer = add_member(owner, "viewer")
+    response = viewer.client.get(geometry_path, params={"page": 1})
+    assert response.status_code == 200, response.text
+    box_data = response.json()
+    assert box_data["version_id"] == version and box_data["page_no"] == 1
+    assert "char_boxes" not in block
+    glyph = next(item["boxes"] for item in box_data["items"] if item["block_id"] == block["id"])
+    assert len(glyph) == len(block["text"])
+    assert sign_up().client.get(geometry_path, params={"page": 1}).status_code == 404
+    assert viewer.client.get(geometry_path, params={"page": 0}).status_code == 422
+
+    response = owner.client.post(
+        api(project, "/notes"),
+        json={
+            "paper_id": paper,
+            "body": "",
+            "anchor": {
+                "version_id": version,
+                "block_id": block["id"],
+                "start": marker,
+                "end": marker + 4,
+            },
+        },
+    )
+    assert response.status_code == 201, response.text
+    anchor = response.json()["anchor"]
+    box = anchor["range_bbox"]
+    assert anchor["quote"] == "text" and box is not None
+    assert block["bbox"][0] < box[0] < box[2] <= block["bbox"][2]
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE paper_blocks SET char_boxes = NULL WHERE id = :id"), {"id": block["id"]}
+        )
+    notes_url = api(project, "/notes")
+    older = viewer.client.get(notes_url).json()["items"][0]["anchor"]
+    assert older["status"] == "located" and older["bbox"] == block["bbox"]
+    assert older["range_bbox"] is None
+    reparse(owner, project, paper, version)
+    latest = viewer.client.get(notes_url).json()["items"][0]["anchor"]
+    assert latest["range_bbox"] == box and latest["block_id"] != block["id"]
+
+
+def test_r4_duplicate_line_does_not_take_over_an_anchor(owner: Account):
+    pdf = FPDF(unit="pt", format=(400, 600))
+    pdf.add_page()
+    pdf.set_font("helvetica", size=14)
+    pdf.text(40, 100, "Repeated text")
+    pdf.text(40, 160, "Repeated text")
+    project = owner.new_project()["id"]
+    created = owner.upload(project, bytes(pdf.output()))
+    assert created.status_code == 202
+    assert Worker().run_once()
+    paper = created.json()["id"]
+    detail = owner.client.get(api(project, f"/papers/{paper}")).json()
+    version = detail["current_version"]["id"]
+    path = api(project, f"/papers/{paper}/versions/{version}/blocks")
+    first, second = owner.client.get(path).json()["items"]
+    assert first["text"] == second["text"] == "Repeated text"
+    saved = owner.client.post(
+        api(project, "/notes"),
+        json={
+            "paper_id": paper,
+            "body": "",
+            "anchor": {"version_id": version, "block_id": second["id"], "start": 1, "end": 4},
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    anchor = saved.json()["anchor"]
+    assert anchor["block_id"] == second["id"]
+    assert anchor["range_bbox"][1] > first["bbox"][3]
+    with get_engine().begin() as conn:
+        conn.execute(text("DELETE FROM paper_blocks WHERE id = :id"), {"id": second["id"]})
+    after = owner.client.get(api(project, "/notes")).json()["items"][0]["anchor"]
+    assert after["status"] == "stale" and after["range_bbox"] is None

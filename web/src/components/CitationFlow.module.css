@@ -1,0 +1,77 @@
+.flow {
+  min-width: 0;
+  height: clamp(20rem, 51vh, 34rem);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0b1220;
+}
+
+.flow :global(.react-flow__node-default) {
+  width: 190px;
+  min-height: 63px;
+  padding: 7px 10px;
+  border: 1px solid #466071;
+  border-radius: 6px;
+  color: var(--text);
+  background: #172637;
+  text-align: left;
+}
+
+.flow .incoming { border-inline-start: 3px solid #62c9cf; }
+.flow .outgoing { border-inline-start: 3px solid #e7b874; }
+.flow .reciprocal { border-inline-start: 3px double #e4ecf3; }
+.flow .center {
+  border-color: #a7c2de;
+  background: #233850;
+}
+
+.flow :global(.react-flow__node.selected),
+.flow :global(.react-flow__node:focus-visible) {
+  outline: 2px solid #d0e4ff;
+  outline-offset: 3px;
+}
+
+.flow :global(.react-flow__handle) {
+  pointer-events: none;
+  opacity: 0;
+}
+
+.card {
+  display: grid;
+  gap: 2px;
+  line-height: 1.28;
+}
+
+.card span {
+  color: #b0c7dc;
+  font-size: 11px;
+}
+
+.card strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 13px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.incomingKey { color: #8cdde0; }
+.outgoingKey { color: #f0c789; }
+
+.selection {
+  min-width: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.selection p { margin-block: 0; }

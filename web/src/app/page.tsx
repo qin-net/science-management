@@ -8,11 +8,22 @@ import {
   Basis,
   MyTasks,
   NextMeeting,
+  NextSubmission,
   ProjectCounts,
   RecentEvents,
   Totals,
 } from "@/components/Overview";
+import { CapabilityProfile } from "@/components/CapabilityProfile";
+import { ResearchDna } from "@/components/ResearchDna";
+import { DailyReport } from "@/components/DailyReport";
+import { ExperimentProgress } from "@/components/ExperimentProgress";
+import { DigitalTwinPanel } from "@/components/DigitalTwinPanel";
 import { RadarSummary } from "@/components/RadarSummary";
+import { NextSteps } from "@/components/NextSteps";
+import { ResearchPulse } from "@/components/ResearchPulse";
+import { TeamHub } from "@/components/TeamHub";
+import { WorkspaceCopilot } from "@/components/WorkspaceCopilot";
+import { WorkspaceReminders } from "@/components/WorkspaceReminders";
 import { Memories } from "@/components/Memories";
 import { ErrorNotice, formatTime, Header, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
@@ -58,14 +69,27 @@ function Projects({ workspace }: { workspace: Workspace }) {
       {overview.data && (
         <>
           {overview.data.projects.length > 0 && <Totals data={overview.data} />}
-          <NextMeeting data={overview.data} />
+          <div className="grid-2">
+            <NextMeeting data={overview.data} />
+            <NextSubmission data={overview.data} />
+          </div>
           <MyTasks data={overview.data} />
+          <WorkspaceReminders key={workspace.id} workspaceId={workspace.id} />
           <Activity data={overview.data} />
+          <CapabilityProfile workspaceId={workspace.id} />
+          <ResearchDna key={`dna:${workspace.id}`} workspaceId={workspace.id} />
+          <DigitalTwinPanel key={`twin:${workspace.id}`} workspaceId={workspace.id} />
           <RecentEvents data={overview.data} />
-          <Basis today={overview.data.today} />
+          <Basis today={overview.data.today} taskProgressAt={overview.data.task_progress_at} />
         </>
       )}
+      <WorkspaceCopilot key={`copilot:${workspace.id}`} workspaceId={workspace.id} />
+      <DailyReport key={`daily:${workspace.id}`} workspaceId={workspace.id} />
+      <ExperimentProgress key={`experiments:${workspace.id}`} workspaceId={workspace.id} />
+      <NextSteps key={workspace.id} workspaceId={workspace.id} />
+      <ResearchPulse key={`pulse:${workspace.id}`} workspaceId={workspace.id} />
       <RadarSummary key={workspace.id} workspaceId={workspace.id} />
+      <TeamHub key={workspace.id} workspaceId={workspace.id} />
       <Memories workspaceId={workspace.id} />
       {canWrite && (
         <section className="panel">

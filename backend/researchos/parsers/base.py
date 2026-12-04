@@ -25,6 +25,7 @@ class ParsedBlock:
     text: str
     bbox: list[float] | None  # [x0, y0, x1, y1], normalized, origin top-left of the shown page
     granularity: str  # "block" or "page"
+    char_boxes: list[list[float] | None] | None = None
 
 
 @dataclass

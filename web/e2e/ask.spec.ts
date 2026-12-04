@@ -1,5 +1,6 @@
 // Cited questions (specs/007, Y1-Y4), driven through the real UI. The language model is a local
 // stand-in (backend/tests/fake_model.py) steered through the control URL from scripts/e2e.py.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -175,4 +176,90 @@ test("Y7: the reading assistant asks the open PDF version and keeps its answer d
   await page.getByRole("button", { name: /v2.*当前/ }).click();
   await expect(assistant.getByRole("heading")).toHaveText("阅读助手 · v2");
   await expect(assistant.getByTestId("ask-answer")).toHaveCount(0);
+});
+
+test("U4: the reader asks about an excerpt and keeps its own follow-up history", async ({ page }) => {
+  await control(page, "/model?mode=ok");
+  await projectWithPaper(page, "multipage.pdf");
+  await page.getByTestId("paper-row").getByRole("link").click();
+  const assistant = page.getByRole("region", { name: "阅读助手" });
+  const block = page.getByTestId("block").filter({ hasText: "Marker text 1" });
+  await block.evaluate((element) => {
+    const text = element.querySelector("span")?.firstChild;
+    if (!text) throw new Error("missing source text");
+    const range = document.createRange();
+    range.setStart(text, 7);
+    range.setEnd(text, 11);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await assistant.getByRole("button", { name: "用选区提问" }).click();
+  await expect(assistant.getByTestId("ask-selected-text")).toContainText("text");
+
+  async function submit(question: string) {
+    const request = page.waitForRequest((candidate) =>
+      candidate.method() === "POST" && candidate.url().endsWith("/ask"),
+    );
+    await assistant.getByTestId("ask-question").fill(question);
+    await assistant.getByTestId("ask-submit").click();
+    return (await request).postDataJSON();
+  }
+
+  const first = await submit("What is this word?");
+  expect(first.selection).toMatchObject({ start: 7, end: 11 });
+  expect(first.history).toBeUndefined();
+  const firstEvidence = assistant.getByTestId("ask-segment").first();
+  await firstEvidence.getByText(/有依据/).click();
+  await expect(firstEvidence.getByTestId("ask-evidence-text")).toHaveText("text");
+  await firstEvidence.getByTestId("ask-evidence-link").click();
+  await expect(page.getByTestId("pdf-highlight")).toBeVisible();
+
+  const follow = await submit("Explain that word again");
+  expect(follow.selection).toEqual(first.selection);
+  expect(follow.history).toEqual([{ question: "What is this word?", answer: "Answer with evidence." }]);
+  const conversation = assistant.getByTestId("ask-conversation");
+  await conversation.locator("summary").click();
+  await conversation.getByRole("button", { name: "What is this word?" }).click();
+  await expect(assistant.getByTestId("ask-answer")).toBeVisible();
+  await assistant.getByRole("button", { name: "新对话" }).click();
+  await expect(assistant.getByTestId("ask-answer")).toHaveCount(0);
+  const restarted = await submit("Start over");
+  expect(restarted.selection).toEqual(first.selection);
+  expect(restarted.history).toBeUndefined();
+});
+
+test("K1: long project questions retrieve the last page and open the cited range", async ({
+  page,
+}) => {
+  test.skip(!process.env.E2E_PRIVATE_MODEL_DIR, "requires local E5 weights");
+  await control(page, "/model?mode=ok");
+  await projectWithPaper(page, "late-fact.pdf");
+  // Release the indexer's model before the server loads its query model on small test hosts.
+  execFileSync(process.env.E2E_PYTHON!, ["-m", "researchos.knowledge_worker", "--drain"], {
+    cwd: path.resolve("..", "backend"),
+    timeout: 20_000,
+  });
+  const projectId = new URL(page.url()).pathname.split("/").pop();
+  const question = "What success percentage did Orion achieve in validation?";
+  const origin = new URL(page.url()).origin;
+  await expect.poll(async () => (
+    await page.request.post(`/api/v1/projects/${projectId}/knowledge/query`, {
+      data: { question, limit: 1 },
+      headers: { Origin: origin },
+    })
+  ).status(), { timeout: 15000 }).toBe(200);
+  await ask(page, question);
+  await expect(page.getByTestId("ask-answer")).toContainText("从全文索引选取相关段落");
+  const first = page.getByTestId("ask-segment").first();
+  await first.getByText(/有依据/).click();
+  const fact = "The Orion trial achieved a 71 percent success rate in validation runs.";
+  await expect(first.getByTestId("ask-evidence-text")).toHaveText(fact);
+  await expect(first).toContainText("第 13 页");
+  const citation = first.getByTestId("ask-evidence-link");
+  await expect(citation).toHaveAttribute("href", new RegExp(`start=0&end=${fact.length}$`));
+  await citation.click();
+  await expect(page.getByTestId("pdf-preview-highlight")).toBeVisible();
+  await expect(page.getByTestId("page-indicator")).toHaveText(/第 13 \/ 13 页/);
 });

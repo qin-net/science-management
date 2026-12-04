@@ -1,9 +1,10 @@
-"""A local stand-in for arXiv, OpenAlex and Crossref, reached over real sockets.
+"""Local literature source stand-ins reached over real sockets.
 
 By default it replays the responses recorded on 2026-10-31 (tests/fixtures/sources). A test
 installs a handler to make one source slow, rate limited, truncated and so on. Every request is
-logged with its raw request line and the times it started and finished. The three sources share
-one server and are told apart by a path prefix: /arxiv, /openalex, /crossref.
+logged with its raw request line and the times it started and finished. A path prefix selects
+the source. The PubMed, DBLP, Semantic Scholar, IEEE Xplore, ACM view and citation network
+fixtures are synthetic.
 """
 
 import threading
@@ -15,7 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sources"
-SOURCES = ("arxiv", "openalex", "crossref")
+SOURCES = ("arxiv", "openalex", "crossref", "pubmed", "dblp", "semantic_scholar", "ieee", "acm")
 
 ARXIV_HEAD = (
     '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom" '
@@ -76,7 +77,22 @@ def default_arxiv(seen: Seen) -> Reply:
 
 def default_openalex(seen: Seen) -> Reply:
     headers = {"Content-Type": "application/json", **_recorded_headers("openalex-headers.txt")}
+    if seen.path == "/openalex/works/doi:10.48550/arxiv.1706.03762":
+        return Reply(body=_fixture("openalex-citation-root.json"), headers=headers)
+    if seen.path == "/openalex/works/doi:10.1038/nature14539":
+        return Reply(body=_fixture("openalex-related-root.json"), headers=headers)
     if seen.path.rstrip("/") == "/openalex/works":
+        filter_ = seen.query.get("filter", [""])[0]
+        if filter_.startswith("openalex:W1002"):
+            return Reply(body=_fixture("openalex-citation-references.json"), headers=headers)
+        if filter_ == "cites:W1001":
+            return Reply(body=_fixture("openalex-citation-incoming.json"), headers=headers)
+        if filter_.startswith("authorships.author.id:"):
+            return Reply(body=_fixture("openalex-related-authors.json"), headers=headers)
+        if filter_ == "primary_topic.id:T10001":
+            return Reply(body=_fixture("openalex-related-topic.json"), headers=headers)
+        if filter_.startswith("openalex:W3001"):
+            return Reply(body=_fixture("openalex-related-references.json"), headers=headers)
         return Reply(body=_fixture("openalex-search.json"), headers=headers)
     return _json_404("not found")
 
@@ -90,6 +106,43 @@ def default_crossref(seen: Seen) -> Reply:
     return Reply(404, "Resource not found.", {"Content-Type": "text/plain"})
 
 
+def default_pubmed(seen: Seen) -> Reply:
+    if seen.path == "/pubmed/esearch.fcgi":
+        return Reply(body=_fixture("pubmed-esearch.json"))
+    if seen.path == "/pubmed/esummary.fcgi":
+        return Reply(body=_fixture("pubmed-esummary.json"))
+    return _json_404("not found")
+
+
+def default_dblp(seen: Seen) -> Reply:
+    if seen.path == "/dblp/search/publ/api":
+        return Reply(body=_fixture("dblp-search.json"), headers={"Content-Type": "application/json"})
+    return _json_404("not found")
+
+
+def default_semantic_scholar(seen: Seen) -> Reply:
+    if seen.path == "/semantic_scholar/graph/v1/paper/search":
+        return Reply(
+            body=_fixture("semantic-scholar-search.json"),
+            headers={"Content-Type": "application/json"},
+        )
+    return _json_404("not found")
+
+
+def default_ieee(seen: Seen) -> Reply:
+    if seen.path == "/ieee/api/v1/search/articles":
+        return Reply(
+            body=_fixture("ieee-search.json"), headers={"Content-Type": "application/json"}
+        )
+    return _json_404("not found")
+
+
+def default_acm(seen: Seen) -> Reply:
+    if seen.path == "/acm/works":
+        return Reply(body=_fixture("acm-search.json"), headers={"Content-Type": "application/json"})
+    return _json_404("not found")
+
+
 Handler = Callable[[Seen], Reply]
 
 
@@ -99,6 +152,11 @@ class FakeUpstream:
             "arxiv": default_arxiv,
             "openalex": default_openalex,
             "crossref": default_crossref,
+            "pubmed": default_pubmed,
+            "dblp": default_dblp,
+            "semantic_scholar": default_semantic_scholar,
+            "ieee": default_ieee,
+            "acm": default_acm,
         }
         self.seen: dict[str, list[Seen]] = {name: [] for name in SOURCES}
         self.lock = threading.Lock()

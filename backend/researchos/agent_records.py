@@ -19,7 +19,7 @@ from researchos.models import (
     User,
     utcnow,
 )
-from researchos.security import require_writable_project
+from researchos.security import require_run_project
 
 EvidenceStatus = Literal["current", "superseded_version", "superseded_parse", "missing"]
 MAX_EVIDENCE = 200
@@ -43,7 +43,7 @@ def create_execution(
     step_budget: int,
     task_id: uuid.UUID | None = None,
 ) -> AgentExecution:
-    require_writable_project(db, user, project_id)
+    require_run_project(db, user, project_id)
     if (
         task_id is not None
         and db.scalar(
@@ -93,7 +93,7 @@ def get_execution(
 def _writable_execution(
     db: Session, user: User, project_id: uuid.UUID, execution_id: uuid.UUID
 ) -> AgentExecution:
-    require_writable_project(db, user, project_id)
+    require_run_project(db, user, project_id)
     run = get_execution(db, project_id, execution_id, lock=True)
     if run.created_by != user.id:
         raise ApiError(403, "forbidden", "only the execution creator may write its records")

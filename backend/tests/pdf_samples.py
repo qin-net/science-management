@@ -44,6 +44,96 @@ def text_pdf(
     return bytes(pdf.output())
 
 
+def cross_block_annotation_pdf() -> bytes:
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=14)
+    pdf.text(60, 100, "First selected line")
+    pdf.text(60, 135, "The line in the middle")
+    pdf.text(60, 170, "Last selected line")
+    return bytes(pdf.output())
+
+
+FACT = "The Orion trial achieved a 71 percent success rate in validation runs."
+
+
+def pdf_with_late_fact(fact: str = FACT) -> bytes:
+    pdf = FPDF(unit="pt")
+    pdf.set_font("helvetica", size=12)
+    for page in range(12):
+        pdf.add_page()
+        pdf.text(40, 100, f"Birds breed near the wetland in spring. Survey area {page}.")
+    pdf.add_page()
+    pdf.text(40, 100, fact)
+    return bytes(pdf.output())
+
+
+def references_pdf() -> bytes:
+    """A readable text layer with body citation markers and a numeric reference list."""
+    pdf = FPDF(unit="pt")
+    pdf.set_font("helvetica", size=11)
+    pdf.add_page()
+    body = [
+        "Prior work [1] improves accuracy.",
+        "Replication [2-3] remains limited.",
+        "Smith (2020) reports gains.",
+        "An unknown source [9] is cited.",
+    ]
+    for index, line in enumerate(body):
+        pdf.text(40, 80 + index * 22, line)
+    pdf.add_page()
+    references = [
+        "References",
+        "[1] Smith, J. Scaling laws. Tests Journal, 2020.",
+        "[2] Doe, A. Data pipelines. Tests Conference, 2019.",
+        "[3] Roe, B. Evaluation. Tests Press, 2021.",
+        "[4] Poe, C. Unused appendix. Tests Press, 2018.",
+    ]
+    for index, line in enumerate(references):
+        pdf.text(40, 80 + index * 22, line)
+    return bytes(pdf.output())
+
+
+def experiment_design_pdf() -> bytes:
+    """One line per experimental-design category, plus an unrelated page two."""
+    lines = [
+        "Baseline: ResNet-50.",
+        "Dataset: ImageNet-1K.",
+        "Metric: top-1 accuracy.",
+        "Ablation: remove the gate.",
+        "Settings: batch 256, 100 epochs.",
+        "Limitation: one dataset only.",
+    ]
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=12)
+    pdf.add_page()
+    for index, line in enumerate(lines):
+        pdf.text(40, 90 + index * 26, line)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=6)
+    pdf.text(60, 100, uuid.uuid4().hex)
+    return bytes(pdf.output())
+
+
+def formula_pdf() -> bytes:
+    """A formula line, two symbol lines and an assumption, each on its own line."""
+    lines = [
+        "Formula: y = W_q x + b.",
+        "Symbol: W_q, query weight matrix, shape d_model x d_k.",
+        "Symbol: d_k, key dimension.",
+        "Assumption: the batch size is B.",
+    ]
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=12)
+    pdf.add_page()
+    for index, line in enumerate(lines):
+        pdf.text(40, 90 + index * 26, line)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=6)
+    pdf.text(60, 100, uuid.uuid4().hex)
+    return bytes(pdf.output())
+
+
 def outline_pdf() -> bytes:
     reader = PdfReader(io.BytesIO(text_pdf(pages=3)))
     writer = PdfWriter()
@@ -154,3 +244,48 @@ def unicode_annotation_pdf() -> bytes:
     out = io.BytesIO()
     pdf.write(out)
     return out.getvalue()
+
+
+def experiment_data_pdf() -> bytes:
+    """Dataset, metric, baseline, a small results table and a figure-derived number."""
+    lines = [
+        "Dataset: ImageNet-1K.",
+        "Metric: top-1 accuracy (%).",
+        "Baseline: ResNet-50.",
+        "Table 1: Results on ImageNet-1K.",
+        "Method | Top-1 (%) | Params (M)",
+        "Ours | 82.3 | 25.6",
+        "ResNet-50 | 76.5 | 25.6",
+        "Result: Ours reaches 82.3% top-1 accuracy on ImageNet-1K.",
+        "Figure 3: accuracy rises to 84.1% with more data.",
+    ]
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=10)
+    pdf.add_page()
+    for index, line in enumerate(lines):
+        pdf.text(30, 80 + index * 24, line)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=6)
+    pdf.text(60, 100, uuid.uuid4().hex)
+    return bytes(pdf.output())
+
+
+def many_formulas_pdf(pages: int = 13) -> bytes:
+    """Five formula-like lines per page, enough to exercise the per-version cap."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=10)
+    for page in range(pages):
+        pdf.add_page()
+        for row in range(5):
+            pdf.text(30, 90 + row * 26, f"x_{page}_{row} = {page + row + 1}")
+    return bytes(pdf.output())
+
+
+def crowded_formula_pdf(count: int = 7) -> bytes:
+    """One small text line with many semicolon-separated formulas, all in one parsed block."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.set_font("helvetica", size=6)
+    pdf.add_page()
+    line = "; ".join(f"a{i} = {i}" for i in range(count))
+    pdf.text(20, 100, line)
+    return bytes(pdf.output())

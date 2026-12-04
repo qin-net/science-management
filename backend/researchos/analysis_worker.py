@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import OperationalError
 
 from researchos import literature_analysis as analysis
+from researchos import radar_schedule
 from researchos.config import get_settings
 from researchos.db import session_factory
 from researchos.errors import ApiError
@@ -80,15 +81,22 @@ def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
     while True:
+        worked = False
         try:
-            if run_once():
-                continue
+            worked = run_once()
         except OperationalError:
             log.warning("analysis database unavailable")
         except Exception as exc:
             # Exception text could contain a question or paper content.
             log.error("analysis worker error: %s", type(exc).__name__)
-        time.sleep(settings.worker_poll_seconds)
+        try:
+            worked = radar_schedule.run_once() or worked
+        except OperationalError:
+            log.warning("Radar database unavailable")
+        except Exception as exc:
+            log.error("Radar scheduler error: %s", type(exc).__name__)
+        if not worked:
+            time.sleep(settings.worker_poll_seconds)
 
 
 if __name__ == "__main__":

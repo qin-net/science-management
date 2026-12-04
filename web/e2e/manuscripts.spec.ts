@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -29,7 +30,9 @@ test("S024 links a source, compares draft versions and retains the historical te
   await writing.getByRole("button", { name: "新建稿件" }).click();
   await writing.getByLabel("稿件标题").fill("Methods");
   await writing.getByLabel("大纲", { exact: true }).fill("Introduction and methods");
-  await writing.getByRole("textbox", { name: "草稿", exact: true }).fill("Original paragraph [[cite:marker]]");
+  await writing.getByRole("textbox", { name: "草稿", exact: true }).fill(
+    "Original paragraph [[cite:marker]]\n实验结论 \\input{private.txt}",
+  );
   await writing.getByLabel("引用文献").selectOption({ index: 1 });
   await writing.getByLabel("引用页码").fill("2");
   await writing.getByLabel("引用原文").selectOption({ label: "Marker text 2" });
@@ -67,4 +70,22 @@ test("S024 links a source, compares draft versions and retains the historical te
   await questions.getByRole("button", { name: "打开写作工作区" }).click();
   await writing.getByLabel("打开稿件版本").selectOption("1");
   await expect(writing.getByText("Original paragraph [[cite:marker]]")).toBeVisible();
+  const pdfEnabled = process.env.E2E_MANUSCRIPT_PDF === "1";
+  for (const format of pdfEnabled ? ["docx", "tex", "pdf"] : ["docx", "tex"]) {
+    const downloaded = page.waitForEvent("download");
+    await writing.getByRole("button", { name: `导出 ${format.toUpperCase()}` }).click();
+    const file = await downloaded;
+    expect(file.suggestedFilename()).toMatch(new RegExp(`-v1\\.${format}$`));
+    execFileSync(process.env.E2E_PYTHON ?? "python3", [
+      path.resolve(process.cwd(), "../scripts/check_manuscript_export.py"),
+      (await file.path())!, format,
+    ]);
+  }
+  if (!pdfEnabled) {
+    await page.route("**/manuscript/versions/1/export?format=pdf", (route) => route.fulfill({
+      status: 503, json: { error: { code: "manuscript_pdf_unavailable" } },
+    }));
+    await writing.getByRole("button", { name: "导出 PDF" }).click();
+    await expect(writing.getByRole("alert")).toContainText("PDF 编译环境或中文字体尚不可用");
+  }
 });

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.orm import Session
 
-from researchos import events
+from researchos import events, notifications, task_dependencies
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.models import (
@@ -19,7 +19,7 @@ from researchos.models import (
     User,
     WorkspaceMember,
 )
-from researchos.schemas import TaskCreate, TaskOut, TaskPatch, TasksPage
+from researchos.schemas import TaskCreate, TaskOut, TaskPatch, TaskRefOut, TasksPage
 from researchos.security import ROLE_RANK, current_user, require_project
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["tasks"])
@@ -83,6 +83,7 @@ def _render(
 
     writable = project.status == "active" and ROLE_RANK[role] >= ROLE_RANK["member"]
     manager = ROLE_RANK[role] >= ROLE_RANK["admin"]
+    dependencies = task_dependencies.references(db, tasks)
     return [
         TaskOut(
             id=t.id,
@@ -106,6 +107,7 @@ def _render(
             version=t.version,
             editable=writable,
             deletable=writable and (t.created_by == user.id or manager),
+            dependencies=dependencies.get(t.id, []),
             created_at=t.created_at,
             updated_at=t.updated_at,
         )
@@ -221,6 +223,26 @@ def list_tasks(
     )
 
 
+@router.get("/tasks/dependency-options", response_model=list[TaskRefOut])
+def dependency_options(
+    project_id: uuid.UUID,
+    q: str = Query(default="", max_length=200),
+    exclude_id: uuid.UUID | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> list[TaskRefOut]:
+    require_project(db, user, project_id)
+    query = select(Task.id, Task.title, Task.status).where(Task.project_id == project_id)
+    if term := q.strip():
+        query = query.where(Task.title.icontains(term, autoescape=True))
+    if exclude_id is not None:
+        query = query.where(Task.id != exclude_id)
+    return [
+        TaskRefOut(id=task_id, title=title, status=status)
+        for task_id, title, status in db.execute(query.order_by(Task.title, Task.id).limit(20))
+    ]
+
+
 @router.post("/tasks", response_model=TaskOut, status_code=201)
 def create_task(
     project_id: uuid.UUID,
@@ -251,8 +273,13 @@ def create_task(
         created_by=user.id,
         version=1,
     )
+    if payload.dependency_ids:
+        task_dependencies.lock_graph(db, project.id)
     db.add(task)
     db.flush()
+    if payload.dependency_ids:
+        task_dependencies.replace(db, task, payload.dependency_ids)
+    notifications.task_assignment(db, task=task, actor_id=user.id)
     events.record(
         db,
         event_type="task.created",
@@ -277,6 +304,8 @@ def update_task(
     db: Session = Depends(get_db),
 ) -> TaskOut:
     project, role = _writable_project(db, user, project_id)
+    if payload.dependency_ids is not None:
+        task_dependencies.lock_graph(db, project_id)
     task = _load_task(db, project_id, task_id, lock=True)
     if task.version != payload.expected_version:
         raise ApiError(
@@ -325,6 +354,10 @@ def update_task(
         if getattr(task, name) != wanted[name]:
             setattr(task, name, wanted[name])
             changed.append(name)
+    if payload.dependency_ids is not None and task_dependencies.replace(
+        db, task, payload.dependency_ids
+    ):
+        changed.append("dependency_ids")
     if not changed:
         return _render(db, [task], user, project, role)[0]
 
@@ -333,6 +366,20 @@ def update_task(
     elif task.status != "done":
         task.completed_at = None
     task.version += 1
+    revoked: set[str] = set()
+    if {"due_date", "assignee_id"}.intersection(changed):
+        revoked.update(("task_deadline", "task_overdue"))
+    if "assignee_id" in changed:
+        revoked.add("task_assignment")
+    if task.status in ("done", "cancelled") and previous_status != task.status:
+        revoked.update(("task_assignment", "task_deadline", "task_overdue"))
+    if revoked:
+        # Older revisions may still be queued after a title-only edit, so cancel by trigger.
+        notifications.revoke_pending_events(
+            db, object_type="task", object_id=task.id, event_types=revoked
+        )
+    if "assignee_id" in changed:
+        notifications.task_assignment(db, task=task, actor_id=user.id)
     body = _event_payload(task) | {"changed": changed}
     if previous_status != task.status:
         body |= {"from": previous_status, "to": task.status}
@@ -359,6 +406,7 @@ def delete_task(
     db: Session = Depends(get_db),
 ) -> None:
     project, role = _writable_project(db, user, project_id)
+    task_dependencies.lock_graph(db, project_id)
     task = _load_task(db, project_id, task_id, lock=True)
     if task.created_by != user.id and ROLE_RANK[role] < ROLE_RANK["admin"]:
         raise ApiError(403, "forbidden", "only the creator or an admin can delete a task")
@@ -372,5 +420,6 @@ def delete_task(
         actor_id=user.id,
         payload=_event_payload(task),
     )
+    task_dependencies.update_dependents_for_removal(db, task)
     db.delete(task)
     db.commit()

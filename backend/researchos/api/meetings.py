@@ -1,17 +1,34 @@
 """Group meetings of a project (specs/010-p0-meetings.md)."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from researchos import events
+from researchos import events, notifications
+from researchos.calendar_export import CalendarEvent, render_calendar
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
-from researchos.models import Meeting, Project, User
-from researchos.schemas import MeetingCreate, MeetingOut, MeetingPatch, MeetingsPage
+from researchos.meeting_occurrences import (
+    RULE_FIELDS,
+    local_start,
+    meeting_zone,
+    reconcile_occurrences,
+    recurring_starts,
+    upcoming_occurrences,
+)
+from researchos.models import Meeting, MeetingOccurrence, Project, User
+from researchos.schemas import (
+    MeetingCancel,
+    MeetingCreate,
+    MeetingOccurrenceOut,
+    MeetingOccurrencePatch,
+    MeetingOut,
+    MeetingPatch,
+    MeetingsPage,
+)
 from researchos.security import ROLE_RANK, current_user, require_project
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["meetings"])
@@ -21,6 +38,7 @@ LIST_LIMIT = 200
 
 def _writable_project(db: Session, user: User, project_id: uuid.UUID) -> tuple[Project, str]:
     project, role = require_project(db, user, project_id, "member")
+    db.refresh(project, with_for_update=True)
     if project.status != "active":
         raise ApiError(409, "project_archived", "archived projects are read-only")
     return project, role
@@ -32,6 +50,19 @@ def _load(db: Session, project_id: uuid.UUID, meeting_id: uuid.UUID, lock: bool 
     if meeting is None:
         raise not_found("meeting")
     return meeting
+
+
+def _expected(meeting: Meeting, version: int) -> None:
+    if meeting.version != version:
+        raise ApiError(
+            409, "version_conflict", "the meeting changed since it was loaded",
+            {"current_version": meeting.version},
+        )
+
+
+def _active(meeting: Meeting) -> None:
+    if meeting.cancelled_at is not None:
+        raise ApiError(409, "meeting_cancelled", "the meeting has been cancelled")
 
 
 def _render(
@@ -47,22 +78,39 @@ def _render(
             ).all()
         )
     now = datetime.now(UTC)
+    upcoming = upcoming_occurrences(
+        db, [m.id for m in meetings if m.repeat_weeks is not None and m.cancelled_at is None], now,
+    )
     writable = project.status == "active" and ROLE_RANK[role] >= ROLE_RANK["member"]
     manager = ROLE_RANK[role] >= ROLE_RANK["admin"]
     return [
         MeetingOut(
             id=m.id,
             title=m.title,
-            starts_at=m.starts_at,
+            # Instants leave the API in UTC; display zones belong to the browser.
+            starts_at=m.starts_at.astimezone(UTC),
             location=m.location,
-            past=m.starts_at < now,
+            timezone=m.timezone,
+            repeat_weeks=m.repeat_weeks,
+            repeat_until=m.repeat_until,
+            duration_minutes=m.duration_minutes,
+            cancelled_at=m.cancelled_at.astimezone(UTC) if m.cancelled_at else None,
+            occurrences=[
+                MeetingOccurrenceOut(
+                    id=item.id, original_starts_at=item.original_starts_at.astimezone(UTC),
+                    starts_at=item.starts_at.astimezone(UTC),
+                    ends_at=(item.starts_at + timedelta(minutes=m.duration_minutes)).astimezone(UTC)
+                    if m.duration_minutes is not None else None,
+                ) for item in upcoming.get(m.id, [])
+            ],
+            past=not upcoming.get(m.id) if m.repeat_weeks is not None else m.starts_at < now,
             created_by=m.created_by,
             created_by_name=names.get(m.created_by, ""),
             version=m.version,
             editable=writable,
             deletable=writable and (m.created_by == user.id or manager),
-            created_at=m.created_at,
-            updated_at=m.updated_at,
+            created_at=m.created_at.astimezone(UTC),
+            updated_at=m.updated_at.astimezone(UTC),
         )
         for m in meetings
     ]
@@ -98,6 +146,66 @@ def list_meetings(
     return MeetingsPage(items=_render(db, rows, user, project, role), total=len(rows))
 
 
+@router.get("/meetings/calendar.ics")
+def export_calendar(
+    project_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Future meetings as RFC 5545 text (specs/meeting-calendar-export.md). Read-only."""
+    project, _ = require_project(db, user, project_id, "viewer")
+    now = datetime.now(UTC)
+    events: list[CalendarEvent] = []
+    singles = db.scalars(
+        select(Meeting).where(
+            Meeting.project_id == project.id,
+            Meeting.cancelled_at.is_(None),
+            Meeting.repeat_weeks.is_(None),
+            Meeting.starts_at >= now,
+        )
+    )
+    events.extend(
+        CalendarEvent(
+            uid=meeting.id,
+            title=meeting.title,
+            location=meeting.location,
+            starts_at=meeting.starts_at,
+            duration_minutes=meeting.duration_minutes,
+        )
+        for meeting in singles
+    )
+    rows = db.execute(
+        select(Meeting, MeetingOccurrence)
+        .join(MeetingOccurrence, MeetingOccurrence.meeting_id == Meeting.id)
+        .where(
+            Meeting.project_id == project.id,
+            Meeting.cancelled_at.is_(None),
+            Meeting.repeat_weeks.is_not(None),
+            MeetingOccurrence.state == "scheduled",
+            MeetingOccurrence.starts_at >= now,
+        )
+    ).all()
+    events.extend(
+        CalendarEvent(
+            uid=occurrence.id,
+            title=meeting.title,
+            location=meeting.location,
+            starts_at=occurrence.starts_at,
+            duration_minutes=meeting.duration_minutes,
+        )
+        for meeting, occurrence in rows
+    )
+    return Response(
+        content=render_calendar(events, now).encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": 'attachment; filename="meetings.ics"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.post("/meetings", response_model=MeetingOut, status_code=201)
 def create_meeting(
     project_id: uuid.UUID,
@@ -106,17 +214,26 @@ def create_meeting(
     db: Session = Depends(get_db),
 ) -> MeetingOut:
     project, role = _writable_project(db, user, project_id)
+    zone = meeting_zone(payload.timezone)
+    starts = local_start(payload.starts_local, zone) if payload.starts_local else payload.starts_at
+    assert starts is not None  # MeetingCreate requires one of the two timestamp forms.
+    slots = recurring_starts(starts, zone, payload.repeat_weeks, payload.repeat_until)
     meeting = Meeting(
         workspace_id=project.workspace_id,
         project_id=project.id,
         title=payload.title,
-        starts_at=payload.starts_at,
+        starts_at=starts,
         location=payload.location,
+        timezone=payload.timezone,
+        repeat_weeks=payload.repeat_weeks,
+        repeat_until=payload.repeat_until,
+        duration_minutes=payload.duration_minutes,
         created_by=user.id,
         version=1,
     )
     db.add(meeting)
     db.flush()
+    reconcile_occurrences(db, meeting, slots, datetime.now(UTC), initial=True)
     _event(db, "created", project, meeting, user)
     db.commit()
     db.refresh(meeting)
@@ -133,25 +250,114 @@ def update_meeting(
 ) -> MeetingOut:
     project, role = _writable_project(db, user, project_id)
     meeting = _load(db, project_id, meeting_id, lock=True)
-    if meeting.version != payload.expected_version:
-        raise ApiError(
-            409,
-            "version_conflict",
-            "the meeting changed since it was loaded",
-            {"current_version": meeting.version},
-        )
+    _expected(meeting, payload.expected_version)
+    _active(meeting)
     sent = payload.model_fields_set
+    timezone = payload.timezone if "timezone" in sent else meeting.timezone
+    zone = meeting_zone(timezone)
+    values = payload.model_dump(include={
+        "title", "starts_at", "location", "timezone", "repeat_weeks", "repeat_until",
+        "duration_minutes",
+    }, exclude_unset=True)
+    if payload.starts_local is not None:
+        values["starts_at"] = local_start(payload.starts_local, zone)
     changed = []
-    for name in ("title", "starts_at", "location"):
-        if name in sent and getattr(meeting, name) != getattr(payload, name):
-            setattr(meeting, name, getattr(payload, name))
+    for name, value in values.items():
+        if getattr(meeting, name) != value:
+            setattr(meeting, name, value)
             changed.append(name)
     if not changed:
         return _render(db, [meeting], user, project, role)[0]
+    if RULE_FIELDS.intersection(changed):
+        slots = recurring_starts(
+            meeting.starts_at, zone, meeting.repeat_weeks, meeting.repeat_until,
+        )
+        reconcile_occurrences(db, meeting, slots, datetime.now(UTC))
+        # A moved series invalidates reminders queued for the old schedule.
+        notifications.revoke_pending_events(
+            db,
+            object_type="meeting",
+            object_id=meeting.id,
+            event_types=("meeting_reminder",),
+        )
     meeting.version += 1
     _event(db, "updated", project, meeting, user, {"changed": changed})
     db.commit()
     db.refresh(meeting)
+    return _render(db, [meeting], user, project, role)[0]
+
+
+@router.post("/meetings/{meeting_id}/cancel", response_model=MeetingOut)
+def cancel_meeting(
+    project_id: uuid.UUID,
+    meeting_id: uuid.UUID,
+    payload: MeetingCancel,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> MeetingOut:
+    project, role = _writable_project(db, user, project_id)
+    meeting = _load(db, project_id, meeting_id, lock=True)
+    _expected(meeting, payload.expected_version)
+    if meeting.cancelled_at is None:
+        notifications.revoke_all_pending(
+            db, object_type="meeting", object_id=meeting.id
+        )
+        meeting.cancelled_at = datetime.now(UTC)
+        meeting.version += 1
+        _event(db, "cancelled", project, meeting, user)
+        db.commit()
+    return _render(db, [meeting], user, project, role)[0]
+
+
+@router.patch("/meetings/{meeting_id}/occurrences/{occurrence_id}", response_model=MeetingOut)
+def change_occurrence(
+    project_id: uuid.UUID,
+    meeting_id: uuid.UUID,
+    occurrence_id: uuid.UUID,
+    payload: MeetingOccurrencePatch,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> MeetingOut:
+    project, role = _writable_project(db, user, project_id)
+    meeting = _load(db, project_id, meeting_id, lock=True)
+    _expected(meeting, payload.expected_version)
+    _active(meeting)
+    occurrence = db.scalar(select(MeetingOccurrence).where(
+        MeetingOccurrence.id == occurrence_id, MeetingOccurrence.meeting_id == meeting.id,
+    ))
+    if occurrence is None:
+        raise not_found("meeting occurrence")
+    now = datetime.now(UTC)
+    if (
+        meeting.repeat_weeks is None
+        or occurrence.state != "scheduled"
+        or occurrence.starts_at < now
+    ):
+        raise ApiError(
+            409, "meeting_occurrence_inactive", "only upcoming occurrences can be changed",
+        )
+    if payload.action == "cancel":
+        occurrence.state = "cancelled"
+    else:
+        assert payload.starts_local is not None  # MeetingOccurrencePatch validates the move.
+        starts = local_start(payload.starts_local, meeting_zone(meeting.timezone))
+        if starts <= now:
+            raise ApiError(422, "meeting_invalid_time", "move the occurrence to a future time")
+        if starts == occurrence.starts_at:
+            return _render(db, [meeting], user, project, role)[0]
+        conflict = db.scalar(select(MeetingOccurrence.id).where(
+            MeetingOccurrence.meeting_id == meeting.id, MeetingOccurrence.state == "scheduled",
+            MeetingOccurrence.starts_at == starts,
+        ))
+        if conflict is not None:
+            raise ApiError(
+                409, "meeting_occurrence_collision", "another occurrence already uses that time",
+            )
+        occurrence.starts_at = starts
+    notifications.revoke_all_pending(db, object_type="meeting", object_id=meeting.id)
+    meeting.version += 1
+    _event(db, "updated", project, meeting, user, {"changed": [f"occurrence_{payload.action}"]})
+    db.commit()
     return _render(db, [meeting], user, project, role)[0]
 
 
@@ -166,6 +372,7 @@ def delete_meeting(
     meeting = _load(db, project_id, meeting_id, lock=True)
     if meeting.created_by != user.id and ROLE_RANK[role] < ROLE_RANK["admin"]:
         raise ApiError(403, "forbidden", "only the creator or an admin can delete a meeting")
+    notifications.revoke_all_pending(db, object_type="meeting", object_id=meeting.id)
     _event(db, "deleted", project, meeting, user)
     db.delete(meeting)
     db.commit()

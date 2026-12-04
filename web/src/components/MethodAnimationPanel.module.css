@@ -1,0 +1,115 @@
+.flow {
+  height: 360px;
+  overflow: hidden;
+  border: 1px solid #2b3d4e;
+  border-radius: 12px;
+  background: #101a24;
+}
+
+.node {
+  padding: 8px 10px;
+  border: 1px solid #35506a;
+  border-radius: 10px;
+  background: #16222e;
+  color: #dbe7f1;
+  font-size: 12px;
+  box-shadow: none;
+}
+
+.nodeBody {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.nodeBody strong {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nodeBody span {
+  color: #9fb3c5;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.node_input {
+  border-color: #4f7f9c;
+}
+
+.node_output {
+  border-color: #7aa37a;
+}
+
+.node_block,
+.node_conv {
+  border-color: #b58b53;
+}
+
+.node_stack {
+  border-color: #8c6bb1;
+  border-style: dashed;
+}
+
+.node_dense,
+.node_loop {
+  border-color: #62c9cf;
+}
+
+.active {
+  border-color: #62c9cf !important;
+  box-shadow: 0 0 0 2px rgba(98, 201, 207, 0.38);
+}
+
+.activeEdge {
+  stroke: #62c9cf;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepText {
+  padding: 10px 12px;
+  border: 1px solid #2b3d4e;
+  border-radius: 10px;
+  background: #121d27;
+}
+
+.barsWrap svg {
+  width: 100%;
+  height: 190px;
+  border: 1px solid #2b3d4e;
+  border-radius: 12px;
+  background: #101a24;
+}
+
+.bar {
+  fill: #2f4a60;
+  transition: fill 0.2s ease;
+}
+
+.barActive {
+  fill: #62c9cf;
+  transition: fill 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar,
+  .barActive {
+    transition: none;
+  }
+
+  .flow * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "https://openalex.org/W1001",
+  "doi": "https://doi.org/10.1234/example.citation.root",
+  "title": "Synthetic root study",
+  "publication_year": 2017,
+  "locations": [{"doi": "https://doi.org/10.48550/arXiv.1706.03762"}],
+  "referenced_works_count": 2,
+  "referenced_works": [
+    "https://openalex.org/W1002",
+    "https://openalex.org/W1003",
+    "W1002",
+    "https://openalex.org/W1001",
+    "https://provider.invalid/W9999"
+  ]
+}

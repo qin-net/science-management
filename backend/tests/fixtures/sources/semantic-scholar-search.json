@@ -1,0 +1,30 @@
+{
+  "total": 3,
+  "offset": 0,
+  "next": 2,
+  "data": [
+    {
+      "paperId": "aabbcc00112233445566778899aabbccddeeff00",
+      "title": "Synthetic Semantic Scholar lead",
+      "authors": [{"name": "Dana Chen"}, {"name": "Marta Silva"}],
+      "year": 2018,
+      "venue": "Synthetic proceedings",
+      "externalIds": {"DOI": "https://doi.org/10.1038/NATURE14539"},
+      "citationCount": 19
+    },
+    {
+      "paperId": "bbccdd00112233445566778899aabbccddeeff00",
+      "title": "Synthetic Semantic Scholar preprint",
+      "authors": [],
+      "year": 2020,
+      "venue": null,
+      "externalIds": {"ArXiv": "1706.03762v3"},
+      "citationCount": 0
+    },
+    {
+      "paperId": "../../not-a-paper",
+      "title": "Ignored malformed record",
+      "url": "https://example.invalid/not-a-paper"
+    }
+  ]
+}

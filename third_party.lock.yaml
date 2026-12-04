@@ -38,12 +38,20 @@ docling:
     - Docling environment setup is not scripted
 
 paper-qa:
-  status: candidate
-  version: "2026.8.12"            # PyPI, released 2026-08-12
-  license: Apache-2.0             # LICENSE file on main
+  status: optional-cited-answer
+  version: "2026.8.12"
+  license: Apache-2.0
   requires_python: ">=3.11"
-  verified: []
-  not_verified: [install, answer quality, citation mapping to page and block ids, cost]
+  wheel_sha256: 4cdf007207dea58edf1c1f3507ca33e1e7737fd8d7a17cb1736a8a089463918c
+  packages:
+    fhlmi: "1.11.0"
+    litellm: "1.84.1"
+  verified:
+    - official wheels and locked installation
+    - offline SDK citation input and configured gateway
+    - synthetic late-page retrieval, selected follow-up, no evidence and per-call ledger
+  not_verified: [broad answer quality benchmark, peak load, agentic metadata workflows]
+  evidence: specs/045-p0-paperqa-adapter.md
 
 paperagent:
   repo: songhahaha66/PaperAgent
@@ -76,3 +84,41 @@ literature-semantic-ranking:
   verified:
     - Ubuntu CPU with AVX2, bilingual ranking fixtures, fallback and Chromium
   evidence: specs/040-p0-literature-ranking.md
+
+paper-object-storage:
+  status: optional-production-storage
+  packages:
+    boto3: {version: "1.44.16", license: Apache-2.0}
+    botocore: {version: "1.44.17", license: Apache-2.0}
+  acceptance_gateway:
+    upstream: https://github.com/versity/versitygw
+    tag: v1.11.0
+    license: Apache-2.0
+    linux_amd64_deb_sha256: 93210fa3fb055ef27a9d5910cba97d6eb8b5a409bbe59fb824ecc4a55242e9d3
+  evidence: specs/041-p0-s3-paper-storage.md
+
+citation-bibliography:
+  status: local-renderer
+  pandoc:
+    version: "3.14"
+    source: https://github.com/jgm/pandoc/releases/tag/3.14
+    linux_amd64_sha256: c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8
+    license: GPL-2.0-or-later
+  csl-styles:
+    source: https://github.com/citation-style-language/styles
+    revision: 559d809f5a65e77c8339c221a2b4d2782f9606f6
+    license: CC-BY-SA-3.0
+    sha256:
+      apa.csl: 41b4f3c9c61b58b7428ab21d653891995db7b4648d2f0a906eabcb8b2742e7ae
+      china-national-standard-gb-t-7714-2015-numeric.csl: 6cc69a7c401ed4b6b83c5457ef42259079406de9a177d3c5f32605ef67f2a8a0
+      china-national-standard-gb-t-7714-2025-numeric.csl: 303921f484c3375a0c5c6f982c321f1b76176ec732a0525c90db3c10255f172d
+  zotero-translation-server:
+    status: acceptance-only
+    version: "2.0.5"
+    source: https://github.com/zotero/translation-server
+    revision: 35d54072bf14a5be674640696a20e4e4095b590a
+    translators_revision: 474691f560cf8823de8265f2461c86776e8af0d8
+    node: "24.15.0"
+    license: AGPL-3.0-only
+  verified: [APA 7, GB/T 7714-2015, GB/T 7714-2025, real BibTeX and RIS import with Zotero]
+  evidence: specs/006-p0-citation-export.md

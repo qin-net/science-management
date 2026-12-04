@@ -1,0 +1,39 @@
+.bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.barRow {
+  display: grid;
+  grid-template-columns: minmax(90px, 150px) 1fr minmax(110px, auto);
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.barLabel {
+  overflow-wrap: anywhere;
+}
+
+.track {
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--cyan);
+}
+
+.barValue {
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}

@@ -1,4 +1,4 @@
-"""Local file storage. Keys are derived from IDs only, never from user-supplied filenames.
+"""Private file storage. Keys are derived from IDs only, never from user-supplied filenames.
 Each version owns its key, so concurrent uploads or deletes of equal bytes cannot collide."""
 
 import hashlib
@@ -7,11 +7,24 @@ import re
 import shutil
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
+from fastapi import Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
+
+from researchos import storage_s3
 from researchos.config import get_settings
 from researchos.errors import ApiError
 
 PDF_MAGIC = b"%PDF-"
+CHUNK_SIZE = 256 * 1024
+_SINGLE_RANGE = re.compile(r"bytes=(\d{0,20})-(\d{0,20})", re.ASCII)
+
+
+def uses_s3() -> bool:
+    return get_settings().storage_backend == "s3"
 
 
 def _root() -> Path:
@@ -32,7 +45,7 @@ def clean_filename(raw: str | None) -> str:
 
 
 def resolve(key: str) -> Path:
-    root = _root()
+    root = get_settings().storage_dir.resolve()
     path = (root / key).resolve()
     if root not in path.parents:
         raise ApiError(400, "invalid_storage_key", "storage key escapes the data directory")
@@ -80,6 +93,9 @@ class IncomingFile:
         return self._digest.hexdigest()
 
     def commit(self, key: str) -> None:
+        if uses_s3():
+            put_file(key, self.path)
+            return
         dest = resolve(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
         os.replace(self.path, dest)
@@ -98,7 +114,10 @@ def open_pdf(key: str) -> Path:
 
 
 def delete(key: str) -> None:
-    resolve(key).unlink(missing_ok=True)
+    if uses_s3():
+        storage_s3.call("delete_object", Key=key)
+    else:
+        resolve(key).unlink(missing_ok=True)
 
 
 def version_dir(version_key: str) -> str:
@@ -111,6 +130,10 @@ def figure_dir(version_key: str, job_id: uuid.UUID) -> str:
 
 
 def put_file(key: str, source: Path) -> None:
+    if uses_s3():
+        with source.open("rb") as body:
+            storage_s3.call("put_object", Key=key, Body=body, ContentLength=source.stat().st_size)
+        return
     dest = resolve(key)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, dest)
@@ -123,8 +146,11 @@ def open_file(key: str) -> Path:
     return path
 
 
-def delete_tree(key: str) -> None:
+def delete_tree(key: str) -> bool:
+    if uses_s3():
+        return storage_s3.remove_prefix(f"{key}/")
     shutil.rmtree(resolve(key), ignore_errors=True)
+    return True
 
 
 def storage_writable() -> bool:
@@ -133,6 +159,122 @@ def storage_writable() -> bool:
         probe = root / f".write-probe-{uuid.uuid4()}"
         probe.write_text("ok")
         probe.unlink()
+        if uses_s3():
+            key = f"health/{uuid.uuid4()}"
+            storage_s3.call("put_object", Key=key, Body=b"ok")
+            delete(key)
         return True
-    except OSError:
+    except (OSError, ApiError):
         return False
+
+
+def materialize_pdf(key: str, target: Path, size: int, sha256: str) -> Path:
+    """Use the local file directly or copy, bound and verify an S3 object in job scratch space."""
+    if not uses_s3():
+        return open_pdf(key)
+    result = storage_s3.call("get_object", Key=key)
+    from botocore.exceptions import BotoCoreError
+
+    body = result["Body"]
+    digest = hashlib.sha256()
+    written = 0
+    try:
+        if result["ContentLength"] != size:
+            raise ApiError(503, "storage_unavailable", "stored PDF length changed")
+        with target.open("wb") as out:
+            while chunk := body.read(CHUNK_SIZE):
+                written += len(chunk)
+                if written > size:
+                    raise ApiError(503, "storage_unavailable", "stored PDF length changed")
+                digest.update(chunk)
+                out.write(chunk)
+        if written != size or digest.hexdigest() != sha256:
+            raise ApiError(503, "storage_unavailable", "stored PDF failed integrity checks")
+    except BotoCoreError as exc:
+        raise ApiError(503, "storage_unavailable", "object read interrupted") from exc
+    finally:
+        body.close()
+    return target
+
+
+def _normalize_range(value: str, size: int) -> str | None:
+    match = _SINGLE_RANGE.fullmatch(value)
+    if not match or not any(match.groups()):
+        return None
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        end = min(int(last), size - 1) if last else size - 1
+    else:
+        start = max(size - int(last), 0)
+        end = size - 1
+    if start > end:
+        raise ValueError("Range outside object")
+    return f"bytes={start}-{end}"
+
+
+def respond(
+    key: str,
+    media_type: str,
+    headers: dict[str, str],
+    *,
+    request: Request | None = None,
+    size: int = 0,
+    digest: str | None = None,
+    filename: str | None = None,
+) -> Response:
+    if not uses_s3():
+        return FileResponse(
+            open_file(key),
+            media_type=media_type,
+            filename=filename,
+            content_disposition_type="inline",
+            headers=headers,
+        )
+    response_headers = dict(headers)
+    args = {"Key": key}
+    if filename:
+        encoded = quote(filename, safe="")
+        disposition = (
+            f"filename*=utf-8''{encoded}" if encoded != filename else f'filename="{filename}"'
+        )
+        response_headers["Content-Disposition"] = f"inline; {disposition}"
+    if request is not None and digest:
+        etag = f'"{digest}"'
+        response_headers.update({"ETag": etag, "Accept-Ranges": "bytes"})
+        if (value := request.headers.get("range")) and request.headers.get(
+            "if-range", etag
+        ) == etag:
+            try:
+                requested = _normalize_range(value, size)
+            except ValueError:
+                return Response(
+                    status_code=416,
+                    headers={
+                        **response_headers,
+                        "Content-Range": f"bytes */{size}",
+                    },
+                )
+            if requested:
+                args["Range"] = requested
+    result = storage_s3.call("get_object", **args)
+    body = result["Body"]
+    response_headers["Content-Length"] = str(result["ContentLength"])
+    partial = result.get("ContentRange")
+    if partial:
+        response_headers["Content-Range"] = partial
+
+    async def chunks():
+        try:
+            while chunk := await run_in_threadpool(body.read, CHUNK_SIZE):
+                yield chunk
+        finally:
+            body.close()
+
+    return StreamingResponse(
+        chunks(),
+        headers=response_headers,
+        media_type=media_type,
+        status_code=206 if partial else 200,
+        background=BackgroundTask(body.close),
+    )

@@ -41,3 +41,7 @@ def configure_logging(level: str) -> None:
     root.handlers[:] = [handler]
     root.setLevel(level.upper())
     logging.getLogger("uvicorn.access").disabled = True
+    # httpx logs the full request URL at INFO. IEEE Xplore requires its API key in the query
+    # string, so that line would leak a credential. Source states already report outcomes.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)

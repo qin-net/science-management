@@ -1,19 +1,20 @@
 """PDF import, versions, located blocks and parse-job control."""
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, Response
-from sqlalchemy import delete, func, select, update
+from fastapi.responses import Response
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
-from researchos import citations, events, storage
+from researchos import bibliography, citations, events, reading, storage
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -27,10 +28,13 @@ from researchos.models import (
     Paper,
     PaperBlock,
     PaperVersion,
+    Project,
+    StorageCleanup,
     Task,
     User,
     WorkerHeartbeat,
 )
+from researchos.parsers.registry import docling_status
 from researchos.schemas import (
     BlockOut,
     BlocksPage,
@@ -39,14 +43,29 @@ from researchos.schemas import (
     JobOut,
     PaperOut,
     PaperPatch,
+    PaperStructure,
+    PaperStructureItem,
     PapersPage,
+    SelectionGeometry,
+    SelectionGeometryItem,
     VersionOut,
+    VersionReadingPatch,
+    VersionReadingState,
 )
-from researchos.security import current_user, require_project, require_writable_project
+from researchos.security import (
+    current_user,
+    require_capability_project,
+    require_project,
+    require_run_project,
+    require_writable_project,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["papers"])
 
 STATUSES = "^(queued|running|succeeded|failed|cancelled)$"
+STRUCTURE_LIMIT = 300
 
 
 def _latest_job(db: Session, version_id: uuid.UUID | None) -> Job | None:
@@ -196,7 +215,10 @@ def _commit_version(db: Session, version: PaperVersion) -> None:
         db.commit()
     except BaseException:
         db.rollback()
-        storage.delete(key)
+        try:
+            storage.delete(key)
+        except ApiError as error:
+            logger.warning("rolled back PDF cleanup failed (%s)", error.code)
         raise
 
 
@@ -336,7 +358,7 @@ EXPORT_LIMIT = 500
 @router.get("/papers/export")
 def export_papers(
     project_id: uuid.UUID,
-    format: Literal["bibtex", "ris"],
+    format: Literal["bibtex", "ris", "apa", "gbt7714-2015", "gbt7714-2025"],
     paper_id: list[uuid.UUID] | None = Query(default=None),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -359,15 +381,18 @@ def export_papers(
     titled = [paper for paper in papers if paper.title and paper.title.strip()]
     if not titled:
         raise ApiError(422, "nothing_to_export", "no paper with a title to export")
-    text = citations.bibtex(titled) if format == "bibtex" else citations.ris(titled)
-    media, extension = (
-        (citations.BIBTEX_TYPE, "bib") if format == "bibtex" else (citations.RIS_TYPE, "ris")
-    )
+    if format == "bibtex":
+        text, media, filename = citations.bibtex(titled), citations.BIBTEX_TYPE, "references.bib"
+    elif format == "ris":
+        text, media, filename = citations.ris(titled), citations.RIS_TYPE, "references.ris"
+    else:
+        text = bibliography.format_bibliography(titled, format)
+        media, filename = "text/plain; charset=utf-8", f"references-{format}.txt"
     return Response(
         content=text.encode("utf-8"),
         media_type=media,
         headers={
-            "Content-Disposition": f'attachment; filename="references.{extension}"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Content-Type-Options": "nosniff",
             "X-Export-Count": str(len(titled)),
             "X-Export-Skipped": str(len(papers) - len(titled)),
@@ -537,10 +562,14 @@ def delete_paper(
         },
     )
     db.delete(paper)
+    object_storage = storage.uses_s3()
+    if object_storage:
+        db.add_all(StorageCleanup(key=key) for key in keys)
     db.commit()
-    for key in keys:
-        storage.delete(key)
-        storage.delete_tree(storage.version_dir(key))
+    if not object_storage:
+        for key in keys:
+            storage.delete(key)
+            storage.delete_tree(storage.version_dir(key))
 
 
 @router.get("/papers/{paper_id}/versions", response_model=list[VersionOut])
@@ -563,19 +592,22 @@ def list_versions(
 
 @router.get("/papers/{paper_id}/versions/{version_id}/file")
 def get_file(
+    request: Request,
     project_id: uuid.UUID,
     paper_id: uuid.UUID,
     version_id: uuid.UUID,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     require_project(db, user, project_id)
     version = _load_version(db, project_id, paper_id, version_id)
-    return FileResponse(
-        storage.open_pdf(version.storage_key),
-        media_type="application/pdf",
+    return storage.respond(
+        version.storage_key,
+        "application/pdf",
+        request=request,
+        size=version.size_bytes,
+        digest=version.sha256,
         filename=version.original_filename,
-        content_disposition_type="inline",
         headers={
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox",
@@ -609,14 +641,14 @@ def get_figure_image(
     figure_id: uuid.UUID,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     require_project(db, user, project_id)
     version = _load_version(db, project_id, paper_id, version_id)
     for item in version.figures or []:
         if item["id"] == str(figure_id) and item["file"]:
-            return FileResponse(
-                storage.open_file(item["file"]),
-                media_type="image/png",
+            return storage.respond(
+                item["file"],
+                "image/png",
                 headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
             )
     raise not_found("figure image")
@@ -651,6 +683,145 @@ def get_blocks(
     )
 
 
+@router.get(
+    "/papers/{paper_id}/versions/{version_id}/reading", response_model=VersionReadingState
+)
+def get_version_reading(
+    response: Response,
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> VersionReadingState:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return reading.get_state(db, version, user.id)
+
+
+@router.put(
+    "/papers/{paper_id}/versions/{version_id}/reading", response_model=VersionReadingState
+)
+def update_version_reading(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    payload: VersionReadingPatch,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> VersionReadingState:
+    require_project(db, user, project_id)
+    project = db.get_one(
+        Project, project_id, with_for_update={"read": True}, populate_existing=True
+    )
+    paper = _load_paper(db, project_id, paper_id, lock=True)
+    version = _load_version(db, project_id, paper_id, version_id)
+    # Authorization may have changed while this request waited for the paper lock.
+    require_project(db, user, project_id)
+    if project.status != "active":
+        raise ApiError(409, "project_archived", "archived projects are read-only")
+    if paper.current_version_id != version.id:
+        raise ApiError(409, "reading_version_changed", "only the current PDF can be marked read")
+    state = reading.set_state(db, version, user.id, payload.read)
+    db.commit()
+    return state
+
+
+@router.get("/papers/{paper_id}/versions/{version_id}/structure", response_model=PaperStructure)
+def get_structure(
+    response: Response,
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> PaperStructure:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    job_id = version.current_parse_job_id
+    job = db.get(Job, job_id) if job_id is not None else None
+    parser = (job.result.get("parser") or job.parser) if job else None
+    result = PaperStructure(
+        version_id=version.id,
+        parse_job_id=job_id,
+        parser=parser,
+        docling_available=docling_status() == "available",
+        items=[],
+    )
+    if parser != "docling":
+        return result
+
+    # Tables may contain large Markdown blocks. Return only their locator, never the table text.
+    title = case((PaperBlock.kind == "section_header", func.left(PaperBlock.text, 240)))
+    rows = db.execute(
+        select(
+            PaperBlock.id, PaperBlock.seq, PaperBlock.kind, title, PaperBlock.page_no, PaperBlock.bbox
+        )
+        .where(
+            PaperBlock.paper_version_id == version.id,
+            PaperBlock.parse_job_id == job_id,
+            PaperBlock.kind.in_(("section_header", "table")),
+            (PaperBlock.kind == "table") | (func.trim(PaperBlock.text) != ""),
+        )
+        .order_by(PaperBlock.seq)
+        .limit(STRUCTURE_LIMIT + 1)
+    ).all()
+    result.truncated = len(rows) > STRUCTURE_LIMIT
+    for item_id, seq, kind, label, page_no, bbox in rows[:STRUCTURE_LIMIT]:
+        # Existing parses may carry a zero-area box after clipping. Keep a reliable page link.
+        if bbox is not None and (
+            len(bbox) != 4 or not (0 <= bbox[0] < bbox[2] <= 1 and 0 <= bbox[1] < bbox[3] <= 1)
+        ):
+            bbox = None
+        result.items.append(
+            PaperStructureItem(
+                id=item_id,
+                seq=seq,
+                kind="table" if kind == "table" else "section_header",
+                title=label,
+                page_no=page_no,
+                bbox=bbox,
+            )
+        )
+    return result
+
+
+@router.get(
+    "/papers/{paper_id}/versions/{version_id}/selection-geometry",
+    response_model=SelectionGeometry,
+)
+def selection_geometry(
+    project_id: uuid.UUID,
+    paper_id: uuid.UUID,
+    version_id: uuid.UUID,
+    page: int = Query(ge=1),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> SelectionGeometry:
+    require_project(db, user, project_id)
+    version = _load_version(db, project_id, paper_id, version_id)
+    job_id = version.current_parse_job_id
+    items = []
+    if job_id is not None:
+        rows = db.execute(
+            select(PaperBlock.id, PaperBlock.char_boxes)
+            .where(
+                PaperBlock.parse_job_id == job_id,
+                PaperBlock.page_no == page,
+                PaperBlock.char_boxes.is_not(None),
+            )
+            .order_by(PaperBlock.seq)
+        )
+        items = [
+            SelectionGeometryItem(block_id=block_id, boxes=boxes)
+            for block_id, boxes in rows
+            if boxes is not None
+        ]
+    return SelectionGeometry(version_id=version.id, parse_job_id=job_id, page_no=page, items=items)
+
+
 @router.post(
     "/papers/{paper_id}/versions/{version_id}/parse", status_code=202, response_model=JobOut
 )
@@ -662,7 +833,7 @@ def reparse(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> Job:
-    require_writable_project(db, user, project_id)
+    require_run_project(db, user, project_id)
     _load_paper(db, project_id, paper_id, lock=True)
     version = _load_version(db, project_id, paper_id, version_id)
     job = enqueue_parse(db, version, user, parser)
@@ -681,7 +852,7 @@ def cancel_job(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> Job:
-    require_project(db, user, project_id, "member")
+    require_capability_project(db, user, project_id, "run")
     job = db.scalar(
         select(Job).where(Job.id == job_id, Job.project_id == project_id).with_for_update()
     )

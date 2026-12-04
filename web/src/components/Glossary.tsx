@@ -157,7 +157,7 @@ export function Glossary({ projectId, canWrite }: { projectId: string; canWrite:
   const items = page.data?.items ?? [];
 
   return (
-    <section className="panel" data-testid="glossary-panel">
+    <section className="panel" id="glossary" data-testid="glossary-panel">
       <h2>翻译术语表</h2>
       <p className="muted small">
         翻译时，原文里出现的术语按这里的译法翻译（不区分大小写）。改动后，用到它的译文会标为过时，在阅读页重新翻译即可。

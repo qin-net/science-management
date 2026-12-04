@@ -17,10 +17,10 @@ from researchos.errors import ApiError
 from researchos.models import OPEN_TASK_STATUSES, Project, Task, User
 from researchos.schemas import (
     AskUsageOut,
-    DraftTaskRefOut,
     TaskDraftOut,
     TaskDraftRequest,
     TaskDraftsOut,
+    TaskRefOut,
 )
 from researchos.security import current_user
 
@@ -165,12 +165,12 @@ def _present(
 
         evidence, unknown = evidence_for(raw.block_numbers, sources)
         dropped_refs += unknown
-        after_tasks: list[DraftTaskRefOut] = []
+        after_tasks: list[TaskRefOut] = []
         for number in dict.fromkeys(raw.after_tasks):
             if 1 <= number <= len(tasks):
                 task = tasks[number - 1]
                 after_tasks.append(
-                    DraftTaskRefOut(id=task.id, title=task.title, status=task.status)
+                    TaskRefOut(id=task.id, title=task.title, status=task.status)
                 )
             else:
                 dropped_refs += 1

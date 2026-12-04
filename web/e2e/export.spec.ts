@@ -1,6 +1,5 @@
 // Citation export (specs/006, X1-X3), driven through the real UI.
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { expect, type Browser, type Page, test } from "@playwright/test";
@@ -55,10 +54,11 @@ async function downloaded(page: Page, button: string) {
   const pending = page.waitForEvent("download");
   await page.getByTestId(button).click();
   const download = await pending;
-  return {
-    name: download.suggestedFilename(),
-    text: readFileSync((await download.path())!, "utf8"),
-  };
+  const stream = await download.createReadStream();
+  stream.setEncoding("utf8");
+  let text = "";
+  for await (const chunk of stream) text += chunk;
+  return { name: download.suggestedFilename(), text };
 }
 
 test("X1: BibTeX and RIS download with the paper's real metadata", async ({ page }) => {
@@ -78,8 +78,8 @@ test("X1: BibTeX and RIS download with the paper's real metadata", async ({ page
   expect(ris.name).toBe("references.ris");
   expect(ris.text).toContain("TY  - GEN");
   expect(ris.text).toContain("T1  - Graph Methods for Labs");
-  expect(ris.text).toContain("AU  - Ada Lovelace");
-  expect(ris.text).toContain("AU  - Alan Turing");
+  expect(ris.text).toContain("AU  - Lovelace, Ada");
+  expect(ris.text).toContain("AU  - Turing, Alan");
   expect(ris.text).toContain("PY  - 2021");
   expect(ris.text).toContain("ER  - ");
 });
@@ -158,4 +158,27 @@ test("Z5: editing the stored key in the reader changes the downloaded BibTeX", a
   await expect(page.getByLabel("BibTeX 引用键")).toHaveValue("Lab-2026_A");
   await page.goto(projectUrl);
   expect((await downloaded(page, "export-bibtex")).text).toContain("@misc{Lab-2026_A,");
+});
+
+test("C3: formatted references download in APA and both GB/T 7714 editions", async ({ page }) => {
+  test.skip(!process.env.E2E_PANDOC, "Install Pandoc or set PANDOC_BINARY for CSL export");
+  await signUp(page);
+  const projectUrl = await createProject(page);
+  await uploadSample(page);
+  await describe(page, projectUrl, "图论研究", "Ada Lovelace, 王小明");
+
+  const styles = page.getByLabel("参考文献样式");
+  const apa = await downloaded(page, "export-bibliography");
+  expect(apa.name).toBe("references-apa.txt");
+  expect(apa.text).toContain("Lovelace, A., & 王小明. (2021). 图论研究.");
+
+  for (const edition of ["2025", "2015"]) {
+    await styles.selectOption(`gbt7714-${edition}`);
+    const item = await downloaded(page, "export-bibliography");
+    expect(item.name).toBe(`references-gbt7714-${edition}.txt`);
+    expect(item.text).toMatch(/^\[1\] /);
+    expect(item.text).toContain("图论研究");
+    expect(item.text).toContain("王小明");
+    expect(item.text).toContain("2021");
+  }
 });

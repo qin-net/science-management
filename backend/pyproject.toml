@@ -9,6 +9,7 @@ dependencies = [
     "email-validator>=2.3.0",
     "fastapi>=0.115",
     "httpx>=0.28.1",
+    "pgvector==0.4.2",
     "pillow>=11.0.0",
     "psycopg[binary]>=3.3.6",
     "pydantic-settings>=2.16.2",
@@ -18,10 +19,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+optuna = ["optuna>=3.6"]
+paperqa = ["paper-qa==2026.8.12"]
 semantic = [
     "numpy>=2.5.5",
     "onnxruntime>=1.32.0",
     "tokenizers>=0.23.3",
+]
+s3 = [
+    "boto3==1.44.16",
 ]
 
 [dependency-groups]
