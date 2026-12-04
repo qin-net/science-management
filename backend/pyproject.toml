@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-oidc = ["authlib>=1.3"]
+oidc = ["authlib>=1.3,<1.9"]
 # `dev` mirrors the dependency group so `uv sync --extra dev --extra langgraph` works on
 # every uv version; the group remains the canonical way to install test tooling.
 dev = [
