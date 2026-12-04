@@ -68,37 +68,53 @@ class FakeEmailAdapter:
             self.delivered.append(row.dedupe_key)
 
 
+def send_email(settings: Settings, recipient: str, subject: str, body: str) -> bool:
+    """Send one plain-text message through the configured SMTP server.
+
+    Returns False when SMTP is not configured; the caller then simply does not send anything.
+    Raises ``DeliveryError`` when a configured server rejects the message. This is the same
+    transport used by the notification outbox, so there is one SMTP seam in the product.
+    """
+    host = settings.smtp_host.strip()
+    if not host:
+        return False
+    sender = settings.smtp_from.strip() or settings.smtp_username
+    message = EmailMessage()
+    message["To"] = recipient
+    message["From"] = sender
+    message["Subject"] = subject
+    message.set_content(body)
+    try:
+        with smtplib.SMTP(host, settings.smtp_port, timeout=10) as smtp:
+            if settings.smtp_starttls:
+                smtp.starttls()
+            if settings.smtp_username:
+                smtp.login(settings.smtp_username, settings.smtp_password.get_secret_value())
+            smtp.send_message(message)
+    except (OSError, smtplib.SMTPException) as error:
+        raise DeliveryError(type(error).__name__) from error
+    return True
+
+
 class SmtpEmailAdapter:
     """Optional replaceable SMTP adapter. Constructed only when an operator configures SMTP."""
 
     name = "email"
 
     def __init__(self, settings: Settings) -> None:
-        self.host = settings.smtp_host.strip()
-        self.port = settings.smtp_port
-        self.username = settings.smtp_username
-        self.password = settings.smtp_password.get_secret_value()
-        self.sender = settings.smtp_from.strip() or self.username
-        self.starttls = settings.smtp_starttls
+        self.settings = settings
+        self.sender = settings.smtp_from.strip() or settings.smtp_username
 
     def deliver(self, db: Session, row: NotificationOutbox) -> None:
         user = db.get(User, row.recipient_id)
         if user is None or not user.email:
             raise DeliveryError("recipient email is missing")
-        message = EmailMessage()
-        message["To"] = user.email
-        message["From"] = self.sender
-        message["Subject"] = row.title or "ResearchOS 通知"
-        message.set_content(row.body or "")
-        try:
-            with smtplib.SMTP(self.host, self.port, timeout=10) as smtp:
-                if self.starttls:
-                    smtp.starttls()
-                if self.username:
-                    smtp.login(self.username, self.password)
-                smtp.send_message(message)
-        except (OSError, smtplib.SMTPException) as error:
-            raise DeliveryError(type(error).__name__) from error
+        send_email(
+            self.settings,
+            user.email,
+            row.title or "ResearchOS 通知",
+            row.body or "",
+        )
 
 
 def build_adapters(

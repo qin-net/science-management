@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 
+import { PasswordReset } from "@/components/PasswordReset";
 import { ErrorNotice } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 
@@ -98,6 +99,7 @@ export default function LoginPage() {
       >
         {mode === "login" ? "没有账号？去注册" : "已有账号？去登录"}
       </button>
+      <PasswordReset />
     </main>
   );
 }

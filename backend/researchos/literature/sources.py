@@ -1,5 +1,6 @@
 """Request building and bounded HTTP for literature sources. No database access here."""
 
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ import httpx
 from researchos import __version__
 from researchos.config import Settings
 from researchos.literature import parsers
-from researchos.literature.types import BadResponse, Record
+from researchos.literature.types import SOURCES, BadResponse, Record
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 CONNECT_TIMEOUT = 3.0
@@ -35,7 +36,62 @@ SEMANTIC_SCHOLAR_FIELDS = "paperId,title,authors,year,venue,externalIds,citation
 # ACM Digital Library assigns every record a DOI under this prefix. The "acm" source is a
 # Crossref view limited to that prefix, so no ACM page is fetched or scraped.
 ACM_DOI_PREFIX = "10.1145/"
+# EXTRA-03 sources. The base URLs are environment-driven so tests and self-hosted deployments
+# can point at a local stand-in without touching config.py. Production defaults are the real
+# public APIs. No HTML page is ever fetched for any of them.
+GITHUB_DEFAULT_BASE_URL = "https://api.github.com"
+ZENODO_DEFAULT_BASE_URL = "https://zenodo.org"
+GITHUB_API_VERSION = "2022-11-28"
+# OpenAlex conference view: proceedings articles, not every work hosted in a venue.
+CONFERENCE_OPENALEX_FILTER = "type:proceedings-article"
 _ARXIV_TERM_DROP = re.compile(r"[^\w.\-]", re.UNICODE)
+
+
+def github_base_url() -> str:
+    return (os.environ.get("GITHUB_API_BASE_URL") or GITHUB_DEFAULT_BASE_URL).rstrip("/")
+
+
+def zenodo_base_url() -> str:
+    return (os.environ.get("ZENODO_BASE_URL") or ZENODO_DEFAULT_BASE_URL).rstrip("/")
+
+
+def github_token() -> str:
+    """Optional operator token. Deliberately independent of SEMANTIC_SCHOLAR_API_KEY."""
+    return (os.environ.get("GITHUB_TOKEN") or "").strip()
+
+
+def source_availability(settings: Settings) -> list[dict]:
+    """Deterministic capability report used by the UI before a search or a Radar save.
+
+    ``available`` means the adapter is implemented and would be called. IEEE is the only
+    source whose availability depends on deployment configuration. Nothing here makes a
+    network request.
+    """
+    key = ieee_api_key(settings)
+    report = []
+    for source in SOURCES:
+        available = source != "ieee" or bool(key)
+        reason = None if available else "ieee_api_key_missing"
+        note = None
+        if source == "github":
+            note = (
+                "GitHub repository search uses the public REST API without a token by default; "
+                "an optional GITHUB_TOKEN raises the rate limit."
+            )
+        elif source == "zenodo":
+            note = "Dataset records come from the Zenodo REST API (resource type dataset)."
+        elif source == "conference":
+            note = "Conference view filters OpenAlex works to proceedings articles."
+        report.append(
+            {
+                "name": source,
+                "available": available,
+                "reason": reason,
+                "requires_key": source == "ieee",
+                "note": note,
+            }
+        )
+    return report
 
 
 class FetchTimeout(Exception):
@@ -101,11 +157,17 @@ def _headers(settings: Settings, source: str) -> dict[str, str]:
     if settings.contact_email:
         agent += f" (mailto:{settings.contact_email})"
     headers = {"User-Agent": agent, "Accept": "application/json, application/atom+xml"}
-    if source == "openalex" and settings.openalex_api_key:
+    if source in ("openalex", "conference") and settings.openalex_api_key:
         # In a header, not the URL: URLs end up in logs and error messages.
         headers["Authorization"] = f"Bearer {settings.openalex_api_key}"
     if source == "semantic_scholar" and settings.semantic_scholar_api_key:
         headers["x-api-key"] = settings.semantic_scholar_api_key.get_secret_value()
+    if source == "github":
+        # The semantic-scholar key is intentionally never reused for GitHub.
+        headers["X-GitHub-Api-Version"] = GITHUB_API_VERSION
+        token = github_token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
     return headers
 
 
@@ -213,6 +275,38 @@ def build_search(
         if settings.contact_email:
             params["mailto"] = settings.contact_email
         return Request(f"{settings.acm_base_url.rstrip('/')}/works", params, headers)
+    if source == "github":
+        # Repository search only: code file search requires authentication and is not used.
+        # Year ranges are rejected by the validator, so the query is sent unchanged.
+        return Request(
+            f"{github_base_url()}/search/repositories",
+            {"q": query, "per_page": limit},
+            headers,
+        )
+    if source == "zenodo":
+        # Records API, dataset resource type. No HTML, no token. Year ranges are rejected by
+        # the validator rather than guessed at.
+        return Request(
+            f"{zenodo_base_url()}/api/records",
+            {"q": query, "size": limit, "sort": "bestmatch", "type": "dataset"},
+            headers,
+        )
+    if source == "conference":
+        filters = [CONFERENCE_OPENALEX_FILTER]
+        if year_from is not None:
+            filters.append(f"publication_year:>{year_from - 1}")
+        if year_to is not None:
+            filters.append(f"publication_year:<{year_to + 1}")
+        return Request(
+            f"{settings.openalex_base_url}/works",
+            {
+                "search": query,
+                "select": OPENALEX_SELECT,
+                "per_page": limit,
+                "filter": ",".join(filters),
+            },
+            headers,
+        )
     params = {"query.bibliographic": query, "select": CROSSREF_SELECT, "rows": limit}
     filters = []
     if year_from is not None:
@@ -389,6 +483,16 @@ def parse_search(
         return parsers.parse_ieee_search(body, limit)
     if source == "acm":
         return parsers.parse_acm_search(body, limit)
+    if source == "github":
+        return parsers.parse_github_search(body, limit)
+    if source == "zenodo":
+        return parsers.parse_zenodo_search(body, limit)
+    if source == "conference":
+        records, total = parsers.parse_openalex_search(body)
+        # The underlying response is OpenAlex, but provenance must name the selected view.
+        for record in records:
+            record.source = "conference"
+        return records, total
     return parsers.parse_crossref_search(body)
 
 

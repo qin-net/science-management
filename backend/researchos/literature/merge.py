@@ -108,7 +108,17 @@ def _combine(group: list[tuple[Record, int]]) -> Merged:
     records = [record for record, _ in group]
 
     def pick(name: str):
-        for source in (*PRIORITY[name], "pubmed", "dblp", "semantic_scholar", "ieee", "acm"):
+        for source in (
+            *PRIORITY[name],
+            "pubmed",
+            "dblp",
+            "semantic_scholar",
+            "ieee",
+            "acm",
+            "conference",
+            "github",
+            "zenodo",
+        ):
             for record in records:
                 value = getattr(record, name)
                 if record.source == source and value:

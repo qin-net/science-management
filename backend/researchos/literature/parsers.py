@@ -703,6 +703,115 @@ def _ieee_item(item: dict) -> Record | None:
 # --- ACM Digital Library (Crossref 10.1145 view) -----------------------------------
 
 
+# --- GitHub repositories (EXTRA-03 code source) -----------------------------------
+
+
+def parse_github_search(body: bytes, limit: int) -> tuple[list[Record], int | None]:
+    """GitHub REST ``search/repositories`` items. Repository names are not papers and keep
+    no DOI; the owner is the author and stars are reported as the source's citation count."""
+    data = _json(body, "GitHub")
+    items = data.get("items")
+    if not isinstance(items, list):
+        raise BadResponse("GitHub response has no items list")
+    total = _int(data.get("total_count"))
+    records: list[Record] = []
+    for item in items[:limit]:
+        if not isinstance(item, dict):
+            continue
+        full_name = plain(item.get("full_name"), 1000)
+        owner = item.get("owner")
+        owner_name = plain(owner.get("login") if isinstance(owner, dict) else None, 500)
+        name = full_name or plain(item.get("name"), 1000)
+        if name is None:
+            continue
+        created = item.get("created_at")
+        year = _year(int(created[:4])) if isinstance(created, str) and created[:4].isdigit() else None
+        records.append(
+            Record(
+                source="github",
+                title=name,
+                authors=[owner_name] if owner_name else [],
+                year=year,
+                venue=plain(item.get("language"), 200),
+                abstract=plain(item.get("description"), 4000),
+                citations=_int(item.get("stargazers_count")),
+                landing_url=safe_url(item.get("html_url")),
+            )
+        )
+    return records, total
+
+
+# --- Zenodo datasets (EXTRA-03 dataset source) ------------------------------------
+
+
+def _zenodo_landing(record: dict) -> str | None:
+    links = record.get("links")
+    links = links if isinstance(links, dict) else {}
+    for key in ("self_html", "html", "self"):
+        value = safe_url(links.get(key))
+        if value:
+            return value
+    ident = record.get("id")
+    if isinstance(ident, str) and ident.isdigit():
+        return f"https://zenodo.org/records/{ident}"
+    return None
+
+
+def parse_zenodo_search(body: bytes, limit: int) -> tuple[list[Record], int | None]:
+    """Zenodo ``/api/records`` hits. Only dataset resource types are expected; other types
+    are still returned by Zenodo but are not filtered again here, because the query already
+    scoped the request and inventing a second filter would hide real answers."""
+    data = _json(body, "Zenodo")
+    hits = data.get("hits")
+    if not isinstance(hits, dict) or not isinstance(hits.get("hits"), list):
+        raise BadResponse("Zenodo response has no hits list")
+    total = _int(hits.get("total"))
+    records: list[Record] = []
+    for hit in hits["hits"][:limit]:
+        if not isinstance(hit, dict):
+            continue
+        metadata = hit.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        title = plain(metadata.get("title"), 2000)
+        if title is None:
+            continue
+        authors = []
+        for creator in metadata.get("creators") or []:
+            if isinstance(creator, dict):
+                name = creator.get("name")
+            else:
+                name = creator
+            if cleaned := plain(name, 500):
+                authors.append(cleaned)
+        published = metadata.get("publication_date")
+        year = (
+            _year(int(published[:4]))
+            if isinstance(published, str) and published[:4].isdigit()
+            else None
+        )
+        # Zenodo may put the DOI in metadata or at the record root.
+        doi = normalize_doi(metadata.get("doi") or hit.get("doi"))
+        resource = metadata.get("resource_type")
+        venue = plain(
+            (resource.get("title") if isinstance(resource, dict) else None)
+            or metadata.get("publisher"),
+            500,
+        )
+        records.append(
+            Record(
+                source="zenodo",
+                title=title,
+                authors=authors,
+                year=year,
+                venue=venue,
+                doi=doi,
+                abstract=plain(metadata.get("description"), 4000),
+                landing_url=_zenodo_landing(hit),
+            )
+        )
+    return records, total
+
+
 def parse_acm_search(body: bytes, limit: int) -> tuple[list[Record], int | None]:
     """Crossref items are only kept and relabelled when their DOI is under ACM's prefix."""
     records, total = parse_crossref_search(body)

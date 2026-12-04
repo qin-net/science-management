@@ -15,7 +15,11 @@ import type {
   SourceStatus,
 } from "@/lib/types";
 
-const SOURCE_NAMES: Record<SourceName, string> = {
+// EXTRA-03 adds three opt-in views. They are local to this component because
+// web/src/lib/types.ts is outside this slice.
+type LabSource = SourceName | "github" | "zenodo" | "conference";
+
+const SOURCE_NAMES: Record<LabSource, string> = {
   arxiv: "arXiv",
   openalex: "OpenAlex",
   crossref: "Crossref",
@@ -24,9 +28,13 @@ const SOURCE_NAMES: Record<SourceName, string> = {
   semantic_scholar: "Semantic Scholar",
   ieee: "IEEE Xplore",
   acm: "ACM Digital Library",
+  github: "GitHub 代码",
+  zenodo: "Zenodo 数据集",
+  conference: "会议论文",
 };
-const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as SourceName[];
-const DEFAULT_SOURCES: SourceName[] = ["arxiv", "openalex", "crossref"];
+const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as LabSource[];
+const DEFAULT_SOURCES: LabSource[] = ["arxiv", "openalex", "crossref"];
+const NO_YEAR_SOURCES: LabSource[] = ["dblp", "github", "zenodo"];
 
 const STATUS_LABELS: Record<SourceStatus, string> = {
   ok: "正常",
@@ -287,9 +295,10 @@ export function LiteratureSearch({
   const [yearFrom, setYearFrom] = useState("");
   const [yearTo, setYearTo] = useState("");
   const [remoteSemantic, setRemoteSemantic] = useState(false);
-  const [sources, setSources] = useState<SourceName[]>(DEFAULT_SOURCES);
+  const [sources, setSources] = useState<LabSource[]>(DEFAULT_SOURCES);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const dblpHasYears = sources.includes("dblp") && Boolean(yearFrom || yearTo);
+  const noYearHasYears =
+    sources.some((source) => NO_YEAR_SOURCES.includes(source)) && Boolean(yearFrom || yearTo);
   const usesSemanticScholar = sources.includes("semantic_scholar");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -309,7 +318,11 @@ export function LiteratureSearch({
   }
 
   async function runSearch(words: string, from: string, to: string, useRemote = false) {
-    if (!sources.length || (sources.includes("dblp") && (from || to))) return;
+    if (
+      !sources.length ||
+      (sources.some((source) => NO_YEAR_SOURCES.includes(source)) && (from || to))
+    )
+      return;
     const body: Record<string, unknown> = { query: words.trim(), sources };
     if (useRemote && !usesSemanticScholar) body.remote_semantic = true;
     for (const [field, value] of [["year_from", from], ["year_to", to]]) {
@@ -399,7 +412,7 @@ export function LiteratureSearch({
               onChange={(event) => setYearTo(event.target.value)}
             />
           </label>
-          <button className="primary" disabled={searching || !sources.length || dblpHasYears}>
+          <button className="primary" disabled={searching || !sources.length || noYearHasYears}>
             {searching ? "检索中…" : "检索"}
           </button>
         </div>
@@ -432,8 +445,20 @@ export function LiteratureSearch({
             </span>
           )}
         </fieldset>
-        {sources.includes("dblp") && (
-          <p className="muted small" role="status">DBLP 不支持年份范围。检索前请清除年份或取消选择 DBLP。</p>
+        {sources.some((source) => NO_YEAR_SOURCES.includes(source)) && (
+          <p className="muted small" role="status">
+            DBLP、GitHub 和 Zenodo 不支持年份范围。检索前请清除年份或取消选择这些来源。
+          </p>
+        )}
+        {sources.includes("github") && (
+          <p className="muted small" role="status">
+            GitHub 只检索公开仓库元数据，不抓取代码页面；默认不携带令牌。
+          </p>
+        )}
+        {sources.includes("zenodo") && (
+          <p className="muted small" role="status">
+            Zenodo 数据集来自其 REST API，只返回题录与链接，不下载数据文件。
+          </p>
         )}
         <div className="stack">
           <label className="row small">

@@ -179,7 +179,7 @@
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
-| TEAM-01 | 实验室 Workspace 与成员 | P2 | 进行中 | P0 已有 Workspace 与成员表，Keycloak 与实验室视图未做，见 D-003、D-008 |
+| TEAM-01 | 实验室 Workspace 与成员 | P2 | 进行中 | P0 已有 Workspace 与成员表，OIDC 已完成；[lab-view](./lab-view.md) 新增只读工作区实验室视图（成员/角色/能力、项目状态、共享资源、最近活动、逐成员未完成任务与运行中实验），遵守工作区边界与归档只读。本地 compileall 通过，远端验收待补；Keycloak 见 D-003、D-008。 |
 | TEAM-02 | 学生/导师/管理员/负责人/外部协作者 | P2 | 进行中 | specs/team-roles-shared-views：workspace_members 增加科研角色、view/edit/run/share/manage 能力与 UTC 外部有效期；旧角色回填保持原语义，导师可管理学生，过期即时 403。本地 compileall、需求映射与 tsc 通过；远端 pytest/Chromium 验收待补。 |
 | TEAM-03 | 方向/共享文献/共享图谱 | P2 | 进行中 | specs/team-roles-shared-views：工作区共享文献视图只引用现有文献并按 view/share/edit 过滤，视图内搜索不越界；原文、检索、引文/相关研究继承工作区能力与过期检查。本地静态检查通过；远端 PostgreSQL/Chromium 验收待补。 |
 | TEAM-04 | 团队项目/组会/成果/资源/反馈 | P2 | 进行中 | specs/team-hub.md：工作区聚合进行中/归档项目、即将/最近组会、当前稿件/成果包/投稿、数据集/环境/结果附件计数和最新周报反馈，带筛选、上限、链接和 no-store；本地静态检查通过，远端验收待补。 |
@@ -192,7 +192,7 @@
 | --- | --- | --- | --- | --- |
 | EXTRA-01 | Research Copilot 全局助手 | P1 | 进行中 | workspace/项目级只读问答，六个服务端工具选取真实上下文，证据引用逐条校验，不落库、不跨工作区（specs/extra-copilot）；本地静态检查通过，远端验收待补 |
 | EXTRA-02 | Research Time Machine | P2 | 进行中 | 只读事件回看与已记录版本快照（specs/research-time-machine）；远端验收待补 |
-| EXTRA-03 | Research Radar | P1 | 进行中 | 文献来源手动快照和可保存追踪范围已验收；自动订阅及代码、数据集、会议源未做（specs/028、030） |
+| EXTRA-03 | Research Radar | P1 | 进行中 | 文献来源手动快照和可保存追踪范围已验收；[extra-03-sources](./extra-03-sources.md) 新增 GitHub 代码、Zenodo 数据集和 OpenAlex 会议论文来源及来源可用性报告，接入 SearchIn/Radar 校验。自动订阅的远端验收仍待补（specs/028、030、radar-schedule-contract）。 |
 | EXTRA-04 | Research DNA | P3 | 进行中 | 工作区/项目只读 DNA 按真实记录计算阅读、实验、代码、写作、表达、管理、方法七个解释性维度，逐项返回定义、固定公式、上限、有界证据 ID 与数据覆盖；自评 0–5 仅响应回显、不写库且不并入指标（specs/research-dna）。本地静态检查通过，远端验收待补。 |
 | EXTRA-05 | Idea Galaxy | P3 | 进行中 | 项目内有界图谱组装问题/假设/方法/技术节点与有来源的边，支持按节点展开，只读且不调用模型（specs/idea-galaxy）；本地静态检查待补，远端验收待补 |
 | EXTRA-06 | Paper-to-Code | P3 | 进行中 | 本地静态检查通过，远端验收待补（specs/extra-paper-code） |
@@ -215,4 +215,4 @@
 | AUDIT-08 | 第 12.4 节，第 1137 行：Send Notifications | P1 | 进行中 | 已实现通知 Outbox、in-app/fake email 渠道、去重与重试、投递前权限复核、渠道/事件/免打扰/退订偏好、期限撤销、铃铛与偏好 UI（specs/notifications.md）；可选真实 Temporal 持久 workflow 复用同一幂等扫描/投递函数，未配置时保留原进程内循环（specs/temporal-workflows.md）；本地静态检查通过，远端验收待补 |
 | AUDIT-09 | 第 19 节，第 1712 行：Agent 执行优化与评测 | P2–P3 | 进行中 | [agent-evaluation](./agent-evaluation.md)：五类任务的项目级评测数据集按修订冻结输入、用例 SHA-256 与引用/数值/字段/预算确定性检查；运行结果只接受显式提交并按 case key 幂等，报告保存模型/提示词/图/工具/输入版本与样本数，比较同一修订的质量与成本门槛；[mlflow-tracking](./mlflow-tracking.md)：可选 `mlflow-skinny` 真实写入本地文件存储，评测结束与 completed/failed 实验运行记录参数、确定性指标和 JSON 产物，用 `researchos.eval_run_id`/`researchos.experiment_run_id` 标签发现运行，disabled/unavailable 明确返回且不伪造 id；修订产出由真实 DVC 记录 hash/pointer（specs/dvc-versioning.md）；Langfuse/MLflow 原始轨迹导出接缝仍默认 unavailable。本地 17 个评测用例、4 个真实 MLflow 用例及实验运行/统计/进度回归共 51 通过，tsc 与迁移漂移检查通过，远端 Chromium 验收待补。 |
 | AUDIT-10 | 第 1 节科研生命周期：论文发表 | P2 | 进行中 | specs/project-outcomes.md（WRITE-16）：项目级成果登记、状态流转历史、最终稿版本校验、DOI/链接校验与默认关闭的 DOI 核验连接器；本地静态检查通过，远端验收待补。 |
-| AUDIT-11 | 第 19 节：用户系统 | P0 | 进行中 | 注册、登录、退出、OIDC/Keycloak 单点登录已有（[keycloak-oidc](./keycloak-oidc.md)）：Authlib 授权码+PKCE、JWKS 签名与 iss/aud/exp/sub/nonce/azp 校验、一次性 state 与授权码、`external_identities` 迁移 0062、本地密码登录保留；账号恢复与管理员停用仍未做 |
+| AUDIT-11 | 第 19 节：用户系统 | P0 | 进行中 | 注册、登录、退出、OIDC/Keycloak 单点登录已有（[keycloak-oidc](./keycloak-oidc.md)）；[password-reset-admin-disable](./password-reset-admin-disable.md) 新增 HMAC 单次 30 分钟密码重置（防枚举、改密/停用即失效、撤销全部会话）与环境配置的全局管理员停用/启用。本地 compileall 通过，远端 PostgreSQL/Chromium 验收待补。 |

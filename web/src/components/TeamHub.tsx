@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { LabView } from "@/components/LabView";
 import { ErrorNotice, Loading, formatTime } from "@/components/ui";
 import { api } from "@/lib/api";
 import type {
@@ -604,6 +605,7 @@ function RecommendationsSection({ workspaceId }: { workspaceId: string }) {
 export function TeamHub({ workspaceId }: { workspaceId: string }) {
   return (
     <div className="stack" data-testid="team-workspace">
+      <LabView key={`lab:${workspaceId}`} workspaceId={workspaceId} />
       <HubSection key={`hub:${workspaceId}`} workspaceId={workspaceId} />
       <ReportSection key={`report:${workspaceId}`} workspaceId={workspaceId} />
       <RecommendationsSection key={`rec:${workspaceId}`} workspaceId={workspaceId} />

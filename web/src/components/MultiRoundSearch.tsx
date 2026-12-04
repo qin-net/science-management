@@ -16,7 +16,9 @@ import type {
   SourceStatus,
 } from "@/lib/types";
 
-const SOURCE_NAMES: Record<SourceName, string> = {
+// EXTRA-03 views are local to this component (web/src/lib/types.ts is out of scope).
+type LabSource = SourceName | "github" | "zenodo" | "conference";
+const SOURCE_NAMES: Record<LabSource, string> = {
   arxiv: "arXiv",
   openalex: "OpenAlex",
   crossref: "Crossref",
@@ -25,9 +27,12 @@ const SOURCE_NAMES: Record<SourceName, string> = {
   semantic_scholar: "Semantic Scholar",
   ieee: "IEEE Xplore",
   acm: "ACM Digital Library",
+  github: "GitHub 代码",
+  zenodo: "Zenodo 数据集",
+  conference: "会议论文",
 };
-const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as SourceName[];
-const DEFAULT_SOURCES: SourceName[] = ["arxiv", "openalex", "crossref"];
+const SOURCE_OPTIONS = Object.keys(SOURCE_NAMES) as LabSource[];
+const DEFAULT_SOURCES: LabSource[] = ["arxiv", "openalex", "crossref"];
 
 const STATUS_LABELS: Record<SourceStatus, string> = {
   ok: "正常",
@@ -231,7 +236,7 @@ export function MultiRoundSearch({ projectId }: { projectId: string }) {
   const [question, setQuestion] = useState("");
   const [maxRounds, setMaxRounds] = useState(2);
   const [maxResults, setMaxResults] = useState(20);
-  const [sources, setSources] = useState<SourceName[]>(DEFAULT_SOURCES);
+  const [sources, setSources] = useState<LabSource[]>(DEFAULT_SOURCES);
   const [busy, setBusy] = useState(false);
   const [response, setResponse] = useState<MultiRoundResponse | null>(null);
   const [error, setError] = useState<ApiFailure | null>(null);

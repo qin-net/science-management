@@ -89,6 +89,14 @@ os.environ.update(
     IEEE_BASE_URL=f"{UPSTREAM.url}/ieee",
     IEEE_API_KEY="",
     ACM_BASE_URL=f"{UPSTREAM.url}/acm",
+    # EXTRA-03 source base URLs: the same local fake upstream, never a real service.
+    GITHUB_API_BASE_URL=f"{UPSTREAM.url}/github",
+    GITHUB_TOKEN="",
+    ZENODO_BASE_URL=f"{UPSTREAM.url}/zenodo",
+    # AUDIT-11 features are opt-in; individual tests set these via monkeypatch.
+    PASSWORD_RESET_SECRET="",
+    RESEARCHOS_ADMIN_EMAILS="",
+    PASSWORD_RESET_PUBLIC_URL="",
     OPENALEX_API_KEY="",
     CONTACT_EMAIL="",
     SEARCH_SOURCE_TIMEOUT_SECONDS="2",

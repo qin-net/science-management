@@ -1,19 +1,23 @@
 """Registration, login and session lifecycle."""
 
+import os
 import secrets
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from researchos import events, oidc, team_roles
+from researchos import events, oidc, password_reset, team_roles
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError
 from researchos.models import (
+    AuthSession,
     ExternalIdentity,
     OidcLoginState,
     User,
@@ -391,3 +395,133 @@ def logout(
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(current_user)) -> User:
     return user
+
+
+# ---------------------------------------------------------------------------------------------
+# AUDIT-11: password recovery and global administrator controls
+# ---------------------------------------------------------------------------------------------
+
+
+class PasswordResetRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+
+
+class PasswordResetConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=1, max_length=4096)
+    new_password: str = Field(min_length=10, max_length=200)
+
+
+def _require_password_reset() -> None:
+    if not password_reset.reset_available():
+        raise ApiError(
+            503,
+            "password_reset_unavailable",
+            "password reset is not configured on this server",
+        )
+
+
+@router.post("/password-reset/request", status_code=202)
+def password_reset_request(
+    payload: PasswordResetRequestIn,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Always the same 202: unknown, inactive and known accounts are indistinguishable."""
+    _require_password_reset()
+    user = db.scalar(select(User).where(User.email == payload.email.lower()))
+    if user is not None and user.is_active:
+        try:
+            token, _expires_at = password_reset.issue_token(user)
+        except password_reset.ResetTokenError:
+            # The secret was removed between the availability check and issue; stay generic.
+            return {"status": "accepted"}
+        password_reset.send_password_reset_email(user.email, token)
+    return {"status": "accepted"}
+
+
+@router.post("/password-reset/confirm")
+def password_reset_confirm(
+    payload: PasswordResetConfirmIn,
+    db: Session = Depends(get_db),
+) -> dict:
+    _require_password_reset()
+    try:
+        claims = password_reset.consume_token(payload.token)
+        user_id = uuid.UUID(claims["uid"])
+    except (password_reset.ResetTokenError, ValueError, KeyError, TypeError):
+        raise ApiError(
+            400, "invalid_reset_token", "the password reset token is invalid or has expired"
+        )
+    user = db.get(User, user_id)
+    if user is None:
+        raise ApiError(
+            400, "invalid_reset_token", "the password reset token is invalid or has expired"
+        )
+    if not user.is_active:
+        raise ApiError(403, "account_inactive", "this account is not active")
+    if not user.password_hash.startswith(claims["pp"]):
+        # The password changed after the token was issued; the old link cannot reset it.
+        raise ApiError(
+            400, "invalid_reset_token", "the password reset token is invalid or has expired"
+        )
+    now = datetime.now(UTC)
+    user.password_hash = hash_password(payload.new_password)
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    db.commit()
+    return {"status": "password_reset"}
+
+
+def _admin_emails() -> set[str]:
+    raw = os.environ.get("RESEARCHOS_ADMIN_EMAILS", "")
+    return {value.strip().lower() for value in raw.split(",") if value.strip()}
+
+
+def _require_global_admin(user: User) -> None:
+    if user.email.lower() not in _admin_emails():
+        # There is no workspace role that grants this: it is an operator-configured list.
+        raise ApiError(403, "forbidden", "a global administrator is required")
+
+
+@router.get("/admin/config")
+def admin_config(user: User = Depends(current_user)) -> dict:
+    return {"enabled": user.email.lower() in _admin_emails()}
+
+
+@router.post("/admin/users/{user_id}/disable")
+def admin_disable_user(
+    user_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    _require_global_admin(user)
+    target = db.get(User, user_id)
+    if target is None:
+        raise ApiError(404, "not_found", "user not found")
+    target.is_active = False
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == target.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC))
+    )
+    db.commit()
+    return {"user_id": str(target.id), "is_active": target.is_active}
+
+
+@router.post("/admin/users/{user_id}/enable")
+def admin_enable_user(
+    user_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    _require_global_admin(user)
+    target = db.get(User, user_id)
+    if target is None:
+        raise ApiError(404, "not_found", "user not found")
+    target.is_active = True
+    db.commit()
+    return {"user_id": str(target.id), "is_active": target.is_active}

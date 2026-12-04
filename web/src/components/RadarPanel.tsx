@@ -7,27 +7,31 @@ import { api, ApiFailure, sendJson } from "@/lib/api";
 import type { SourceName, SourceReport } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
-const SOURCES = {
+// EXTRA-03 views are local to this component (web/src/lib/types.ts is out of scope).
+type RadarSource = SourceName | "github" | "zenodo" | "conference";
+const SOURCES: Record<RadarSource, string> = {
   arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex", pubmed: "PubMed", dblp: "DBLP",
   semantic_scholar: "Semantic Scholar", ieee: "IEEE Xplore", acm: "ACM Digital Library",
+  github: "GitHub 代码", zenodo: "Zenodo 数据集", conference: "会议论文",
 };
-const NAMES = Object.keys(SOURCES) as SourceName[];
-const DEFAULT_SOURCES: SourceName[] = ["arxiv", "crossref", "openalex"];
+const NAMES = Object.keys(SOURCES) as RadarSource[];
+const DEFAULT_SOURCES: RadarSource[] = ["arxiv", "crossref", "openalex"];
+const NO_YEAR_SOURCES: RadarSource[] = ["dblp", "github", "zenodo"];
 
 type Paper = {
   title: string | null;
   doi: string | null;
   arxiv_id: string | null;
   year: number | null;
-  sources: SourceName[];
+  sources: RadarSource[];
   url: string | null;
 };
 type Snapshot = {
   id: string;
   created_at: string;
   complete: boolean;
-  scope: { query: string; sources: SourceName[]; year_from: number | null; year_to: number | null; limit: number };
-  sources: Partial<Record<SourceName, Pick<SourceReport, "status" | "count" | "cached" | "fetched_at">>>;
+  scope: { query: string; sources: RadarSource[]; year_from: number | null; year_to: number | null; limit: number };
+  sources: Partial<Record<RadarSource, Pick<SourceReport, "status" | "count" | "cached" | "fetched_at">>>;
   results: Paper[];
   diff: { baseline_at: string; added: Paper[]; removed: Paper[] } | null;
   schedule?: { at: string };
@@ -154,13 +158,14 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
   const watches = useResource(() => api<Watch[]>(`${url}/watches`), `${url}/watches`);
   const [limit, setLimit] = useState(20);
   const [query, setQuery] = useState("");
-  const [sources, setSources] = useState(DEFAULT_SOURCES);
+  const [sources, setSources] = useState<RadarSource[]>(DEFAULT_SOURCES);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
-  const dblpHasYears = sources.includes("dblp") && Boolean(from || to);
+  const noYearHasYears =
+    sources.some((source) => NO_YEAR_SOURCES.includes(source)) && Boolean(from || to);
   const current = snapshots.data?.find((sample) => sample.id === selected) ?? snapshots.data?.[0];
 
   function useScope(scope: Snapshot["scope"]) {
@@ -172,7 +177,7 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
   }
 
   async function perform(action: "sample" | "save" | "delete", watchId?: string) {
-    if (busy || (action !== "delete" && (!query.trim() || !sources.length || dblpHasYears))) return;
+    if (busy || (action !== "delete" && (!query.trim() || !sources.length || noYearHasYears))) return;
     setBusy(true);
     setError(null);
     try {
@@ -230,18 +235,20 @@ export function RadarPanel({ projectId, canWrite }: { projectId: string; canWrit
           <span className="muted small">ACM 记录来自 Crossref 的 10.1145 元数据。</span>
         )}
       </fieldset>
-      {sources.includes("dblp") && (
-        <p className="muted small" role="status">DBLP 不支持年份范围。采样前请清除年份或取消选择 DBLP。</p>
+      {sources.some((source) => NO_YEAR_SOURCES.includes(source)) && (
+        <p className="muted small" role="status">
+          DBLP、GitHub 和 Zenodo 不支持年份范围。采样前请清除年份或取消选择这些来源。
+        </p>
       )}
       <div className="row">
         <label>起始年份<input type="number" min={1500} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label>结束年份<input type="number" min={1500} value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <label>每源上限<input type="number" min={1} max={25} required value={limit || ""} onChange={(e) => setLimit(e.target.valueAsNumber || 0)} /></label>
       </div>
-      <button type="submit" disabled={busy || !query.trim() || !sources.length || dblpHasYears}>
+      <button type="submit" disabled={busy || !query.trim() || !sources.length || noYearHasYears}>
         {busy ? "正在处理" : "采集检索快照"}
       </button>
-      <button type="submit" value="watch" disabled={busy || !query.trim() || !sources.length || dblpHasYears}>
+      <button type="submit" value="watch" disabled={busy || !query.trim() || !sources.length || noYearHasYears}>
         保存追踪范围
       </button>
     </form>}

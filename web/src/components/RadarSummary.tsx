@@ -9,6 +9,7 @@ const SOURCE_LABELS: Record<string, string> = {
   arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex", pubmed: "PubMed",
   dblp: "DBLP", semantic_scholar: "Semantic Scholar", ieee: "IEEE Xplore",
   acm: "ACM Digital Library",
+  github: "GitHub 代码", zenodo: "Zenodo 数据集", conference: "会议论文",
 };
 type Summary = {
   id: string; project_id: string; project_name: string; created_at: string; complete: boolean;

@@ -15,7 +15,8 @@ from researchos.db import get_db
 from researchos.errors import ApiError
 from researchos.literature import citation_network, related_research, service
 from researchos.literature.ids import arxiv_id_from_doi
-from researchos.literature.types import DEFAULT_SOURCES, SOURCES, Record
+from researchos.literature.sources import source_availability
+from researchos.literature.types import DEFAULT_SOURCES, NO_YEAR_SOURCES, SOURCES, Record
 from researchos.models import Paper, User
 from researchos.schemas import ImportIn, PaperOut, PublicSearchIn, SearchIn
 from researchos.security import (
@@ -43,8 +44,12 @@ def _validated(payload: SearchIn) -> dict:
     sources = list(DEFAULT_SOURCES) if payload.sources is None else payload.sources
     if not sources or len(set(sources)) != len(sources) or not set(sources) <= set(SOURCES):
         raise _invalid("sources must be a non-empty list of distinct known sources", "sources")
-    if "dblp" in sources and (payload.year_from is not None or payload.year_to is not None):
-        raise _invalid("DBLP does not support publication year ranges in this search", "sources")
+    year_scoped = sorted(set(sources) & NO_YEAR_SOURCES)
+    if year_scoped and (payload.year_from is not None or payload.year_to is not None):
+        names = ", ".join(name.upper() if name == "dblp" else name for name in year_scoped)
+        raise _invalid(
+            f"{names} does not support publication year ranges in this search", "sources"
+        )
     ceiling = datetime.now(UTC).year + 1
     for name in ("year_from", "year_to"):
         value = getattr(payload, name)
@@ -79,6 +84,23 @@ def search_papers(
     return service.search(
         db, settings, project_id, params, semantic=True, remote_semantic=payload.remote_semantic
     )
+
+
+@router.get("/literature-sources")
+def list_literature_sources(
+    project_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Capability report for every registered source; no upstream request is made.
+
+    Viewers can read it because it only describes configuration, not project content.
+    """
+    require_project(db, user, project_id, "viewer")
+    return {
+        "default_sources": list(DEFAULT_SOURCES),
+        "sources": source_availability(get_settings()),
+    }
 
 
 @router.post("/papers/{paper_id}/citation-network")

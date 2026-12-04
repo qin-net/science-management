@@ -18,6 +18,8 @@ const MESSAGES: Record<string, string> = {
   oidc_email_unverified: "身份提供方未验证该邮箱，无法登录",
   oidc_token_exchange_failed: "授权码已失效，请重新登录",
   account_inactive: "该账号已停用",
+  password_reset_unavailable: "此服务器未配置账号恢复，请联系管理员",
+  invalid_reset_token: "重置链接无效、已过期或已使用，请重新申请",
   forbidden: "你的角色无权执行此操作",
   not_found: "内容不存在，或你无权访问",
   csrf_rejected: "请求来源未被允许，请检查 ALLOWED_ORIGINS",
