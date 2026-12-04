@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -5229,3 +5230,103 @@ class OidcConfigOut(BaseModel):
 
     enabled: bool
     login_url: str
+LightRAGMode = Literal["local", "global", "hybrid", "naive", "mix", "bypass"]
+
+
+class LightRAGQuery(Strict):
+    question: str = Field(min_length=1, max_length=4000)
+    limit: int = Field(default=8, ge=1, le=20)
+    mode: LightRAGMode | None = None
+
+
+class LightRAGHitOut(BaseModel):
+    paper_id: uuid.UUID
+    version_id: uuid.UUID
+    block_id: uuid.UUID
+    page_no: int
+    seq: int
+    text: str
+    range: tuple[int, int]
+    rank: int
+    score: float | None = None
+
+
+class LightRAGQueryOut(BaseModel):
+    status: Literal["ok"]
+    mode: str
+    hits: list[LightRAGHitOut]
+
+
+class LightRAGStatusOut(BaseModel):
+    enabled: bool
+    available: bool
+    reason: str | None
+    working_dir: str
+    mode: str
+    indexed_documents: int
+    failed_documents: int
+
+
+class LightRAGIndexOut(BaseModel):
+    status: Literal["ok"]
+    total_blocks: int
+    inserted: int
+    skipped: int
+    working_dir: str
+    mode: str
+
+
+GraphitiObjectType = Literal["paper", "note", "decision", "meeting"]
+
+
+class GraphitiEpisodeIn(Strict):
+    object_type: GraphitiObjectType
+    object_id: UUID
+
+
+class GraphitiEpisodeOut(BaseModel):
+    status: Literal["ok"]
+    episode_uuid: UUID
+    name: str
+    group_id: str
+    source: str
+    valid_at: datetime
+    object_type: GraphitiObjectType
+    object_id: UUID
+
+
+class GraphitiQueryIn(Strict):
+    query: str = Field(min_length=1, max_length=4000)
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class GraphitiFactOut(BaseModel):
+    uuid: UUID
+    fact: str
+    group_id: str
+    source_node_uuid: UUID | None = None
+    target_node_uuid: UUID | None = None
+    valid_at: datetime | None = None
+    invalid_at: datetime | None = None
+    created_at: datetime | None = None
+    episodes: list[UUID] = Field(default_factory=list)
+
+
+class GraphitiQueryOut(BaseModel):
+    status: Literal["ok"]
+    group_id: str
+    facts: list[GraphitiFactOut]
+
+
+class GraphitiStatusOut(BaseModel):
+    enabled: bool
+    available: bool
+    reason: str | None
+    uri: str | None
+    group_id: str
+
+
+class GraphitiEpisodeListOut(BaseModel):
+    status: Literal["ok"]
+    group_id: str
+    episodes: list[dict]

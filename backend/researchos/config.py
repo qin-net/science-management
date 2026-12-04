@@ -125,6 +125,22 @@ class Settings(BaseSettings):
     private_embedding_model_dir: str = ""
     paperqa_enabled: bool = False
 
+    # Optional LightRAG retrieval backend over parsed paper blocks (specs/lightrag-retrieval).
+    # Disabled by default; when enabled without an index the existing pgvector path is used.
+    lightrag_enabled: bool = False
+    lightrag_working_dir: str = str(REPO_ROOT / "data" / "lightrag")
+    lightrag_mode: Literal["local", "global", "hybrid", "naive", "mix", "bypass"] = "naive"
+    lightrag_top_k: int = Field(default=20, ge=1, le=100)
+    lightrag_chunk_top_k: int = Field(default=20, ge=1, le=100)
+
+    # Optional Graphiti temporal knowledge graph (specs/graphiti-temporal-graph). An empty
+    # URI means the adapter reports itself unavailable instead of inventing graph results.
+    graphiti_enabled: bool = False
+    graphiti_neo4j_uri: str = ""
+    graphiti_neo4j_user: str = "neo4j"
+    graphiti_neo4j_password: SecretStr = SecretStr("")
+    graphiti_embedding_dim: int = Field(default=384, ge=1, le=4096)
+
     # Notebook execution seam (specs/lab-notebook-runner.md). The runner bridge fronts
     # JupyterHub or a container runner. An empty URL means execution is explicitly
     # unavailable; JupyterHub's own login URL is not an execution contract.

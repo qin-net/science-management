@@ -37,6 +37,10 @@ langgraph = ["langgraph>=0.2"]
 optuna = ["optuna>=3.6"]
 paperqa = ["paper-qa==2026.8.12"]
 redis = ["redis>=5"]
+# Optional OSS retrieval backends (specs/lightrag-retrieval.md). Neither is imported
+# unless its feature flag is on and the extra is installed.
+lightrag = ["lightrag-hku>=1.0"]
+graphiti = ["graphiti-core>=0.9", "neo4j>=5"]
 semantic = [
     "numpy>=2.5.5",
     "onnxruntime>=1.32.0",

@@ -79,6 +79,7 @@
 | [043-p0-pdf-annotation-geometry.md](./043-p0-pdf-annotation-geometry.md) | P0 PDF 画布选区批注（READ-08） |
 | [044-p0-private-paper-retrieval.md](./044-p0-private-paper-retrieval.md) | P0 私有全文与长文问答（READ-21、BRAIN-08） |
 | [045-p0-paperqa-adapter.md](./045-p0-paperqa-adapter.md) | P0 PaperQA2 文献问答与版本化引用（READ-21） |
+| [lightrag-retrieval.md](./lightrag-retrieval.md) | P1 可选 LightRAG 项目级检索后端、确定性块映射与问答回退（BRAIN-08） |
 | [046-p0-task-dependencies.md](./046-p0-task-dependencies.md) | P0 前置任务、AI 草案接受与首页待办（HOME-03） |
 | [matrix-trend-timeline.md](./matrix-trend-timeline.md) | P1 文献矩阵趋势与技术演进时间线（MATRIX-03） |
 | [literature-comparison.md](./literature-comparison.md) | P1 基于矩阵单元格的多篇论文对比与条件可比性判断（READ-18） |
@@ -118,6 +119,7 @@
 | [daily-report.md](./daily-report.md) | P1 AI 科研日报：按事件生成并校验来源（HOME-02） |
 | [brain-project-memory-decisions.md](./brain-project-memory-decisions.md) | P1 项目记忆与决策记忆、长期复查提醒（BRAIN-07、BRAIN-10） |
 | [brain-research-graph.md](./brain-research-graph.md) | P1 统一科研对象与关系图谱、2D 图谱与表格（BRAIN-01、BRAIN-03、BRAIN-04） |
+| [graphiti-temporal-graph.md](./graphiti-temporal-graph.md) | P1/P2 可选 Graphiti 时态知识图谱、真实对象 episode 与 Neo4j 后端（BRAIN-01、BRAIN-08） |
 | [brain-conflict-checks.md](./brain-conflict-checks.md) | P2/P3 稿件数字一致性、引用证据、实验冲突与跨论文矛盾候选（BRAIN-11/12/13/14） |
 | [brain-star-map.md](./brain-star-map.md) | P3 3D 知识星图与 2D/列表切换、复用同一图谱接口（BRAIN-05） |
 | [task-dependencies-contract.md](task-dependencies-contract.md) | P1 任务依赖图与里程碑版本实施契约（PROJ-04） |
