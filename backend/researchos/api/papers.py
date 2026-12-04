@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -662,6 +662,7 @@ def _normalized_title(value: str | None) -> str:
 def get_page_ocr(
     project_id: uuid.UUID,
     paper_id: uuid.UUID,
+    response: Response,
     page: int = Query(ge=1, le=100_000),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -701,6 +702,7 @@ def get_page_ocr(
         raise ApiError(502, "ocr_failed", str(error)) from error
     finally:
         target.unlink(missing_ok=True)
+    response.headers["Cache-Control"] = "private, no-store"
     return OcrPageOut(
         paper_id=paper.id,
         version_id=version.id,

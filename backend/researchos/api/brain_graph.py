@@ -1076,7 +1076,7 @@ def graph_relations(
         budget=RELATION_BUDGET,
         limit=RELATION_LIMIT,
     )
-    papers = {paper.id: paper for paper, _version in usable}
+    papers = {version.id: paper for paper, version in usable}
     response.headers["Cache-Control"] = PRIVATE
     return GraphRelationsResponse(
         project_id=project_id,

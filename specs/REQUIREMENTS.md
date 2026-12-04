@@ -14,14 +14,14 @@
 | HOME-03 | 智能任务面板 | P0 | 完成 | 首页汇总本人待办、优先级与等待项。已验收手动增删前置、AI 草案确认后保存依赖、刷新保持及环路拒绝（specs/005、015、046）。 |
 | HOME-04 | 论文写作进度 | P1 | 完成 | 按当前稿件版本显示人工确认章节、出处状态和更新时间。远端 API 与 Chromium HOME-04 通过，修订后须重新确认，旧稿可回查。 |
 | HOME-05 | 实验进度监控 | P2 | 进行中 | 服务端按活跃项目聚合已登记实验运行：完成/失败计数、每项目最近一次运行与最近带指标快照、近 7 天 UTC 失败窗口；首页只读面板并链接项目实验区域（specs/experiment-progress）。登记表无运行中状态，明确不推断；本地静态检查通过，远端验收待补。 |
-| HOME-06 | 阅读数量、方向与知识覆盖 | P0 | 进行中 | 读过标记按用户和当前 PDF 版本统计，与已解析和有笔记计数独立。远端 API 与 Chromium 标记、重开、取消及首页回填通过。主题集合与方向覆盖待做。 |
-| HOME-07 | 科研时间轴 | P0 | 进行中 | 首页面板可从里程碑活动打开相应版本，远端 G2 通过；其他类型活动的对象和版本回查待补。 |
+| HOME-06 | 阅读数量、方向与知识覆盖 | P0 | 进行中 | 读过标记按用户和当前 PDF 版本统计，与已解析和有笔记计数独立。远端 API 与 Chromium 标记、重开、取消及首页回填通过。新增方向覆盖：从可见标题/摘要提取术语，按阅读数、文献数排序，首页项目卡展示最多 8 个方向；`test_topic_coverage_uses_visible_titles_and_counts_reads` 本地通过，远端验收待补。 |
+| HOME-07 | 科研时间轴 | P0 | 进行中 | 首页面板可从里程碑活动打开相应版本，远端 G2 通过。新增事件快照：任务、笔记、组会、投稿的创建/更新/删除写入 `research_events.snapshot`，时间轴回查当时的对象状态而不是今天的行；迁移 0067，`test_snapshot_reports_task_state_and_keeps_older_events_immutable` 本地通过，远端迁移/验收待补。 |
 | HOME-08 | 学术热点雷达 | P1 | 完成 | 首页、项目检索范围、新旧论文差异和每日定时订阅已实现；远端专用库调度回归、S028 Chromium 通过（specs/028、030、031、radar-schedule-contract）。 |
 | HOME-09 | 下一步科研建议 | P1 | 进行中 | 首页按规则从任务期限/前置、里程碑、投稿、写作和阅读缺口排出可追溯建议，只读不落库、不调用模型（specs/home-next-steps）；本地 compileall、check_requirements 与 tsc 通过，远端验收待补。 |
-| HOME-10 | 组会倒计时 | P0 | 进行中 | 项目页登记组会，首页显示下一次组会和还剩多久（specs/010）；带时区周期、改期与取消（specs/meeting-recurrence）；日历导出已实现（specs/meeting-calendar-export），远端验收待补。没有提醒通知、日历导入，没有录音纪要，见 D-023 |
+| HOME-10 | 组会倒计时 | P0 | 进行中 | 项目页登记组会，首页显示下一次组会和还剩多久（specs/010）；带时区周期、改期与取消（specs/meeting-recurrence）；日历导出已实现（specs/meeting-calendar-export）；提醒通知与录音纪要已有实现。新增 `POST /projects/{id}/meetings/import-ics`：导入 UTC 单次 VEVENT，按标题+开始时间去重，拒绝 RRULE/TZID/全天事件；`test_ics_import_creates_one_off_events_and_skips_duplicates` 本地通过，远端验收待补。 |
 | HOME-11 | 投稿倒计时 | P1 | 进行中 | 项目页手动维护投稿目标（名称、绝对截止时刻、显示时区、日期来源、核实时间），首页显示下一次投稿与剩余时间（specs/submission-deadline）。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | HOME-12 | 科研能力画像 | P3 | 进行中 | 首页只读画像接口按查看者计算阅读、笔记、写作、任务、实验与组会/周报六个维度，逐项返回分子/分母、数据窗口、最小样本和规则，样本不足明确标数据不足（specs/research-capability-profile）。本地静态检查通过，远端验收待补。 |
-| HOME-13 | Research Pulse 风险/机会 | P2 | 进行中 | specs/research-pulse.md：首页只读脉搏接口按活动项目确定性计算任务/里程碑逾期、14 天重复实验失败、14 天停滞、14 天内投稿和多任务涌现六类信号，带规则 ID、严重级别、UTC 事实与证据链接；可选模型解释只基于已计算事实，无模型/失败/输出越界时回退，反馈仅存浏览器会话。本地 compileall、check_requirements 与 tsc 通过，远端 PostgreSQL/Chromium 验收待补；机会识别不在本切片。 |
+| HOME-13 | Research Pulse 风险/机会 | P2 | 进行中 | specs/research-pulse.md：首页只读脉搏接口按活动项目确定性计算任务/里程碑逾期、14 天重复实验失败、14 天停滞、14 天内投稿和多任务涌现六类风险信号，带规则 ID、严重级别、UTC 事实与证据链接；可选模型解释只基于已计算事实，无模型/失败/输出越界时回退，反馈仅存浏览器会话。新增 `kind=risk|opportunity` 与三类机会规则：7 天内本人阅读 ≥3 篇（`reading_momentum`）、30 天内投稿且已有草稿（`manuscript_submission_window`）、30 天内被 ≥2 次运行复用的数据集（`reusable_dataset`）；风险排序保持不变，机会排在风险之后。`test_research_pulse.py` 本地 30 项通过，远端 PostgreSQL/Chromium 验收待补。 |
 
 ## LIT 文献检索
 
@@ -133,7 +133,7 @@
 | LAB-10 | Git 版本管理 | P2 | 进行中 | specs/lab-code-workspace 已实现变更集、diff、恢复与标准 Git 补丁导出及外部接缝；本地静态检查通过，远端验收待补 |
 | LAB-11 | GPU 资源管理 | P2 | 进行中 | specs/lab-notebook-runner.md：按项目登记 GPU 容量，FIFO 排队、超容量/禁用资源拒绝、取消后补位；本地静态检查通过，远端验收待补。 |
 | LAB-12 | 参数配置、日志、训练监控、结果存储 | P2 | 进行中 | 已可登记外部结果、参数，并追加带哈希的附件（specs/032、034），未接运行器、日志和监控 |
-| LAB-13 | 数据分析、统计检验与科学图表 | P2 | 进行中 | 已登记指标、按名称和单位对比及同尺度横条图（specs/036），隔离数据库与 Chromium 验收通过；已实现 Welch/Mann–Whitney 检验、Cohen's d 与固定种子 bootstrap 置信区间（specs/experiment-statistics），未做多重比较校正，远端验收待补 |
+| LAB-13 | 数据分析、统计检验与科学图表 | P2 | 进行中 | 已登记指标、按名称和单位对比及同尺度横条图（specs/036），隔离数据库与 Chromium 验收通过；已实现 Welch/Mann–Whitney 检验、Cohen's d 与固定种子 bootstrap 置信区间（specs/experiment-statistics）。新增 Holm–Bonferroni 多重比较校正，接口返回 `adjusted_p_value`，实验区显示「校正后 p（Holm）」；`test_holm_bonferroni_is_monotone_and_skips_missing_values` 本地通过，远端验收待补。 |
 | LAB-14 | 超参搜索/贝叶斯优化/多目标优化 | P2 | 进行中 | specs/lab-automl-search.md：Optuna TPE/NSGA-II，未安装时确定性网格回退并标记 engine=fallback，trial 只来自已测值或已登记运行；本地静态检查通过，远端验收待补。 |
 | LAB-15 | AutoML | P3 | 进行中 | specs/lab-automl-search.md：只生成有界候选配置与固定优先级选择，不训练模型、不评估候选质量；本地静态检查通过，远端验收待补。 |
 | LAB-16 | 主动学习 | P3 | 进行中 | specs/lab-automl-search.md：对用户提交的未标注条目做确定性不确定性/覆盖度排序与启发式标签，不训练模型；本地静态检查通过，远端验收待补。 |
@@ -152,7 +152,7 @@
 | MEET-02 | 进展/结果/问题/下周计划/待讨论事项 | P1 | 完成 | specs/025：事件进展和人工栏目，支持历史和下载；隔离环境验收通过 |
 | MEET-03 | 自动生成组会 PPT | P1 | 进行中 | specs/026：周报版本可导出原生文本 PPTX，浏览器及 XML 验收通过；PowerPoint 16.101 中文样例打开、文字边界及可编辑性已验证；同版本成果包归档已验收（specs/029）。specs/presenton-integration 新增真实自托管客户端：提交 JSON/Markdown、轮询、下载并用 OOXML 校验后私有存储；未配置 503、失败不存产物。本地假 HTTP 测试通过；其他 Office 环境、真实 Presenton 与视觉验收待补 |
 | MEET-04 | 性能图/Loss 曲线 | P2 | 进行中 | specs/meeting-experiment-charts.md：从已保存运行记录生成可编辑性能图与不等距 Loss 曲线，缺失数据不补造；远端验收待补 |
-| MEET-05 | 路线图/甘特图/结构图/论文关系图 | P1 | 进行中 | 周报 PPTX 可绘制可编辑甘特图，归档冻结并校验排期快照；远端 API、XML 和相同归档字节回归通过。路线图、结构图和关系图待做。 |
+| MEET-05 | 路线图/甘特图/结构图/论文关系图 | P1 | 进行中 | 周报 PPTX 可绘制可编辑甘特图，归档冻结并校验排期快照；远端 API、XML 和相同归档字节回归通过。里程碑路线图与任务依赖结构已实现。新增论文关系图：从项目文献矩阵人工填写的 method/dataset 单元格建立「共享方法/共享数据集」无向边，最多 75 篇文献、20 条边、每页 6 条，原生形状和箭头可编辑，备注保留两端 ID/标题/证据；本地 `npm run typecheck` 通过，远端 Chromium/PPTX 验收待补。 |
 | MEET-06 | 五种汇报主题 | P1 | 完成 | 五种指定风格均可从已保存周报导出。远端 S025 逐款检查可编辑 PPTX XML、标题与背景，并核对旧归档兼容；桌面字体检查单列。 |
 | MEET-07 | 同意后录音与实时识别 | P2 | 进行中 | specs/media-asr-tts.md：新增可替换真实适配器，`MEDIA_ASR_BACKEND=local` 走 WhisperX/faster-whisper（模型目录/名、语言、设备、计算类型），`funasr` 走自建 HTTP 服务；转写接口把真实结果写入既有 `meeting_transcript_segments`（`source=asr`），保留逐人同意、项目权限、归档只读与音频/片段上限，`disabled` 或模型/服务缺失时返回 `asr_unavailable` 且零落库。单元/API 测试 19 项通过，覆盖本地注入模型、真实 httpx 对假 FunASR 服务、同意与权限。仍待部署真实模型与服务做端到端验收。 |
 | MEET-08 | 发言人区分 | P2 | 进行中 | specs/media-asr-tts.md：仅当 `MEDIA_WHISPERX_DIARIZATION=true` 且配置真实 pyannote 依赖与 `MEDIA_WHISPERX_HF_TOKEN` 时使用 WhisperX 说话人分离；否则片段的 `speaker_id` 为 null，不伪造标签。后端标签统一改写为匿名 `speaker_N`，既有人工映射/撤销保持不变。迁移 0062 允许 speaker 为空。测试覆盖无 token 时 null 与匿名化。仍待真实 diarization 模型部署验收。 |
@@ -173,7 +173,7 @@
 | PROJ-05 | 进度统计/项目风险 | P1 | 进行中 | 项目页新增只读统计与风险面板：任务状态、完成/分母/百分比、逾期、受阻、等待前置、当前版本里程碑、下一次投稿和实验计数，共用服务端 UTC 日期与首页口径（specs/project-analytics.md）。本地类型检查、编译和需求映射通过；远端 PostgreSQL/Chromium 验收待补。 |
 | PROJ-06 | 三个月论文等目标拆解 | P1 | 进行中 | specs/project-goal-planning：确定性分期草案、稳定客户端 ID 与显式创建；远端验收待补 |
 | PROJ-07 | 按实际进度动态调整 | P2 | 进行中 | specs/project-goal-planning：只读调整建议与逐条 PATCH 应用；远端验收待补 |
-| PROJ-08 | 逾期/阻塞/缺实验/截稿/重复风险/资源不足 | P2 | 进行中 | 确定性部分：逾期、受阻、等待已取消前置、里程碑逾期、14 天内截稿、实验失败、全部任务取消，均有稳定规则 ID、纯事实计数和示例（specs/project-analytics.md）。重复研究相似度检测不在本切片（PROJ-08 余项）；资源不足缺库内配额事实，未实现。远端 PostgreSQL/Chromium 验收待补。 |
+| PROJ-08 | 逾期/阻塞/缺实验/截稿/重复风险/资源不足 | P2 | 进行中 | 确定性部分：逾期、受阻、等待已取消前置、里程碑逾期、14 天内截稿、实验失败、全部任务取消，均有稳定规则 ID、纯事实计数和示例（specs/project-analytics.md）。新增 `duplicate_research`（最多 200 篇文献的规范化标题 token Jaccard ≥0.80，示例给两端标题）与 `resource_insufficiency`（已记录论文版本与实验附件字节数，对照 2 GiB 固定配额，≥90% 警告、≥100% 严重）。词面相似度不是语义判断，配额是代码常量；本地测试通过，远端验收待补。 |
 
 ## TEAM 团队
 
