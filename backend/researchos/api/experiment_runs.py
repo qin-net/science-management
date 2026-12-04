@@ -1,6 +1,9 @@
 """Immutable experiment records, not a runner or a reproducibility certification."""
 
+import hashlib
 import json
+import platform
+import sys
 import uuid
 from datetime import UTC, datetime
 from math import isfinite
@@ -11,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from researchos import mlflow_tracking, notifications
+from researchos import events, lab_runner, mlflow_tracking, notifications
 from researchos.api.experiment_artifacts import artifact_metadata
 from researchos.api.experiment_inputs import InputOut, Kind, scoped_input, view_input
 from researchos.config import Settings, get_settings
@@ -26,7 +29,7 @@ from researchos.experiment_stats import (
     holm_bonferroni,
     sample_summary,
 )
-from researchos.models import ExperimentRun, Project, User
+from researchos.models import ExperimentInputVersion, ExperimentRun, Project, User
 from researchos.security import current_user, require_project, require_writable_project
 
 router = APIRouter(prefix="/projects/{project_id}/experiment-runs", tags=["experiment runs"])
@@ -94,6 +97,11 @@ class RunOut(RunInput):
     # Optional MLflow tracking state; never a fake run id. ``None`` only on list/compare
     # responses that deliberately skip the lookup (POST and single GET populate it).
     mlflow: dict | None = None
+    # Derived sub-objects written by the explicit run actions. They are optional so older
+    # records (and records that were never executed or snapshotted) keep the same shape.
+    execution: dict | None = None
+    environment_snapshot: dict | None = None
+    rerun_of: uuid.UUID | None = None
 
 
 class RunPage(BaseModel):
@@ -507,6 +515,493 @@ def read_run(
     out = _output(db, row)
     out.mlflow = mlflow_tracking.experiment_run_state(settings, row.id)
     return out
+
+
+# ---------------------------------------------------------------------------
+# LAB-12: explicit execution through the configured bridge.
+# ---------------------------------------------------------------------------
+
+ACTIVE_EXECUTION = {"submitted", "running"}
+MAX_LOG_CHARS = 64 * 1024
+MAX_OUTPUT_CHARS = 64 * 1024
+MAX_JOB_SECONDS = 3600
+
+
+class ExecutionOut(BaseModel):
+    job_id: str | None = None
+    backend: str
+    status: str
+    submitted_at: datetime | None = None
+    logs: str = ""
+    output: str | None = None
+    error: str | None = None
+    duration_ms: int | None = None
+    updated_at: datetime | None = None
+
+
+class RerunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    submit: bool = False
+
+
+class EnvironmentSnapshotOut(BaseModel):
+    schema_version: int
+    project_id: uuid.UUID
+    run_id: uuid.UUID
+    dataset: dict | None
+    environment: dict | None
+    parameters: str
+    seed: int
+    commit: str
+    runtime: dict
+    sha256: str
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _canonical_json(value: object) -> bytes:
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def _bounded(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.replace("\x00", "")[:limit]
+
+
+def _locked_run(db: Session, project_id: uuid.UUID, run_id: uuid.UUID) -> ExperimentRun:
+    row = db.scalar(
+        _scope(project_id)
+        .where(ExperimentRun.id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise not_found("experiment run")
+    return row
+
+
+def _require_runner():
+    """Return a configured runner or refuse rather than pretending a job exists."""
+
+    runner = lab_runner.get_runner()
+    if getattr(runner, "status", "unavailable") == "unavailable":
+        raise ApiError(
+            503,
+            lab_runner.RUNNER_UNAVAILABLE,
+            "no experiment runner is configured for this deployment",
+        )
+    return runner
+
+
+def _compile_experiment_job(
+    row: ExperimentRun, actor_id: uuid.UUID, submitted_at: datetime
+) -> dict:
+    """Build the bounded runner description. It contains values, never a shell command."""
+
+    record = row.record
+    metrics: list[dict] = []
+    raw_metrics = record.get("metrics")
+    if not isinstance(raw_metrics, list):
+        raw_metrics = []
+    for item in raw_metrics[:20]:
+        if not isinstance(item, dict):
+            continue
+        name, unit, value = item.get("name"), item.get("unit", ""), item.get("value")
+        if (
+            not isinstance(name, str)
+            or not name
+            or isinstance(value, bool)
+            or not isinstance(value, int | float)
+        ):
+            continue
+        number = float(value)
+        if not isfinite(number):
+            continue
+        metrics.append(
+            {
+                "name": name[:80],
+                "unit": (unit if isinstance(unit, str) else "")[:40],
+                "value": number,
+            }
+        )
+    seed = record.get("seed")
+    experiment = {
+        "run_id": str(row.id),
+        "project_id": str(row.project_id),
+        "title": _bounded(record.get("title"), 200),
+        "commit": _bounded(record.get("commit"), 64),
+        "seed": seed if isinstance(seed, int) and not isinstance(seed, bool) else 0,
+        "dataset_input_id": str(row.dataset_input_id) if row.dataset_input_id else None,
+        "environment_input_id": (
+            str(row.environment_input_id) if row.environment_input_id else None
+        ),
+        "dataset_version": _bounded(record.get("dataset_version"), 303),
+        "environment": _bounded(record.get("environment"), 4000),
+        "parameters": _bounded(record.get("parameters"), 4000),
+        "metrics": metrics,
+    }
+    raw_protocol = record.get("protocol")
+    if isinstance(raw_protocol, dict):
+        experiment["protocol"] = {
+            "id": _bounded(raw_protocol.get("id") or raw_protocol.get("protocol_id"), 64),
+            "version": raw_protocol.get("version"),
+        }
+    elif record.get("protocol_id"):
+        experiment["protocol"] = {
+            "id": _bounded(record.get("protocol_id"), 64),
+            "version": record.get("protocol_version"),
+        }
+    return {
+        "contract": lab_runner.RUNNER_CONTRACT,
+        "kind": "experiment_flow",
+        "experiment": experiment,
+        "budget": {"max_seconds": MAX_JOB_SECONDS},
+        "authorization": {
+            "submitted_by": str(actor_id),
+            "submitted_at": submitted_at.isoformat(),
+        },
+    }
+
+
+def _submit_execution(db: Session, row: ExperimentRun, runner, actor_id: uuid.UUID) -> dict:
+    submitted_at = datetime.now(UTC)
+    job = _compile_experiment_job(row, actor_id, submitted_at)
+    try:
+        submission = runner.submit(job)
+    except lab_runner.RunnerError as exc:
+        raise ApiError(
+            502, "runner_error", "the experiment runner did not accept the job"
+        ) from exc
+    if isinstance(submission, str):
+        # Accept the old notebook-style contract where submit returns only the job id.
+        submission = {"status": "submitted", "job_id": submission}
+    elif not isinstance(submission, dict):
+        submission = {
+            name: getattr(submission, name, None)
+            for name in ("status", "job_id", "backend", "code")
+        }
+    if not isinstance(submission, dict):
+        raise ApiError(502, "runner_error", "the experiment runner answered unexpectedly")
+    if submission.get("status") == "unavailable":
+        raise ApiError(
+            503,
+            str(submission.get("code") or lab_runner.RUNNER_UNAVAILABLE),
+            "the experiment runner is unavailable",
+        )
+    job_id = submission.get("job_id")
+    if not isinstance(job_id, str) or not job_id.strip():
+        raise ApiError(
+            502, "runner_error", "the experiment runner did not return a usable job id"
+        )
+    backend = submission.get("backend")
+    execution = {
+        "job_id": job_id[:200],
+        "backend": _bounded(backend or getattr(runner, "name", ""), 64) or "runner",
+        "status": "submitted",
+        "submitted_at": submitted_at.isoformat(),
+        "logs": "",
+        "output": None,
+        "error": None,
+        "duration_ms": None,
+        "updated_at": submitted_at.isoformat(),
+    }
+    row.record = {**row.record, "execution": execution}
+    return execution
+
+
+def _apply_poll(execution: dict, outcome: dict) -> dict:
+    updated = dict(execution)
+    updated["status"] = str(outcome["status"])
+    if isinstance(outcome.get("logs"), str):
+        updated["logs"] = _bounded(outcome.get("logs"), MAX_LOG_CHARS)
+    if isinstance(outcome.get("output"), str):
+        updated["output"] = _bounded(outcome.get("output"), MAX_OUTPUT_CHARS)
+    if isinstance(outcome.get("error"), str):
+        updated["error"] = _bounded(outcome.get("error"), 500)
+    duration = outcome.get("duration_ms")
+    if isinstance(duration, int) and not isinstance(duration, bool):
+        updated["duration_ms"] = duration
+    updated["updated_at"] = _now_iso()
+    return updated
+
+
+def _refresh_execution(db: Session, project_id: uuid.UUID, run_id: uuid.UUID) -> dict:
+    """Return the stored execution, polling the bridge when a job is still active.
+
+    A polling failure keeps the last real status and records the transport error; it never
+    turns an unknown outcome into success.
+    """
+
+    row = db.scalar(_scope(project_id).where(ExperimentRun.id == run_id))
+    if row is None:
+        raise not_found("experiment run")
+    execution = row.record.get("execution")
+    if not isinstance(execution, dict):
+        raise ApiError(404, "execution_missing", "this run has not been submitted")
+    if not execution.get("job_id") or execution.get("status") not in ACTIVE_EXECUTION:
+        return execution
+    runner = lab_runner.get_runner()
+    if getattr(runner, "status", "unavailable") == "unavailable":
+        return execution
+    # Re-read under a row lock so two viewers cannot overwrite each other's poll result.
+    row = _locked_run(db, project_id, run_id)
+    current = row.record.get("execution")
+    if not isinstance(current, dict):
+        return execution
+    if not current.get("job_id") or current.get("status") not in ACTIVE_EXECUTION:
+        return current
+    try:
+        outcome = runner.poll(str(current["job_id"]))
+        if not isinstance(outcome, dict):
+            outcome = {
+                "status": getattr(outcome, "status", None),
+                "logs": getattr(outcome, "logs", None),
+                "output": getattr(outcome, "output", None),
+                "error": getattr(outcome, "error", None)
+                or getattr(outcome, "error_message", None),
+                "duration_ms": getattr(outcome, "duration_ms", None),
+            }
+    except lab_runner.RunnerError as exc:
+        updated = {
+            **current,
+            "error": f"poll failed: {type(exc).__name__}"[:500],
+            "updated_at": _now_iso(),
+        }
+    else:
+        if outcome.get("status") not in {"running", "succeeded", "failed"}:
+            updated = {
+                **current,
+                "error": "runner returned an unknown status",
+                "updated_at": _now_iso(),
+            }
+        else:
+            updated = _apply_poll(current, outcome)
+    row.record = {**row.record, "execution": updated}
+    db.commit()
+    return updated
+
+
+@router.post("/{run_id}/execute", response_model=ExecutionOut)
+def execute_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ExecutionOut:
+    require_writable_project(db, user, project_id)
+    project = db.get_one(Project, project_id, with_for_update=True, populate_existing=True)
+    if project.status != "active":
+        raise ApiError(409, "project_archived", "archived projects are read-only")
+    row = _locked_run(db, project_id, run_id)
+    current = row.record.get("execution")
+    if isinstance(current, dict) and current.get("status") in ACTIVE_EXECUTION:
+        raise ApiError(
+            409, "execution_in_progress", "this run already has a job in progress"
+        )
+    runner = _require_runner()
+    execution = _submit_execution(db, row, runner, user.id)
+    db.commit()
+    response.headers["Cache-Control"] = PRIVATE
+    return ExecutionOut(**execution)
+
+
+@router.get("/{run_id}/execution", response_model=ExecutionOut)
+def read_execution(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> ExecutionOut:
+    require_project(db, user, project_id)
+    response.headers["Cache-Control"] = PRIVATE
+    return ExecutionOut(**_refresh_execution(db, project_id, run_id))
+
+
+@router.get("/{run_id}/logs")
+def read_execution_logs(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    require_project(db, user, project_id)
+    response.headers["Cache-Control"] = PRIVATE
+    execution = _refresh_execution(db, project_id, run_id)
+    return {
+        "job_id": execution.get("job_id"),
+        "backend": execution.get("backend", "runner"),
+        "status": execution.get("status", "unknown"),
+        "logs": execution.get("logs", ""),
+        "output": execution.get("output"),
+        "error": execution.get("error"),
+        "duration_ms": execution.get("duration_ms"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# LAB-21: deterministic environment snapshot and a distinct rerun.
+# ---------------------------------------------------------------------------
+
+
+def _input_snapshot(
+    db: Session, project_id: uuid.UUID, ident: uuid.UUID | None, kind: Kind
+) -> dict | None:
+    if ident is None:
+        return None
+    row = db.scalar(
+        select(ExperimentInputVersion).where(
+            ExperimentInputVersion.id == ident,
+            ExperimentInputVersion.project_id == project_id,
+            ExperimentInputVersion.kind == kind,
+        )
+    )
+    if row is None:
+        return {"id": str(ident), "kind": kind, "missing": True}
+    return {
+        "id": str(row.id),
+        "kind": row.kind,
+        "name": row.name,
+        "version": row.version,
+        "sha256": row.sha256,
+        "source": row.source,
+    }
+
+
+def _environment_snapshot(db: Session, row: ExperimentRun) -> dict:
+    record = row.record
+    seed = record.get("seed")
+    core = {
+        "schema_version": 1,
+        "project_id": str(row.project_id),
+        "run_id": str(row.id),
+        "dataset": _input_snapshot(db, row.project_id, row.dataset_input_id, "dataset"),
+        "environment": _input_snapshot(
+            db, row.project_id, row.environment_input_id, "environment"
+        ),
+        "parameters": _bounded(record.get("parameters"), 4000),
+        "seed": seed if isinstance(seed, int) and not isinstance(seed, bool) else 0,
+        "commit": _bounded(record.get("commit"), 64),
+        # A safe subset only: never environment variables, secrets or paths.
+        "runtime": {
+            "python_version": platform.python_version(),
+            "python_implementation": platform.python_implementation(),
+            "platform": sys.platform,
+            "machine": platform.machine(),
+        },
+    }
+    digest = hashlib.sha256(_canonical_json(core)).hexdigest()
+    return {**core, "sha256": digest}
+
+
+@router.post("/{run_id}/environment-snapshot", response_model=EnvironmentSnapshotOut)
+def capture_environment_snapshot(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> EnvironmentSnapshotOut:
+    require_writable_project(db, user, project_id)
+    project = db.get_one(Project, project_id, with_for_update=True, populate_existing=True)
+    if project.status != "active":
+        raise ApiError(409, "project_archived", "archived projects are read-only")
+    row = _locked_run(db, project_id, run_id)
+    snapshot = _environment_snapshot(db, row)
+    row.record = {**row.record, "environment_snapshot": snapshot}
+    db.commit()
+    response.headers["Cache-Control"] = PRIVATE
+    return EnvironmentSnapshotOut(**snapshot)
+
+
+def create_rerun(
+    db: Session,
+    *,
+    project: Project,
+    original: ExperimentRun,
+    actor_id: uuid.UUID,
+    submit: bool = False,
+) -> ExperimentRun:
+    """Create a new run from the original's inputs and parameters; never mutate it."""
+
+    record = {
+        key: value
+        for key, value in original.record.items()
+        if key not in {"execution", "environment_snapshot", "rerun_of"}
+    }
+    record["rerun_of"] = str(original.id)
+    row = ExperimentRun(
+        project_id=project.id,
+        created_by=actor_id,
+        dataset_input_id=original.dataset_input_id,
+        environment_input_id=original.environment_input_id,
+        record=record,
+    )
+    db.add(row)
+    db.flush()
+    if submit:
+        runner = _require_runner()
+        _submit_execution(db, row, runner, actor_id)
+    events.record(
+        db,
+        event_type="experiment_run.rerun",
+        object_type="experiment_run",
+        object_id=row.id,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        actor_id=actor_id,
+        payload={"rerun_of": str(original.id), "submitted": bool(submit)},
+    )
+    return row
+
+
+@router.post("/{run_id}/rerun", response_model=RunOut, status_code=201)
+def rerun_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    response: Response,
+    payload: RerunRequest | None = None,
+    submit: bool = Query(False),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> RunOut:
+    if payload is not None:
+        submit = submit or payload.submit
+    require_writable_project(db, user, project_id)
+    project = db.get_one(Project, project_id, with_for_update=True, populate_existing=True)
+    if project.status != "active":
+        raise ApiError(409, "project_archived", "archived projects are read-only")
+    original = _locked_run(db, project_id, run_id)
+    if submit:
+        # Refuse before creating a row when no bridge exists.
+        _require_runner()
+    try:
+        row = create_rerun(
+            db, project=project, original=original, actor_id=user.id, submit=submit
+        )
+    except lab_runner.RunnerError as exc:
+        db.rollback()
+        raise ApiError(
+            502, "runner_error", "the experiment runner did not accept the job"
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    result = _output(db, row)
+    db.commit()
+    result.mlflow = mlflow_tracking.log_experiment_run(
+        settings, project_id=project_id, run_id=row.id, record=row.record
+    )
+    response.headers["Cache-Control"] = PRIVATE
+    return result
 
 
 @router.get("/{run_id}/manifest")

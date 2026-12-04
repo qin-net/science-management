@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Manuscript } from "@/components/Manuscript";
 import { ErrorNotice, Loading } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, ApiFailure } from "@/lib/api";
 import { useResource } from "@/lib/useResource";
 
 type Materials = {
@@ -19,6 +19,82 @@ type Materials = {
 };
 
 const PAGE_SIZE = 10;
+
+type DeliveryManifest = {
+  schema_version: number;
+  project_id: string;
+  project_name: string;
+  generated_at: string;
+  complete: boolean;
+  members: { path: string; kind: string; size_bytes: number; sha256: string }[];
+  missing: { item: string; reason: string }[];
+};
+
+const MISSING_LABEL: Record<string, string> = {
+  manuscript: "最新稿件",
+  weekly_report_archive: "周报成果归档",
+  literature_matrix: "文献矩阵",
+  literature_matrix_truncated: "文献矩阵（截断）",
+  experiment_manifests: "实验记录清单",
+  experiment_manifests_truncated: "实验记录清单（截断）",
+};
+
+/** Download a unified project delivery ZIP and surface any explicit missing items. */
+function DeliveryPack({ projectId }: { projectId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [manifest, setManifest] = useState<DeliveryManifest | null>(null);
+  const [error, setError] = useState<ApiFailure | null>(null);
+  const endpoint = `/projects/${projectId}/delivery-pack`;
+
+  async function download() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const data = await api<DeliveryManifest>(`${endpoint}?manifest_only=true`);
+      setManifest(data);
+      const link = document.createElement("a");
+      link.href = `/api/v1${endpoint}`;
+      link.download = `project-delivery-${projectId.slice(0, 8)}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack" aria-label="项目交付包">
+      <div className="row">
+        <button type="button" disabled={busy} onClick={() => void download()}>
+          {busy ? "打包中…" : "下载项目交付包"}
+        </button>
+        <span className="small muted">ZIP 包含最新稿件、周报成果、实验记录清单和文献矩阵；运行时即时组装，不写入磁盘。</span>
+      </div>
+      {error && <ErrorNotice error={error} />}
+      {manifest && (
+        <div className="notice info" data-testid="delivery-pack-manifest">
+          <p>
+            包含 {manifest.members.length} 个文件
+            {manifest.complete ? "，资料齐全。" : "，部分资料缺失。"}
+          </p>
+          {manifest.missing.length > 0 && (
+            <ul>
+              {manifest.missing.map((item) => (
+                <li key={item.item}>
+                  {MISSING_LABEL[item.item] ?? item.item}：{item.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function IndexPages({ label, offset, total, onChange }: {
   label: string;
@@ -74,6 +150,7 @@ export function ProjectMaterials({ projectId, canWrite, refresh }: {
         <a href="#project-meetings">组会{data && `（${data.meetings}）`}</a>
         <a href="#project-reports">项目周报</a>
       </nav>
+      <DeliveryPack projectId={projectId} />
       {resource.loading && <Loading />}
       {resource.error && <ErrorNotice error={resource.error} onRetry={resource.reload} />}
       {data && (

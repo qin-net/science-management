@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { ExperimentMetricCharts } from "@/components/ExperimentMetricCharts";
 import { ErrorNotice, Loading, formatTime } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
@@ -10,8 +10,29 @@ type Summary = { id: string; title: string; outcome: "completed" | "failed"; cre
 type Input = { id: string; name: string; version: string; source: string; sha256: string | null };
 type Kind = "dataset" | "environment";
 type Metric = { name: string; unit: string; value: number };
-type Run = Summary & { metrics: Metric[]; dataset_input: Input | null; environment_input: Input | null; commit: string; dataset_version: string; environment: string; seed: number; parameters: string; result: string };
+type Execution = {
+  job_id: string | null;
+  backend: string;
+  status: string;
+  submitted_at: string | null;
+  logs: string;
+  output: string | null;
+  error: string | null;
+  duration_ms: number | null;
+  updated_at: string | null;
+};
+type Run = Summary & {
+  metrics: Metric[]; dataset_input: Input | null; environment_input: Input | null;
+  commit: string; dataset_version: string; environment: string; seed: number;
+  parameters: string; result: string; execution?: Execution | null;
+};
 type Page = { items: Summary[]; has_more: boolean };
+const EXECUTION_LABEL: Record<string, string> = {
+  submitted: "已提交", running: "运行中", succeeded: "成功", failed: "失败", unavailable: "不可用",
+};
+function executionActive(execution: Execution | null): boolean {
+  return execution?.status === "submitted" || execution?.status === "running";
+}
 const OUTCOME = { completed: "已完成", failed: "失败" };
 const LABELS = { commit: "Git 提交", dataset_version: "数据版本", environment: "环境", seed: "随机种子", parameters: "参数", result: "结果或失败说明" } as const;
 const LIMIT = 10;
@@ -249,6 +270,151 @@ function Attachments({ url, canWrite }: { url: string; canWrite: boolean }) {
   </section>;
 }
 
+function ExecutionPanel({ url, canWrite }: { url: string; canWrite: boolean }) {
+  const executionUrl = `${url}/execution`;
+  const [execution, setExecution] = useState<Execution | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<Execution>(executionUrl)
+      .then((data) => { if (!cancelled) setExecution(data); })
+      .catch((failure) => {
+        // A run that was never submitted has no execution yet; that is not an error.
+        if (failure instanceof ApiFailure && failure.status === 404) return;
+        if (!cancelled) setError(failure as ApiFailure);
+      })
+      .finally(() => { if (!cancelled) setChecked(true); });
+    return () => { cancelled = true; };
+  }, [executionUrl]);
+
+  useEffect(() => {
+    if (!executionActive(execution)) return;
+    const timer = setTimeout(() => {
+      api<Execution>(executionUrl)
+        .then(setExecution)
+        .catch((failure) => setError(failure as ApiFailure));
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [execution, executionUrl]);
+
+  async function execute() {
+    if (busy || executionActive(execution)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setExecution(await sendJson<Execution>(`${url}/execute`, "POST"));
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const unavailable = error?.code === "runner_unavailable";
+  return <section aria-label="实验执行与日志">
+    <h3>执行与日志</h3>
+    <p className="muted small">平台不会执行任意 shell；只有部署配置了执行桥接（NOTEBOOK_RUNNER_URL）时，才会提交这份编译后的任务并轮询真实状态。</p>
+    {canWrite && <button type="button" disabled={busy || executionActive(execution)} onClick={() => void execute()}>
+      {busy ? "提交中…" : executionActive(execution) ? "运行中…" : "运行"}
+    </button>}
+    {unavailable && <div className="notice info" data-testid="execution-unavailable">
+      当前部署未配置实验执行桥接，无法提交任务；实验记录与结果说明仍然保留。
+    </div>}
+    {error && !unavailable && <ErrorNotice error={error} />}
+    {checked && !execution && !error && <p className="muted small">尚未提交执行。</p>}
+    {execution && <div className="stack" data-testid="execution-panel">
+      <div className="row">
+        <span>状态：{EXECUTION_LABEL[execution.status] ?? execution.status}</span>
+        <span className="muted small">后端：{execution.backend}</span>
+        {execution.job_id && <span className="muted small">任务 ID：{execution.job_id}</span>}
+        {execution.duration_ms !== null && <span className="muted small">耗时 {execution.duration_ms} ms</span>}
+      </div>
+      {execution.error && <p className="notice warn">{execution.error}</p>}
+      {execution.output && <div>
+        <strong>输出</strong>
+        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 240, overflow: "auto" }}>{execution.output}</pre>
+      </div>}
+      <div>
+        <strong>日志</strong>
+        <pre data-testid="execution-logs" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 240, overflow: "auto" }}>{execution.logs || "（暂无日志）"}</pre>
+      </div>
+    </div>}
+  </section>;
+}
+
+type ReproduceItem = {
+  kind: "dataset" | "environment" | "artifact";
+  id: string | null;
+  label: string;
+  status: "present" | "missing" | "changed";
+  detail: string | null;
+};
+type Reproduction = {
+  schema_version: number;
+  run_id: string;
+  status: "reproducible" | "drift" | "incomplete";
+  execution_claimed: boolean;
+  items: ReproduceItem[];
+  rerun: { performed: boolean; run_id?: string; reason?: string } | null;
+};
+const REPRODUCTION_LABEL = { reproducible: "可复现", drift: "有漂移", incomplete: "不完整" } as const;
+const ITEM_LABEL = { present: "存在", missing: "缺失", changed: "已变化" } as const;
+
+function ReproductionPanel({ url, canWrite }: { url: string; canWrite: boolean }) {
+  const [result, setResult] = useState<Reproduction | null>(null);
+  const [rerun, setRerun] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
+
+  async function check() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const query = rerun ? "?rerun=true" : "";
+      setResult(await sendJson<Reproduction>(`${url}/reproduce${query}`, "POST"));
+    } catch (failure) {
+      setError(failure as ApiFailure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section aria-label="复现检查">
+    <h3>复现检查</h3>
+    <p className="muted small">只核对所引用的数据集、环境与已存附件是否仍与记录一致；不会执行实验，也不代表结果已被复现。</p>
+    <div className="row">
+      <button type="button" disabled={busy} onClick={() => void check()}>
+        {busy ? "检查中…" : "复现检查"}
+      </button>
+      {canWrite && <label className="row">
+        <input type="checkbox" checked={rerun} disabled={busy} onChange={(event) => setRerun(event.target.checked)} />
+        检查通过时创建复跑记录
+      </label>}
+    </div>
+    {error && <ErrorNotice error={error} />}
+    {result && <div className="stack" data-testid="reproduction-result">
+      <p>状态：<strong>{REPRODUCTION_LABEL[result.status]}</strong>{!result.execution_claimed && <span className="muted small">（未执行实验）</span>}</p>
+      <ul className="list">
+        {result.items.map((item, index) => <li className="list-item" key={`${item.kind}:${item.id ?? index}`}>
+          <div className="row-between">
+            <span>{item.kind === "artifact" ? "附件" : item.kind === "dataset" ? "数据集" : "环境"} · {item.label || "未命名"}</span>
+            <span className={`badge ${item.status === "present" ? "succeeded" : "queued"}`}>{ITEM_LABEL[item.status]}</span>
+          </div>
+          {item.id && <span className="muted small" style={{ overflowWrap: "anywhere" }}>{item.id}</span>}
+          {item.detail && <span className="muted small">{item.detail}</span>}
+        </li>)}
+      </ul>
+      {result.rerun && (result.rerun.performed
+        ? <p>已创建复跑记录：<code>{result.rerun.run_id}</code>（原记录未修改）</p>
+        : <p className="muted small">未创建复跑记录：{result.rerun.reason}</p>)}
+    </div>}
+  </section>;
+}
+
 function Detail({ url, canWrite }: { url: string; canWrite: boolean }) {
   const item = useResource(() => api<Run>(url), url);
   return <div>
@@ -262,6 +428,8 @@ function Detail({ url, canWrite }: { url: string; canWrite: boolean }) {
     </div>)}</dl>}
     {!!item.data?.metrics.length && <ul aria-label="已登记指标">{item.data.metrics.map((metric) => <li key={JSON.stringify([metric.name, metric.unit])}>{metric.name}：{metric.value} {metric.unit}</li>)}</ul>}
     {item.data && <a href={`/api/v1${url}/manifest`}>下载实验记录清单</a>}
+    {item.data && <ExecutionPanel key={`${url}:execution`} url={url} canWrite={canWrite} />}
+    {item.data && <ReproductionPanel key={`${url}:reproduce`} url={url} canWrite={canWrite} />}
     {item.data && <Attachments url={url} canWrite={canWrite} />}
   </div>;
 }
