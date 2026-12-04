@@ -33,6 +33,7 @@ type MetricStatistics = {
   name: string; unit: string; baseline: StatisticsGroup; candidate: StatisticsGroup;
   difference: number | null; ci_low: number | null; ci_high: number | null;
   statistic: number | null; df: number | null; p_value: number | null;
+  adjusted_p_value?: number | null;
   method: string; method_label: string; effect_size: number | null; status: string; warnings: string[];
 };
 type Statistics = {
@@ -90,6 +91,7 @@ function ExperimentStatistics({ url, baselineId, candidateId }: {
             <th scope="col">基线 均值 ± 标准差</th><th scope="col">对比 均值 ± 标准差</th>
             <th scope="col">差值</th><th scope="col">95% 置信区间</th>
             <th scope="col">p 值（{stats.data.method_label}）</th>
+            <th scope="col">校正后 p（Holm）</th>
             <th scope="col">效应量（Cohen&apos;s d）</th><th scope="col">警告</th>
           </tr></thead>
           <tbody>{stats.data.metrics.length ? stats.data.metrics.map((metric) => <tr
@@ -101,9 +103,10 @@ function ExperimentStatistics({ url, baselineId, candidateId }: {
             <td>{formatNumber(metric.difference)}</td>
             <td>{formatCi(metric.ci_low, metric.ci_high)}</td>
             <td>{formatP(metric.p_value)}</td>
+            <td>{formatP(metric.adjusted_p_value ?? null)}</td>
             <td>{formatNumber(metric.effect_size)}</td>
             <td>{metric.warnings.join("；") || "—"}</td>
-          </tr>) : <tr><td colSpan={10}>所选记录没有可比较的指标。</td></tr>}</tbody>
+          </tr>) : <tr><td colSpan={11}>所选记录没有可比较的指标。</td></tr>}</tbody>
         </table>
       </div>
       <p className="muted small" data-testid="experiment-stats-warnings">警告：{stats.data.warnings.join("；")}</p>

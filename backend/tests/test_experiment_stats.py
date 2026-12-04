@@ -198,6 +198,14 @@ def _record(client, path: str, title: str, metrics: list[dict], outcome: str = "
     return response.json()["id"]
 
 
+def test_holm_bonferroni_is_monotone_and_skips_missing_values():
+    assert stats.holm_bonferroni([0.01, 0.04, None, 0.03]) == pytest.approx(
+        [0.03, 0.06, None, 0.06]
+    )
+    assert stats.holm_bonferroni([None, None]) == [None, None]
+    assert stats.holm_bonferroni([0.5]) == [0.5]
+
+
 def _statistics_params(baseline_ids, candidate_ids, **extra):
     params = [("baseline_id", item) for item in baseline_ids]
     params += [("candidate_id", item) for item in candidate_ids]
@@ -225,7 +233,7 @@ def test_statistics_permissions_selection_single_sample_and_archived(owner, outs
     assert body["baseline_ids"] == [baseline] and body["candidate_ids"] == [candidate]
     assert body["method"] == "welch" and body["seed"] == stats.DEFAULT_BOOTSTRAP_SEED
     assert body["excluded_failed_ids"] == []
-    assert "未做多重比较校正" in body["warnings"]
+    assert not any("Holm" in warning for warning in body["warnings"])
     (row,) = body["metrics"]
     assert row["name"] == "Accuracy" and row["unit"] == "%"
     assert row["baseline"]["run_ids"] == [baseline] and row["baseline"]["n"] == 1

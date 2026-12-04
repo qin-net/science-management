@@ -23,6 +23,7 @@ from researchos.experiment_stats import (
     METHOD_LABELS,
     METHOD_WELCH,
     compare_samples,
+    holm_bonferroni,
     sample_summary,
 )
 from researchos.models import ExperimentRun, Project, User
@@ -312,6 +313,8 @@ class MetricStatistics(BaseModel):
     statistic: float | None
     df: float | None
     p_value: float | None
+    # Holm–Bonferroni adjustment within the metrics returned by this request.
+    adjusted_p_value: float | None = None
     method: str
     method_label: str
     effect_size: float | None
@@ -461,12 +464,19 @@ def metric_statistics(
             )
         )
 
+    adjusted = holm_bonferroni([metric.p_value for metric in metrics])
+    for metric, adjusted_p in zip(metrics, adjusted, strict=True):
+        metric.adjusted_p_value = adjusted_p
+    tested = sum(1 for value in adjusted if value is not None)
     warnings = []
     if excluded:
         warnings.append("已排除失败记录，不参与统计")
     if not metrics:
         warnings.append("所选记录没有可比较的指标")
-    warnings.append("未做多重比较校正")
+    if tested > 1:
+        warnings.append(f"p 值已按 Holm–Bonferroni 在同一响应的 {tested} 个指标内校正")
+    elif tested == 1:
+        warnings.append("只有 1 个指标有 p 值，未发生多重比较校正")
     response.headers["Cache-Control"] = PRIVATE
     return StatisticsOut(
         baseline_ids=baseline_ids,

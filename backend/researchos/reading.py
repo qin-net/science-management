@@ -74,6 +74,22 @@ def set_state(
     return _state(version.id, event)
 
 
+def read_versions(
+    db: Session, workspace_id: uuid.UUID, user_id: uuid.UUID
+) -> set[uuid.UUID]:
+    """Current personal reading state as version ids, for topic coverage grouping."""
+    latest = (
+        select(ResearchEvent.object_id, ResearchEvent.event_type)
+        .ext(distinct_on(ResearchEvent.object_id))
+        .where(*_personal_events(workspace_id, user_id))
+        .order_by(ResearchEvent.object_id, ResearchEvent.created_at.desc(), ResearchEvent.id.desc())
+        .subquery()
+    )
+    return set(
+        db.scalars(select(latest.c.object_id).where(latest.c.event_type == MARKED))
+    )
+
+
 def coverage_by_project(
     db: Session, workspace_id: uuid.UUID, user_id: uuid.UUID
 ) -> dict[uuid.UUID, ReadingCoverage]:

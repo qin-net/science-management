@@ -782,6 +782,9 @@ class ResearchEvent(Base):
     object_type: Mapped[str] = mapped_column(String(32))
     object_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     payload: Mapped[dict] = mapped_column(JSONB, default=dict)
+    # Full object state at write time for objects without immutable version rows. Kept out of
+    # the public activity payload; only the time-machine snapshot endpoint reads it.
+    snapshot: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = timestamp()
 
 

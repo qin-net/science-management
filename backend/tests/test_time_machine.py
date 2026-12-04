@@ -339,17 +339,35 @@ def test_snapshot_reports_paper_version_and_milestone_at_the_event(owner: Accoun
     assert datetime.fromisoformat(revision["recorded_at"]).utcoffset() == timedelta(0)
 
 
-def test_snapshot_refuses_to_invent_states_for_unversioned_objects(owner: Account):
+def test_snapshot_reports_task_state_and_keeps_older_events_immutable(owner: Account):
     project = owner.new_project()["id"]
     task = owner.client.post(
         f"/api/v1/projects/{project}/tasks", json={"title": "No history"}
     )
     assert task.status_code == 201, task.text
+    created_task = task.json()
+    updated = owner.client.patch(
+        f"/api/v1/projects/{project}/tasks/{created_task['id']}",
+        json={"expected_version": created_task["version"], "status": "doing"},
+    )
+    assert updated.status_code == 200, updated.text
     events = project_events(owner, project)
     created = next(e for e in events if e["event_type"] == "task.created")
+    changed = next(e for e in events if e["event_type"] == "task.updated")
+
     body = snapshot(owner, event_id=created["id"]).json()
-    assert body["items"] == []
-    assert body["unavailable"][0]["reason"] == "version_history_not_recorded"
+    assert body["unavailable"] == []
+    item = body["items"][0]
+    assert item["label"] == "任务当时状态" and item["version"] == 1
+    assert item["details"]["title"] == "No history"
+    assert item["details"]["status"] == "todo"
+
+    newer = snapshot(owner, event_id=changed["id"]).json()["items"][0]
+    assert newer["version"] == 2 and newer["details"]["status"] == "doing"
+    # The created event still returns the old state, not today's row.
+    assert snapshot(owner, event_id=created["id"]).json()["items"][0]["details"][
+        "status"
+    ] == "todo"
 
     before = snapshot(
         owner, event_id=created["id"], at=datetime.now(UTC).isoformat()
@@ -392,9 +410,18 @@ def test_snapshot_object_mode_checks_workspace_and_time(owner: Account, outsider
     )
     assert foreign.status_code == 404
 
-    unsupported = snapshot(
+    no_snapshot = snapshot(
         owner,
         object_type="task",
+        object_id=str(uuid.uuid4()),
+        at=(now + timedelta(hours=1)).isoformat(),
+    )
+    assert no_snapshot.status_code == 200, no_snapshot.text
+    assert no_snapshot.json()["unavailable"][0]["reason"] == "snapshot_not_recorded"
+
+    unsupported = snapshot(
+        owner,
+        object_type="glossary_term",
         object_id=str(uuid.uuid4()),
         at=(now + timedelta(hours=1)).isoformat(),
     )

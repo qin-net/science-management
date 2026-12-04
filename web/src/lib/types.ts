@@ -462,6 +462,12 @@ export type ReadingCoverage = {
   read_versions: number;
 };
 
+export type OverviewTopicCoverage = {
+  term: string;
+  papers: number;
+  read_papers: number;
+};
+
 export type OverviewProject = {
   id: string;
   name: string;
@@ -471,6 +477,7 @@ export type OverviewProject = {
   noted_paper_count: number;
   tasks: Record<TaskStatus | "overdue", number>;
   reading_coverage?: ReadingCoverage;
+  reading_topics?: OverviewTopicCoverage[];
   writing_progress?: {
     manuscripts: number;
     outline_only: number;

@@ -122,6 +122,40 @@ def test_coverage_ignores_previous_versions_and_metadata_only_documents(owner: A
     assert overview(owner)["reading_coverage"] == {"current_versions": 1, "read_versions": 1}
 
 
+def test_topic_coverage_uses_visible_titles_and_counts_reads(owner: Account):
+    project = owner.new_project()["id"]
+    first = owner.upload(
+        project,
+        text_pdf("Graph one", title="Graph neural networks for protein design"),
+    )
+    second = owner.upload(
+        project,
+        text_pdf("Graph two", title="Graph neural networks for molecule design"),
+    )
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    paper = first.json()
+    other = second.json()
+    for row, title in (
+        (paper, "Graph neural networks for protein design"),
+        (other, "Graph neural networks for molecule design"),
+    ):
+        patched = owner.client.patch(
+            f"/api/v1/projects/{project}/papers/{row['id']}", json={"title": title}
+        )
+        assert patched.status_code == 200, patched.text
+    version = paper["current_version"]["id"]
+    endpoint = f"/api/v1/projects/{project}/papers/{paper['id']}/versions/{version}/reading"
+    assert owner.client.put(endpoint, json={"read": True}).status_code == 200
+
+    topics = card(overview(owner), project)["reading_topics"]
+    terms = {topic["term"]: topic for topic in topics}
+    assert terms["graph"] == {"term": "graph", "papers": 2, "read_papers": 1}
+    # Each paper contributes a term once even when it repeats in title and abstract.
+    assert terms["neural"]["papers"] == 2
+    assert len(topics) <= 8
+
+
 def test_deleted_pdf_version_drops_out_of_reading_coverage(owner: Account):
     project, paper, version = target(owner)
     assert Worker().run_once()
