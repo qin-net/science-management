@@ -23,7 +23,7 @@ from researchos.errors import ApiError
 try:  # authlib may route its token call through the httpx2 transport
     import httpx2 as _httpx2
 except ImportError:  # pragma: no cover - httpx2 is an optional transitive dependency
-    _httpx2 = None
+    _httpx2 = None  # type: ignore[assignment]
 
 _HTTP_ERRORS = (httpx.HTTPError, OSError) + ((_httpx2.HTTPError,) if _httpx2 else ())
 

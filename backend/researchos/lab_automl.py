@@ -18,7 +18,7 @@ from typing import Any, cast
 try:  # Optional dependency: the release venv does not have to ship Optuna.
     import optuna
 except ImportError:  # pragma: no cover - exercised by the fallback tests
-    optuna = None
+    optuna = None  # type: ignore[assignment]
 
 MAX_COMBINATIONS = 1000
 MAX_FALLBACK_POINTS = 100

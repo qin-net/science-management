@@ -10,7 +10,6 @@ import tempfile
 import uuid
 from datetime import UTC
 from pathlib import Path
-from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -1173,9 +1172,7 @@ def ask_advisor(
         )
     numbered = list(enumerate(segments, start=1))
     by_number = {number: segment for number, segment in numbered}
-    prompt = meeting_recording.build_advisor_prompt(
-        cast("list[tuple[int, object]]", numbered), payload.question
-    )
+    prompt = meeting_recording.build_advisor_prompt(numbered, payload.question)
     model.require_configured(settings)
     call: ModelCall | None = None
     try:
