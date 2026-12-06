@@ -9,7 +9,7 @@
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
-| HOME-01 | 科研进度总览 | P0 | 进行中 | 首页按未取消任务显示完成进度，区分空项目，展示逾期和前置等待数量及统计口径；远端 N6 通过。里程碑与任务的综合进度待补。 |
+| HOME-01 | 科研进度总览 | P0 | 进行中 | 首页按未取消任务显示完成进度，区分空项目，展示逾期和前置等待数量及统计口径；远端 N6 通过。任务与里程碑各自使用自己的分母分列展示（`api/overview.py`、specs/home-metrics-contract），尚无合并为单一综合进度的口径。 |
 | HOME-02 | AI 科研日报 | P1 | 进行中 | 服务端按 UTC 日聚合事件，结构化中文报告与来源校验及首页面板已实现（specs/daily-report）；本地静态检查通过，远端验收待补。 |
 | HOME-03 | 智能任务面板 | P0 | 完成 | 首页汇总本人待办、优先级与等待项。已验收手动增删前置、AI 草案确认后保存依赖、刷新保持及环路拒绝（specs/005、015、046）。 |
 | HOME-04 | 论文写作进度 | P1 | 完成 | 按当前稿件版本显示人工确认章节、出处状态和更新时间。远端 API 与 Chromium HOME-04 通过，修订后须重新确认，旧稿可回查。 |
@@ -18,7 +18,7 @@
 | HOME-07 | 科研时间轴 | P0 | 进行中 | 首页面板可从里程碑活动打开相应版本，远端 G2 通过。新增事件快照：任务、笔记、组会、投稿的创建/更新/删除写入 `research_events.snapshot`，时间轴回查当时的对象状态而不是今天的行；迁移 0067，`test_snapshot_reports_task_state_and_keeps_older_events_immutable` 本地通过，远端迁移/验收待补。 |
 | HOME-08 | 学术热点雷达 | P1 | 完成 | 首页、项目检索范围、新旧论文差异和每日定时订阅已实现；远端专用库调度回归、S028 Chromium 通过（specs/028、030、031、radar-schedule-contract）。 |
 | HOME-09 | 下一步科研建议 | P1 | 进行中 | 首页按规则从任务期限/前置、里程碑、投稿、写作和阅读缺口排出可追溯建议，只读不落库、不调用模型（specs/home-next-steps）；本地 compileall、check_requirements 与 tsc 通过，远端验收待补。 |
-| HOME-10 | 组会倒计时 | P0 | 进行中 | 项目页登记组会，首页显示下一次组会和还剩多久（specs/010）；带时区周期、改期与取消（specs/meeting-recurrence）；日历导出已实现（specs/meeting-calendar-export）；提醒通知与录音纪要已有实现。新增 `POST /projects/{id}/meetings/import-ics`：导入 UTC 单次 VEVENT，按标题+开始时间去重，拒绝 RRULE/TZID/全天事件；`test_ics_import_creates_one_off_events_and_skips_duplicates` 本地通过，远端验收待补。 |
+| HOME-10 | 组会倒计时 | P0 | 进行中 | 项目页登记组会，首页显示下一次组会和还剩多久（specs/010）；带时区周期、改期与取消（specs/meeting-recurrence）；日历导出已实现（specs/meeting-calendar-export）；提醒通知（默认站内信，邮件渠道需配置 SMTP；specs/notifications.md）与录音纪要已有实现。新增 `POST /projects/{id}/meetings/import-ics`：导入 UTC 单次 VEVENT，按标题+开始时间去重，拒绝 RRULE/TZID/全天事件；`test_ics_import_creates_one_off_events_and_skips_duplicates` 本地通过，远端验收待补。 |
 | HOME-11 | 投稿倒计时 | P1 | 进行中 | 项目页手动维护投稿目标（名称、绝对截止时刻、显示时区、日期来源、核实时间），首页显示下一次投稿与剩余时间（specs/submission-deadline）。本地静态检查通过，远端 PostgreSQL/Chromium 验收待补。 |
 | HOME-12 | 科研能力画像 | P3 | 进行中 | 首页只读画像接口按查看者计算阅读、笔记、写作、任务、实验与组会/周报六个维度，逐项返回分子/分母、数据窗口、最小样本和规则，样本不足明确标数据不足（specs/research-capability-profile）。本地静态检查通过，远端验收待补。 |
 | HOME-13 | Research Pulse 风险/机会 | P2 | 进行中 | specs/research-pulse.md：首页只读脉搏接口按活动项目确定性计算任务/里程碑逾期、14 天重复实验失败、14 天停滞、14 天内投稿和多任务涌现六类风险信号，带规则 ID、严重级别、UTC 事实与证据链接；可选模型解释只基于已计算事实，无模型/失败/输出越界时回退，反馈仅存浏览器会话。新增 `kind=risk/opportunity` 与三类机会规则：7 天内本人阅读 ≥3 篇（`reading_momentum`）、30 天内投稿且已有草稿（`manuscript_submission_window`）、30 天内被 ≥2 次运行复用的数据集（`reusable_dataset`）；风险排序保持不变，机会排在风险之后。`test_research_pulse.py` 与 `test_project_analytics.py` 本地 30 项通过，远端 PostgreSQL/Chromium 验收待补。 |
@@ -46,7 +46,7 @@
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
 | READ-01 | PDF 上传与阅读 | P0 | 完成 | specs/001 覆盖上传校验、PDF.js 三栏阅读、原生目录、换版、损坏书签和版本内问答。specs/041 在私有 S3 网关上通过迁移与故障测试，以及 26 项阅读和问答浏览器用例。 |
-| READ-02 | 结构、章节识别 | P0 | 进行中 | 阅读器展示指定 PDF 版本的 Docling 章节及表格定位，PDFium 仍可独立阅读。远端 API、版本定位和 PDFium 回退浏览器用例通过；真实复杂版面及扫描件验收待补。 |
+| READ-02 | 结构、章节识别 | P0 | 进行中 | 阅读器展示指定 PDF 版本的 Docling 章节及表格定位（需配置 `DOCLING_PYTHON`，默认 `PARSER_DEFAULT=pdfium`），PDFium 仍可独立阅读。远端 API、版本定位和 PDFium 回退浏览器用例通过；真实复杂版面及扫描件验收待补。 |
 | READ-03 | 公式识别与解释 | P1 | 进行中 | `specs/read-formula-detect.md`：按当前 PDF 版本确定性识别公式区域并返回块/页码/码点区间证据；选中公式后复用模型网关生成聚焦 AI 解释，逐字引文服务端校验、无效引文丢弃计数、固定标注「AI 解释」。本地静态检查通过，远端验收待补。 |
 | READ-04 | 图表提取 | P0 | 进行中 | PDFium 原文裁图和图注已按版本存储、可在阅读器跳转原页，真实样本和浏览器验收见 specs/018 §7；表格区域和 Docling 图表未覆盖 |
 | READ-05 | 参考文献与正文引文识别 | P1 | 进行中 | `specs/read-citations.md`：按当前 PDF 版本的解析块识别参考文献条目与正文编号/作者-年份标记，确定性匹配并报告未匹配与未引用，证据保留块/页码/区间；DOI 仅标注未核验。可选 GROBID TEI，失败回退并标注模式。本地静态检查与用例已写，远端验收待补。 |
@@ -65,7 +65,7 @@
 | READ-18 | 多篇论文对比 | P1 | 进行中 | specs/literature-comparison.md：项目内 2–5 篇文献按矩阵单元格并排对比，值/证据与「未提取」显式，逐维度按已记录的数据集/评价协议/指标/研究对象判断可比性，条件不同标不可比或需人工确认，不排序、不打分、不调用模型；本地静态检查通过，远端验收待补。 |
 | READ-19 | 方法动画/模型结构/算法执行 | P3 | 进行中 | 单篇、指定 PDF 版本；四个标准模板（Transformer 堆叠、CNN 链、训练循环、排序算法）；模型只填字段，服务端校验类型/维度/边并生成几何；逐字证据与字段舍弃计数；unsupported/empty/缓存与 viewer 读取，见 specs/read-method-animation.md。本地静态检查通过；远端 PostgreSQL/Chromium 验收待补。 |
 | READ-20 | 张量维度与公式推导 | P3 | 进行中 | 按 PDF 版本与选中块/公式片段提取符号、张量维度、公式、推导步骤与前提，逐字引文经服务端校验，作者陈述与模型推断分开，无公式显式标未找到（specs/047-p3-tensor-formula.md）。本地静态检查通过，远端验收待补。 |
-| READ-21 | 单篇/多篇论文 AI 问答 | P0 | 完成 | PaperQA2 2026.8.12 接入项目与阅读器问答。验收文献选择、多轮选区、长文原文召回、越权拒绝、无依据和出处定位。合成 PDF 跑通真实 DeepSeek 网关与 Chromium 回归（specs/007、044、045）。可选 RAGFlow 检索后端见 specs/ragflow-retrieval，不改变现有问答路径。 |
+| READ-21 | 单篇/多篇论文 AI 问答 | P0 | 完成 | PaperQA2 2026.8.12 接入项目与阅读器问答。验收文献选择、多轮选区、长文原文召回、越权拒绝、无依据和出处定位。合成 PDF 经 Anthropic Messages 协议跑通真实 DeepSeek 网关与 Chromium 回归（specs/007、044、045）。可选 RAGFlow 检索后端见 specs/ragflow-retrieval，不改变现有问答路径。 |
 
 ## MATRIX 文献矩阵
 
