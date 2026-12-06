@@ -452,7 +452,7 @@ def password_reset_confirm(
     except (password_reset.ResetTokenError, ValueError, KeyError, TypeError):
         raise ApiError(
             400, "invalid_reset_token", "the password reset token is invalid or has expired"
-        )
+        ) from None
     user = db.get(User, user_id)
     if user is None:
         raise ApiError(

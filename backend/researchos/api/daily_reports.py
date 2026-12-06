@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, StrictStr
@@ -199,7 +199,7 @@ def _titles(
         wanted.setdefault(event.object_type, set()).add(event.object_id)
     titles: dict[tuple[str, uuid.UUID], str | None] = {}
 
-    simple = {
+    simple: dict[str, tuple[Any, Any, Any]] = {
         "project": (Project, Project.name, Project.workspace_id),
         "paper": (Paper, Paper.title, Paper.workspace_id),
         "task": (Task, Task.title, Task.workspace_id),

@@ -382,7 +382,7 @@ def collect_evidence(
     wanted = _terms(query[:20_000])
     if not wanted:
         return []
-    scored: list[tuple[int, str, uuid.UUID, str, str, int | None]] = []
+    scored: list[tuple[int, Literal["paper_block", "note"], uuid.UUID, str, str, int | None]] = []
     blocks = db.execute(
         select(PaperBlock.id, PaperBlock.text, PaperBlock.page_no, Paper.id, Paper.title)
         .join(PaperVersion, PaperBlock.paper_version_id == PaperVersion.id)

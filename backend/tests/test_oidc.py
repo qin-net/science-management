@@ -46,7 +46,11 @@ def _b64url(raw: bytes) -> str:
 
 def _response(request, status: int, **kwargs):
     """Return a response type matching the client that sent the request."""
-    module = httpx2 if httpx2 is not None and type(request).__module__.startswith("httpx2") else httpx
+    module = (
+        httpx2
+        if httpx2 is not None and type(request).__module__.startswith("httpx2")
+        else httpx
+    )
     return module.Response(status, **kwargs)
 
 

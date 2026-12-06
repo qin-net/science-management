@@ -6,8 +6,9 @@ a field list, validators and builders here, not accepting free-form model output
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 Language = Literal["zh", "en"]
 FieldKind = Literal["int", "float", "enum", "enum_list", "string"]
@@ -75,12 +76,12 @@ def coerce_value(spec: FieldSpec, raw: str) -> Any:
             raise FieldValueError("not_number", f"{spec.key} must be a number")
         value = float(text)
     elif spec.kind == "enum":
-        value = _normalize_token(text)
-        if value not in spec.values:
+        normalized = _normalize_token(text)
+        if normalized not in spec.values:
             raise FieldValueError(
                 "not_allowed", f"{spec.key} must be one of {', '.join(spec.values)}"
             )
-        return value
+        return normalized
     elif spec.kind == "enum_list":
         tokens = [token for token in _TOKEN_RE.split(text) if token]
         values = [_normalize_token(token) for token in tokens]
@@ -373,7 +374,9 @@ def _transformer_steps(config: dict[str, Any], language: str) -> list[dict[str, 
         if overflow and position == shown:
             title = "其余块" if zh else "Remaining blocks"
             detail = (
-                f"同一结构重复 {overflow} 次。" if zh else f"The same block repeats {overflow} times."
+                f"同一结构重复 {overflow} 次。"
+                if zh
+                else f"The same block repeats {overflow} times."
             )
         else:
             title = f"第 {position} 个 Transformer 块" if zh else f"Transformer block {position}"
@@ -567,7 +570,7 @@ def _training_diagram(config: dict[str, Any], language: str) -> dict[str, Any]:
     nodes = [_node("data", "input", "数据批次" if zh else "Data batch", "dataloader", 0)]
     edges: list[dict[str, Any]] = []
     previous = "data"
-    for position, step in enumerate(config["steps"]):
+    for step in config["steps"]:
         node_id = f"step_{step}"
         title = _enum_label(step, language)
         detail = (
@@ -683,40 +686,170 @@ def _training_steps(config: dict[str, Any], language: str) -> list[dict[str, Any
 
 _SORT_STAGES: dict[str, tuple[tuple[str, str, str, str], ...]] = {
     "bubble_sort": (
-        ("从第一个元素开始", "Start at the first element", "从左到右扫描数组。", "Scan left to right."),
-        ("比较相邻元素", "Compare adjacent items", "比较当前元素与下一个元素。", "Compare the current pair."),
-        ("逆序则交换", "Swap if out of order", "顺序不符时交换两者。", "Swap them when they are misplaced."),
-        ("移动到下一对", "Move to the next pair", "窗口右移一个位置。", "Shift the window one place."),
-        ("最大值归位", "Largest item settles", "一轮结束后最大值到达末端。", "The largest item reaches the end."),
-        ("重复直到有序", "Repeat until sorted", "没有交换时算法结束。", "Stop when a pass makes no swap."),
+        (
+            "从第一个元素开始",
+            "Start at the first element",
+            "从左到右扫描数组。",
+            "Scan left to right.",
+        ),
+        (
+            "比较相邻元素",
+            "Compare adjacent items",
+            "比较当前元素与下一个元素。",
+            "Compare the current pair.",
+        ),
+        (
+            "逆序则交换",
+            "Swap if out of order",
+            "顺序不符时交换两者。",
+            "Swap them when they are misplaced.",
+        ),
+        (
+            "移动到下一对",
+            "Move to the next pair",
+            "窗口右移一个位置。",
+            "Shift the window one place.",
+        ),
+        (
+            "最大值归位",
+            "Largest item settles",
+            "一轮结束后最大值到达末端。",
+            "The largest item reaches the end.",
+        ),
+        (
+            "重复直到有序",
+            "Repeat until sorted",
+            "没有交换时算法结束。",
+            "Stop when a pass makes no swap.",
+        ),
     ),
     "insertion_sort": (
-        ("取下一个元素", "Take the next item", "从第二个元素开始。", "Start from the second item."),
-        ("向前比较", "Compare backwards", "与已排序部分从右向左比较。", "Compare with the sorted prefix."),
-        ("插入到位置", "Insert in place", "把元素放进正确的位置。", "Place the item into its slot."),
-        ("扩大已排序区", "Grow the sorted prefix", "已排序部分增加一个元素。", "The sorted prefix grows by one."),
-        ("重复直到有序", "Repeat until sorted", "处理完全部元素后结束。", "Stop after the last item."),
+        (
+            "取下一个元素",
+            "Take the next item",
+            "从第二个元素开始。",
+            "Start from the second item.",
+        ),
+        (
+            "向前比较",
+            "Compare backwards",
+            "与已排序部分从右向左比较。",
+            "Compare with the sorted prefix.",
+        ),
+        (
+            "插入到位置",
+            "Insert in place",
+            "把元素放进正确的位置。",
+            "Place the item into its slot.",
+        ),
+        (
+            "扩大已排序区",
+            "Grow the sorted prefix",
+            "已排序部分增加一个元素。",
+            "The sorted prefix grows by one.",
+        ),
+        (
+            "重复直到有序",
+            "Repeat until sorted",
+            "处理完全部元素后结束。",
+            "Stop after the last item.",
+        ),
     ),
     "selection_sort": (
-        ("确定当前位置", "Pick a position", "从左端开始确定待填位置。", "Start at the left position."),
-        ("寻找最小值", "Find the minimum", "在未排序部分扫描最小值。", "Scan the unsorted suffix."),
-        ("交换到当前位置", "Swap into place", "把最小值换到当前位置。", "Swap the minimum into place."),
-        ("右移位置", "Advance", "已排序区向右扩大一格。", "The sorted prefix grows by one."),
-        ("重复直到有序", "Repeat until sorted", "处理完最后一个位置后结束。", "Stop after the last position."),
+        (
+            "确定当前位置",
+            "Pick a position",
+            "从左端开始确定待填位置。",
+            "Start at the left position.",
+        ),
+        (
+            "寻找最小值",
+            "Find the minimum",
+            "在未排序部分扫描最小值。",
+            "Scan the unsorted suffix.",
+        ),
+        (
+            "交换到当前位置",
+            "Swap into place",
+            "把最小值换到当前位置。",
+            "Swap the minimum into place.",
+        ),
+        (
+            "右移位置",
+            "Advance",
+            "已排序区向右扩大一格。",
+            "The sorted prefix grows by one.",
+        ),
+        (
+            "重复直到有序",
+            "Repeat until sorted",
+            "处理完最后一个位置后结束。",
+            "Stop after the last position.",
+        ),
     ),
     "merge_sort": (
-        ("拆分数组", "Split the array", "递归把数组分成两半。", "Recursively split the array."),
-        ("排序子数组", "Sort the halves", "分别排序左右两半。", "Sort each half."),
-        ("比较队首", "Compare fronts", "合并时比较两个子数组的队首。", "Compare the two fronts."),
-        ("写出较小者", "Take the smaller", "把较小元素写入结果。", "Write the smaller item to the output."),
-        ("合并完成", "Merge done", "两半合并后整体有序。", "The merged array is sorted."),
+        (
+            "拆分数组",
+            "Split the array",
+            "递归把数组分成两半。",
+            "Recursively split the array.",
+        ),
+        (
+            "排序子数组",
+            "Sort the halves",
+            "分别排序左右两半。",
+            "Sort each half.",
+        ),
+        (
+            "比较队首",
+            "Compare fronts",
+            "合并时比较两个子数组的队首。",
+            "Compare the two fronts.",
+        ),
+        (
+            "写出较小者",
+            "Take the smaller",
+            "把较小元素写入结果。",
+            "Write the smaller item to the output.",
+        ),
+        (
+            "合并完成",
+            "Merge done",
+            "两半合并后整体有序。",
+            "The merged array is sorted.",
+        ),
     ),
     "quick_sort": (
-        ("选择主元", "Choose a pivot", "按论文给出的策略选主元。", "Use the stated pivot strategy."),
-        ("划分左右", "Partition", "小于主元的放左边，大于的放右边。", "Partition around the pivot."),
-        ("确定主元位置", "Pivot settles", "主元到达最终位置。", "The pivot reaches its final place."),
-        ("递归子区间", "Recurse", "对左右子区间重复划分。", "Recurse into both partitions."),
-        ("完成排序", "Sorted", "子区间长度为 0 或 1 时结束。", "Stop when a partition has 0 or 1 item."),
+        (
+            "选择主元",
+            "Choose a pivot",
+            "按论文给出的策略选主元。",
+            "Use the stated pivot strategy.",
+        ),
+        (
+            "划分左右",
+            "Partition",
+            "小于主元的放左边，大于的放右边。",
+            "Partition around the pivot.",
+        ),
+        (
+            "确定主元位置",
+            "Pivot settles",
+            "主元到达最终位置。",
+            "The pivot reaches its final place.",
+        ),
+        (
+            "递归子区间",
+            "Recurse",
+            "对左右子区间重复划分。",
+            "Recurse into both partitions.",
+        ),
+        (
+            "完成排序",
+            "Sorted",
+            "子区间长度为 0 或 1 时结束。",
+            "Stop when a partition has 0 or 1 item.",
+        ),
     ),
 }
 
@@ -834,12 +967,24 @@ TEMPLATES: dict[str, TemplateSpec] = {
         description_zh="卷积块、池化、展平与全连接组成的标准层链。",
         description_en="A standard convolution, pooling, flatten and dense chain.",
         fields=(
-            FieldSpec("input_channels", "int", "输入通道", "Input channels", minimum=1, maximum=64),
-            FieldSpec("conv_blocks", "int", "卷积块数", "Convolution blocks", minimum=1, maximum=16),
-            FieldSpec("base_channels", "int", "基础通道数", "Base channels", minimum=1, maximum=2048),
-            FieldSpec("kernel_size", "int", "卷积核大小", "Kernel size", minimum=1, maximum=15),
-            FieldSpec("pool_every", "int", "每几块池化", "Pool every N blocks", minimum=1, maximum=8),
-            FieldSpec("dense_units", "int", "全连接单元数", "Dense units", minimum=1, maximum=1_000_000),
+            FieldSpec(
+                "input_channels", "int", "输入通道", "Input channels", minimum=1, maximum=64
+            ),
+            FieldSpec(
+                "conv_blocks", "int", "卷积块数", "Convolution blocks", minimum=1, maximum=16
+            ),
+            FieldSpec(
+                "base_channels", "int", "基础通道数", "Base channels", minimum=1, maximum=2048
+            ),
+            FieldSpec(
+                "kernel_size", "int", "卷积核大小", "Kernel size", minimum=1, maximum=15
+            ),
+            FieldSpec(
+                "pool_every", "int", "每几块池化", "Pool every N blocks", minimum=1, maximum=8
+            ),
+            FieldSpec(
+                "dense_units", "int", "全连接单元数", "Dense units", minimum=1, maximum=1_000_000
+            ),
         ),
         validate=validate_cnn,
         build_diagram=_cnn_diagram,
@@ -859,7 +1004,9 @@ TEMPLATES: dict[str, TemplateSpec] = {
                 "Optimizer",
                 values=("sgd", "momentum", "adam", "adamw", "rmsprop"),
             ),
-            FieldSpec("learning_rate", "float", "学习率", "Learning rate", minimum=1e-8, maximum=10),
+            FieldSpec(
+                "learning_rate", "float", "学习率", "Learning rate", minimum=1e-8, maximum=10
+            ),
             FieldSpec("epochs", "int", "训练轮数", "Epochs", minimum=1, maximum=1_000_000),
             FieldSpec("batch_size", "int", "批大小", "Batch size", minimum=1, maximum=65_536),
             FieldSpec(

@@ -676,7 +676,7 @@ def test_s8_bounds_and_utc(owner: Account):
     attempt = make_attempt(owner, pid, mid, target["id"], 1).json()
     assert_utc(attempt["created_at"])
     assert_utc(attempt["updated_at"])
-    assert_utc(target["deadline_at"]) == datetime(2030, 6, 1, 1, 30, tzinfo=UTC)
+    assert assert_utc(target["deadline_at"]) == datetime(2030, 6, 1, 1, 30, tzinfo=UTC)
 
     with get_engine().begin() as conn:
         for _ in range(200):

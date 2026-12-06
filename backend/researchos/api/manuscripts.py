@@ -6,7 +6,7 @@ import uuid
 from collections import Counter
 from difflib import unified_diff
 from itertools import islice
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, cast
 
 from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import (
@@ -654,11 +654,11 @@ def _check_rich_references(db: Session, project_id: uuid.UUID, doc: RichDoc) -> 
         for index, block in citations:
             if block.key not in found:
                 raise _rich_invalid(index, "引用键不属于本项目导出的文献", block.id)
-    for index, block in enumerate(doc.blocks):
-        if isinstance(block, ImageBlock):
-            _check_image(db, project_id, index, block)
-        elif isinstance(block, EvidenceBlock):
-            _check_evidence(db, project_id, index, block)
+    for index, doc_block in enumerate(doc.blocks):
+        if isinstance(doc_block, ImageBlock):
+            _check_image(db, project_id, index, doc_block)
+        elif isinstance(doc_block, EvidenceBlock):
+            _check_evidence(db, project_id, index, doc_block)
 
 
 @router.get("/versions/{number}/rich-doc", response_model=RichDocVersionOut)
@@ -676,7 +676,7 @@ def read_rich_doc(
     return RichDocVersionOut(
         manuscript_id=version.manuscript_id,
         version_no=version.version_no,
-        rich_doc=saved_rich_doc(version.content.get("rich_doc")),
+        rich_doc=cast(RichDoc | None, saved_rich_doc(version.content.get("rich_doc"))),
     )
 
 
@@ -802,10 +802,12 @@ def format_check(
         for citation in citations:
             if isinstance(citation, dict) and isinstance(citation.get("key"), str):
                 bound_keys.add(citation["key"])
+    outline_value = content.get("outline")
+    draft_value = content.get("draft")
     result = lint_manuscript(
         title=str(content.get("title") or ""),
-        outline=content.get("outline") if isinstance(content.get("outline"), str) else "",
-        draft=content.get("draft") if isinstance(content.get("draft"), str) else "",
+        outline=outline_value if isinstance(outline_value, str) else "",
+        draft=draft_value if isinstance(draft_value, str) else "",
         chapters=chapter_rows,
         bound_keys=bound_keys,
     )

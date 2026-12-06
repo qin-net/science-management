@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import date
+from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
@@ -302,7 +303,10 @@ def _update_response(
         statistics=result.get("statistics"),
         tasks=result.get("tasks") or [],
         proposal=(
-            project_update.render_proposal(proposal, result["now"], names)
+            cast(
+                ProjectUpdateProposalOut,
+                project_update.render_proposal(proposal, result["now"], names),
+            )
             if proposal is not None
             else None
         ),
@@ -375,7 +379,10 @@ def create_update_proposal(
     proposal = project_update.create_proposal(db, project, user, payload, source, at)
     db.commit()
     response.headers["Cache-Control"] = "private, no-store"
-    return project_update.render_proposal(proposal, at, {user.id: user.display_name})
+    return cast(
+        ProjectUpdateProposalOut,
+        project_update.render_proposal(proposal, at, {user.id: user.display_name}),
+    )
 
 
 @router.get(
@@ -407,7 +414,9 @@ def list_update_proposals(
     if status is not None:
         items = [item for item in items if item["status"] == status]
     response.headers["Cache-Control"] = "private, no-store"
-    return ProjectUpdateProposalsOut(items=items, total=len(items), now=at)
+    return ProjectUpdateProposalsOut(
+        items=cast(list[ProjectUpdateProposalOut], items), total=len(items), now=at
+    )
 
 
 @router.post(
@@ -479,7 +488,10 @@ def reject_update_proposal(
     project_update.reject_proposal(db, project, user, proposal, payload.reason, at)
     db.commit()
     response.headers["Cache-Control"] = "private, no-store"
-    return project_update.render_proposal(proposal, at, {user.id: user.display_name})
+    return cast(
+        ProjectUpdateProposalOut,
+        project_update.render_proposal(proposal, at, {user.id: user.display_name}),
+    )
 
 
 @router.get(

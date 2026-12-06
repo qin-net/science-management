@@ -10,7 +10,7 @@ from researchos import graph_retrieval
 from researchos.api import brain_graph
 from researchos.db import get_engine, session_factory
 from researchos.models import Paper, PaperVersion
-from tests.conftest import Account, add_member, sign_up
+from tests.conftest import Account, add_member
 from tests.pdf_samples import text_pdf
 from tests.test_ask import parsed_paper
 
@@ -306,7 +306,7 @@ def test_expansion_is_bounded_cycle_safe_and_404_for_unknown_or_foreign(owner):
     assert first["counts"]["nodes"] == 3
 
     depth_two = graph(owner, project_id, node_id=root, depth=2).json()
-    assert f"method:" in str([node["id"] for node in depth_two["nodes"]])
+    assert "method:" in str([node["id"] for node in depth_two["nodes"]])
     assert len({node["id"] for node in depth_two["nodes"]}) == len(depth_two["nodes"])
 
     # Cycles (or diamonds) cannot visit a node twice, and repeated calls are byte-stable apart

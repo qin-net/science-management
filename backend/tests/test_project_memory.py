@@ -124,8 +124,9 @@ def test_d1_decision_roles_archive_and_delete(owner: Account):
     body = {"title": "x", "decision": "y"}
     assert viewer.client.post(decision_url(project), json=body).status_code == 403
     patch = {"expected_version": 1, "title": "peer edited"}
-    assert viewer.client.patch(decision_url(project, f"/{item['id']}"), json=patch).status_code == 403
-    assert owner.client.patch(decision_url(project, f"/{item['id']}"), json=patch).status_code == 200
+    item_url = decision_url(project, f"/{item['id']}")
+    assert viewer.client.patch(item_url, json=patch).status_code == 403
+    assert owner.client.patch(item_url, json=patch).status_code == 200
     assert viewer.client.delete(decision_url(project, f"/{item['id']}")).status_code == 403
     assert member.client.delete(decision_url(project, f"/{item['id']}")).status_code == 204
 

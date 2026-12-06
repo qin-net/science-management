@@ -76,7 +76,7 @@ class Shutdown(Exception):
 def _kill_group(proc: subprocess.Popen) -> None:
     try:
         if hasattr(os, "killpg"):
-            os.killpg(proc.pid, signal.SIGKILL)
+            os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         else:  # Windows has no process groups; terminate the child directly.
             proc.kill()
     except ProcessLookupError:

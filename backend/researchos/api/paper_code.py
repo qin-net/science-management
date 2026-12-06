@@ -387,18 +387,20 @@ def _present(
     results: list[PaperCodeResultOut] = []
     dropped_results = 0
     results_truncated = False
-    for entry in raw.reported_results:
-        name = entry.name.strip()[:MAX_DETAIL_CHARS]
-        value = entry.value.strip()[:MAX_DETAIL_CHARS]
+    for result_entry in raw.reported_results:
+        name = result_entry.name.strip()[:MAX_DETAIL_CHARS]
+        value = result_entry.value.strip()[:MAX_DETAIL_CHARS]
         if not name or not value:
             continue
-        evidence, unknown = _verified(lookup, entry.block_number, entry.quote)
+        evidence, unknown = _verified(
+            lookup, result_entry.block_number, result_entry.quote
+        )
         if unknown:
             dropped_citations += 1
             continue
         # A verified quote is not enough: the value itself must literally occur in that quote,
         # otherwise a real sentence could be used to decorate an invented metric.
-        if evidence is None or value not in entry.quote.strip():
+        if evidence is None or value not in result_entry.quote.strip():
             dropped_results += 1
             continue
         if len(results) >= MAX_RESULTS:

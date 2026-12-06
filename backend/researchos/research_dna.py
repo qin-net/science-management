@@ -9,6 +9,7 @@ return `value = None`, never a fabricated zero, and there is no composite value.
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import func, select, union
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -69,6 +70,12 @@ DNA_KEYS = (
     "method",
 )
 
+DimensionKey = Literal[
+    "reading", "experiment", "code", "writing", "expression", "management", "method"
+]
+DimensionScope = Literal["user", "workspace"]
+WindowBasis = Literal["current_pdfs", "current_manuscripts", "last_90_days"]
+
 DISCLAIMER = (
     "Research DNA 的七个维度由本工作区真实记录按公开公式归一化为 0–100 的解释性活动指标。"
     "它不是能力评分、排名或模型判断；没有记录的维度不显示数值，也不参与任何综合分。"
@@ -109,7 +116,7 @@ def _scope(workspace_id: uuid.UUID, project_id: uuid.UUID | None):
     return (Project.workspace_id == workspace_id, Project.id == project_id)
 
 
-def _window(basis: str, since: datetime | None, until: datetime) -> DnaWindow:
+def _window(basis: WindowBasis, since: datetime | None, until: datetime) -> DnaWindow:
     return DnaWindow(since=since, until=until, basis=basis)
 
 
@@ -132,9 +139,9 @@ def _evidence(
 
 def _dimension(
     *,
-    key: str,
+    key: DimensionKey,
     label: str,
-    scope: str,
+    scope: DimensionScope,
     definition: str,
     formula: str,
     target: int,
@@ -170,7 +177,7 @@ def compute(
 ) -> ResearchDna:
     generated_at = datetime.now(UTC)
     since = generated_at - timedelta(days=ACTIVITY_DAYS)
-    scope = "project" if project_id is not None else "workspace"
+    scope: Literal["workspace", "project"] = "project" if project_id is not None else "workspace"
 
     dimensions = [
         _reading(db, workspace_id, project_id, user_id, since, generated_at),
@@ -392,7 +399,7 @@ def _code(
         .join(Project, Project.id == AgentExecution.project_id)
         .where(
             *scope,
-            ArtifactVersion.created_by == user_id,
+            AgentExecution.created_by == user_id,
             ArtifactVersion.created_at >= since,
             ArtifactVersion.created_at <= until,
         )
@@ -489,7 +496,8 @@ def _writing(
             "中文按字、英文/数字按词计。字数不代表论文质量或完成度。"
         ),
         formula=(
-            f"raw = 版本数 × {WRITING_VERSION_WEIGHT} + 草稿词数 ÷ {WRITING_WORD_UNIT}（整数除法）；"
+            f"raw = 版本数 × {WRITING_VERSION_WEIGHT} + 草稿词数 ÷ "
+            f"{WRITING_WORD_UNIT}（整数除法）；"
             f"value = min({CAP}, raw)"
         ),
         target=WRITING_TARGET,
@@ -499,7 +507,13 @@ def _writing(
             _evidence(
                 "versions_saved", "保存的稿件版本", versions_saved, version_ids, version_truncated
             ),
-            _evidence("current_manuscripts", "当前稿件", len(current_rows), current_ids, content_truncated),
+            _evidence(
+                "current_manuscripts",
+                "当前稿件",
+                len(current_rows),
+                current_ids,
+                content_truncated,
+            ),
             _evidence("draft_word_units", "当前草稿词数", words),
         ],
         empty_reason="no_authored_manuscripts",
@@ -645,7 +659,9 @@ def _management(
         window=_window("last_90_days", since, until),
         evidence=[
             _evidence("managed_tasks", "管理的任务", managed, managed_ids, managed_truncated),
-            _evidence("completed_tasks", "分给你并完成", completed, completed_ids, completed_truncated),
+            _evidence(
+                "completed_tasks", "分给你并完成", completed, completed_ids, completed_truncated
+            ),
             _evidence("plan_versions", "研究方案版本", plans, plan_ids, plan_truncated),
         ],
         empty_reason="no_managed_tasks_or_plans",

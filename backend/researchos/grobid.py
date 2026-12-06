@@ -11,11 +11,11 @@ opens a socket to a real GROBID instance.
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
+from defusedxml import ElementTree as ET
 
 from researchos.config import Settings
 from researchos.reference_analysis import ReferenceEntry

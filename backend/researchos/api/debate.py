@@ -499,8 +499,8 @@ def _present(
             dropped_turns += 1
             continue
         open_questions: list[str] = []
-        for item in raw.open_questions:
-            value = " ".join(item.split())
+        for question_text in raw.open_questions:
+            value = " ".join(question_text.split())
             if value:
                 open_questions.append(value[:500])
         turns.append(
@@ -585,13 +585,13 @@ def debate(
             generated_at=generated_at,
         )
     except _BadOutput:
-        failure = model.ModelFailure(
+        bad_output = model.ModelFailure(
             ApiError(502, "model_bad_output", "the model returned a debate that cannot be used"),
             "bad_output",
             result.request_id,
         )
-        model.finish(db, call, result=None, failure=failure)
-        raise failure.error from None
+        model.finish(db, call, result=None, failure=bad_output)
+        raise bad_output.error from None
     model.finish(db, call, result=result)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Debate-Generated-At"] = generated_at.astimezone(UTC).isoformat()

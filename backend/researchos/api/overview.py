@@ -296,7 +296,9 @@ TOPIC_LIMIT = 8
 TOPIC_TERMS_PER_PAPER = 12
 
 
-def _reading_topics(rows, read_versions: set[uuid.UUID]) -> dict[uuid.UUID, list[OverviewTopicCoverage]]:
+def _reading_topics(
+    rows, read_versions: set[uuid.UUID]
+) -> dict[uuid.UUID, list[OverviewTopicCoverage]]:
     """Group papers by deterministic title/abstract terms and count the viewer's reads.
 
     This is a keyword view, not a subject taxonomy: only terms from visible paper metadata are

@@ -151,7 +151,7 @@ def test_prompt_is_the_exact_version_and_empty_or_oversized_is_422(
     assert "Outline seed" in prompt
     assert "Second claim." not in prompt and "Second title" not in prompt
     assert '<section id="draft" title="草稿">' in prompt
-    assert f'<manuscript version="1"' in prompt
+    assert '<manuscript version="1"' in prompt
     assert data["sections"] == [
         {"id": "outline", "title": "大纲", "characters": len("Outline seed")},
         {"id": "draft", "title": "草稿", "characters": len("Seed claim with details.")},
