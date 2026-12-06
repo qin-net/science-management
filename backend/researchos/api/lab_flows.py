@@ -341,8 +341,8 @@ def _version_out(
         node_count=version.node_count,
         edge_count=version.edge_count,
         valid=bool(validation and validation.valid),
-        nodes=[_node_dict(row) for row in nodes],
-        edges=[_edge_dict(row) for row in edges],
+        nodes=[FlowNodeOut(**_node_dict(row)) for row in nodes],
+        edges=[FlowEdgeOut(**_edge_dict(row)) for row in edges],
         validation=_validation_out(validation),
     )
 
@@ -447,11 +447,11 @@ def _run_detail(
                 label=definition.label if definition else row.node_key,
                 params=definition.params if definition else {},
                 input_ports=[
-                    {"name": port["name"], "data_type": port["data_type"]}
+                    PortOut(name=port["name"], data_type=port["data_type"])
                     for port in (definition.input_ports if definition else [])
                 ],
                 output_ports=[
-                    {"name": port["name"], "data_type": port["data_type"]}
+                    PortOut(name=port["name"], data_type=port["data_type"])
                     for port in (definition.output_ports if definition else [])
                 ],
                 position=definition.position if definition else {"x": 0, "y": 0},
@@ -484,7 +484,7 @@ def _run_detail(
         finished_at=run.finished_at.astimezone(UTC) if run.finished_at else None,
         flow_version=_flow_ref(version),
         nodes=nodes,
-        edges=[_edge_dict(edge) for edge in version_edges],
+        edges=[FlowEdgeOut(**_edge_dict(edge)) for edge in version_edges],
         compiled_job=run.compiled_job,
         loop=run.loop,
     )
@@ -505,7 +505,9 @@ def _scoped_run(
     return run
 
 
-def _clean_issues(raw_nodes: list[dict], raw_edges: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+def _clean_issues(
+    raw_nodes: list[dict], raw_edges: list[dict]
+) -> tuple[list[dict], list[dict], list[dict]]:
     nodes = lab_flow.normalize_nodes(raw_nodes)
     edges = raw_edges
     issues = lab_flow.validate_flow(nodes, edges)
@@ -723,7 +725,9 @@ def _new_run(
 ) -> ExperimentFlowRun:
     unavailable = submission.get("status") == "unavailable"
     runner_status = "unavailable" if unavailable else "available"
-    runner_code = str(submission.get("code") or (lab_runner.RUNNER_UNAVAILABLE if unavailable else ""))
+    runner_code = str(
+        submission.get("code") or (lab_runner.RUNNER_UNAVAILABLE if unavailable else "")
+    )
     status = "unavailable" if unavailable else "queued"
     failure_reason = (
         f"{runner_code}: the compiled job was not submitted" if unavailable else None

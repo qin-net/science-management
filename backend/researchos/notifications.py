@@ -8,9 +8,10 @@ quiet hours, permission checks and revocation; delivery (including retries) belo
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select, update
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -41,7 +42,7 @@ SUPPRESSED_TITLE = ""
 SUPPRESSED_BODY = ""
 PREFERENCE_CACHE = "notification-preferences"
 
-_PREFERENCE_DEFAULTS = {
+_PREFERENCE_DEFAULTS: dict[str, bool | int | str | list[str] | datetime | None] = {
     "inapp_enabled": True,
     "email_enabled": False,
     "quiet_start_minute": None,
@@ -415,7 +416,8 @@ def revoke_pending_events(
             last_error="revoked",
         )
     )
-    return int(result.rowcount or 0)
+    rowcount = cast(CursorResult[Any], result).rowcount
+    return int(rowcount or 0)
 
 
 def revoke_pending(

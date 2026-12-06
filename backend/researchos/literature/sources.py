@@ -351,7 +351,9 @@ def build_citation_lookup(settings: Settings, doi: str) -> Request:
     )
 
 
-def build_citation_works(settings: Settings, filter_: str, limit: int, *, incoming: bool) -> Request:
+def build_citation_works(
+    settings: Settings, filter_: str, limit: int, *, incoming: bool
+) -> Request:
     params: dict[str, str | int] = {
         "filter": filter_,
         "select": OPENALEX_CITATION_FIELDS,
@@ -439,7 +441,12 @@ def fetch_pubmed_search(request: Request, timeout: float) -> HttpResult:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise FetchTimeout()
-    params = {"db": "pubmed", "id": ",".join(ids), "retmode": "json", "tool": "researchos"}
+    params: dict[str, str | int] = {
+        "db": "pubmed",
+        "id": ",".join(ids),
+        "retmode": "json",
+        "tool": "researchos",
+    }
     if "email" in request.params:
         params["email"] = str(request.params["email"])
     summary = fetch(

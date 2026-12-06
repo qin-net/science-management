@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC
+from typing import Literal, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Response
@@ -58,7 +59,7 @@ def _out(db: Session, row: BrowserFetch) -> BrowserFetchOut:
         title=row.title,
         text=row.text,
         text_truncated=row.text_truncated,
-        status=row.status,
+        status=cast(Literal["succeeded", "failed"], row.status),
         error_code=row.error_code,
         error_message=row.error_message,
         fetched_at=row.fetched_at.astimezone(UTC),

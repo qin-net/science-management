@@ -4,7 +4,6 @@ Real PostgreSQL and real HTTP; no model or network. Events are inserted directly
 test needs a controlled timestamp or object id.
 """
 
-import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
@@ -30,7 +29,7 @@ from researchos.models import (
     UserMemory,
     WeeklyReportVersion,
 )
-from tests.conftest import Account, add_member, sign_up
+from tests.conftest import Account, add_member
 
 DAY = date(2026, 11, 15)
 AT = datetime(2026, 11, 15, 10, 30, tzinfo=UTC)
@@ -416,7 +415,11 @@ def test_t4_3_project_status_filter_applies_to_every_section(owner: Account):
         add_resources(owner, project)
         add_weekly_report(owner, project, problems=f"{name} problem")
 
-    for status, wanted in (("active", {active}), ("archived", {archived}), ("all", {active, archived})):
+    for status, wanted in (
+        ("active", {active}),
+        ("archived", {archived}),
+        ("all", {active, archived}),
+    ):
         data = hub(owner, project_status=status, limit=20).json()
         assert {item["id"] for item in data["projects"]["items"]} == wanted
         assert {item["project_id"] for item in data["meetings"]["upcoming"]} == wanted
@@ -563,7 +566,10 @@ def test_t5_2_window_boundaries_follow_the_display_timezone(owner: Account):
     too_long = report(
         owner, start="2026-11-01", end="2026-12-15", timezone="UTC"
     )
-    assert too_long.status_code == 422 and too_long.json()["error"]["code"] == "invalid_report_window"
+    assert (
+        too_long.status_code == 422
+        and too_long.json()["error"]["code"] == "invalid_report_window"
+    )
     assert (
         report(owner, start="2026-11-15", end="2026-11-14", timezone="UTC").status_code == 422
     )
@@ -586,7 +592,7 @@ def test_t5_3_groups_totals_sources_and_unknown_actor(owner: Account):
         actor_id=owner.user["id"],
     )
     peer = add_event(owner, first, at=AT + timedelta(minutes=1), actor_id=member.user["id"])
-    other = add_event(owner, second, at=AT + timedelta(minutes=2), actor_id=member.user["id"])
+    add_event(owner, second, at=AT + timedelta(minutes=2), actor_id=member.user["id"])
     unknown = add_event(owner, second, at=AT + timedelta(minutes=3), actor_id=None)
 
     data = report(
@@ -777,7 +783,9 @@ def test_t6_2_real_overlap_is_reported_with_reasons(owner: Account):
     overlap = candidate["overlap"]
     assert any(project["name"] == "Joint benchmark" for project in overlap["projects"])
     assert any(topic["label"] == "graph" for topic in overlap["topics"])
-    assert any(paper["title"] == "Graph neural networks for molecules" for paper in overlap["papers"])
+    assert any(
+        paper["title"] == "Graph neural networks for molecules" for paper in overlap["papers"]
+    )
     assert any(method["dimension"] == "方法" for method in overlap["methods"])
     assert "方法" in overlap["dimensions"]
     assert "共同主题" in candidate["reason"]

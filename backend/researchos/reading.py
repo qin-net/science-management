@@ -40,7 +40,9 @@ def _latest(db: Session, version: PaperVersion, user_id: uuid.UUID) -> ResearchE
 
 def _state(version_id: uuid.UUID, event: ResearchEvent | None) -> VersionReadingState:
     read_at = (
-        event.created_at.astimezone(UTC) if event is not None and event.event_type == MARKED else None
+        event.created_at.astimezone(UTC)
+        if event is not None and event.event_type == MARKED
+        else None
     )
     return VersionReadingState(version_id=version_id, read=read_at is not None, read_at=read_at)
 

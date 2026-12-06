@@ -725,7 +725,11 @@ def parse_github_search(body: bytes, limit: int) -> tuple[list[Record], int | No
         if name is None:
             continue
         created = item.get("created_at")
-        year = _year(int(created[:4])) if isinstance(created, str) and created[:4].isdigit() else None
+        year = (
+            _year(int(created[:4]))
+            if isinstance(created, str) and created[:4].isdigit()
+            else None
+        )
         records.append(
             Record(
                 source="github",

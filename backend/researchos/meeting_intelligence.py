@@ -399,11 +399,11 @@ def _experiment_sections(
         record = run.record if isinstance(run.record, dict) else {}
         title = _attr(record.get("title"))
         outcome = _attr(record.get("outcome"))
-        dataset = ""
+        dataset_attr = ""
         if run.dataset_input_id is not None:
-            dataset = f' dataset_input="{run.dataset_input_id}"'
+            dataset_attr = f' dataset_input="{run.dataset_input_id}"'
         lines.append(
-            f'<experiment id="{run.id}" title="{title}" outcome="{outcome}"{dataset}/>'
+            f'<experiment id="{run.id}" title="{title}" outcome="{outcome}"{dataset_attr}/>'
         )
     lines.append("</experiments>")
     lines.append("<datasets>")
@@ -539,7 +539,18 @@ def extract(
     dropped_owner = 0
     dropped_due = 0
     dropped_overflow = 0
-    groups: tuple[tuple[str, list], ...] = (
+    groups: tuple[
+        tuple[
+            Literal[
+                "advisor_suggestion",
+                "experiment_task",
+                "research_decision",
+                "open_question",
+            ],
+            list,
+        ],
+        ...,
+    ] = (
         ("advisor_suggestion", result.answer.advisor_suggestions),
         ("experiment_task", result.answer.experiment_tasks),
         ("research_decision", result.answer.research_decisions),
@@ -706,7 +717,7 @@ def diagnose(
             )
         )
 
-    by_dimension = {key: 0 for key, _ in DIMENSIONS}
+    by_dimension: dict[str, int] = {key: 0 for key, _ in DIMENSIONS}
     for finding in findings:
         by_dimension[finding.dimension] += 1
     warnings: list[str] = []

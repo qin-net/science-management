@@ -61,7 +61,10 @@ def test_file_crud_versions_are_immutable(owner, outsider):
     ):
         response = owner.client.post(url, json={"path": bad, "content": ""})
         assert response.status_code == 422, (bad, response.text)
-    assert owner.client.post(url, json={"path": "big.py", "content": "a" * 200_001}).status_code == 422
+    assert (
+        owner.client.post(url, json={"path": "big.py", "content": "a" * 200_001}).status_code
+        == 422
+    )
 
     created = create_file(owner, pid, "src/main.py", "print('v1')\n", source_url="https://git.example/repo")
     assert created.status_code == 201, created.text
@@ -69,7 +72,7 @@ def test_file_crud_versions_are_immutable(owner, outsider):
     assert first["version"] == 1
     assert first["language"] == "python"
     assert first["source_url"] == "https://git.example/repo"
-    assert len(first["sha256"]) == 64 and first["size_bytes"] == len("print('v1')\n".encode())
+    assert len(first["sha256"]) == 64 and first["size_bytes"] == len(b"print('v1')\n")
     assert create_file(owner, pid, "src/main.py", "other").status_code == 409
 
     listed = viewer.client.get(url)
@@ -94,7 +97,12 @@ def test_file_crud_versions_are_immutable(owner, outsider):
 
     updated = owner.client.put(
         url,
-        json={"path": "src/main.py", "content": "print('v2')\n", "expected_version": 1, "message": "second"},
+        json={
+            "path": "src/main.py",
+            "content": "print('v2')\n",
+            "expected_version": 1,
+            "message": "second",
+        },
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["version"] == 2 and updated.json()["message"] == "second"

@@ -84,7 +84,9 @@ RELATIONS: tuple[Relation, ...] = (
 )
 NODE_RANK = {name: index for index, (name, _) in enumerate(NODE_TYPES)}
 NODE_LABEL = dict(NODE_TYPES)
-RELATION_RANK = {name: index for index, name in enumerate(RELATIONS)}
+RELATION_RANK: dict[str, int] = {
+    name: index for index, name in enumerate(RELATIONS)
+}
 
 
 class Provenance(BaseModel):
@@ -467,21 +469,25 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
         .options(undefer(ManuscriptVersion.content))
         .order_by(Manuscript.question_id, Manuscript.id)
     ).all()
-    for manuscript, version, question in manuscript_rows:
-        content = version.content if isinstance(version.content, dict) else {}
+    for manuscript, manuscript_version, question in manuscript_rows:
+        content = (
+            manuscript_version.content
+            if isinstance(manuscript_version.content, dict)
+            else {}
+        )
         base = str(content.get("title") or question.question).strip() or "（未命名草稿）"
-        title = f"{base} 草稿 v{version.version_no}"
-        detail = content.get("outline") or content.get("draft") or None
+        title = f"{base} 草稿 v{manuscript_version.version_no}"
+        draft_detail = content.get("outline") or content.get("draft") or None
         draft_node = builder.node(
-            "draft", manuscript.id, title, str(detail) if detail else None,
-            version.created_at, version.created_at,
-            _prov("manuscript_version", version.id, "content"),
+            "draft", manuscript.id, title, str(draft_detail) if draft_detail else None,
+            manuscript_version.created_at, manuscript_version.created_at,
+            _prov("manuscript_version", manuscript_version.id, "content"),
         )
         question_node = f"question:{question.id}"
         if question_node in builder.nodes:
             builder.edge(
                 draft_node, question_node, "派生",
-                _prov("manuscript_version", version.id, "content"),
+                _prov("manuscript_version", manuscript_version.id, "content"),
             )
         else:
             builder.drop("missing_target", draft_node, question_node)
@@ -636,11 +642,12 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
         # RunInput forbids undeclared fields, so these ids cannot be written through the
         # current API. Legacy/directly-stored records may still carry an explicit ref; we
         # draw it only when it resolves inside this project, otherwise it is counted.
-        for field_name, relation in (
+        record_relations: tuple[tuple[str, Relation], ...] = (
             ("hypothesis_id", "验证"),
             ("question_id", "依赖"),
             ("plan_id", "依赖"),
-        ):
+        )
+        for field_name, relation in record_relations:
             if field_name not in record:
                 continue
             reference = _parse_uuid(record.get(field_name))

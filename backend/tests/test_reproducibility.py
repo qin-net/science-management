@@ -57,7 +57,9 @@ def item(
     }
 
 
-def missing(*, category: str = "seeds", label: str = "随机种子", reason: str = "原文未说明") -> dict:
+def missing(
+    *, category: str = "seeds", label: str = "随机种子", reason: str = "原文未说明"
+) -> dict:
     return {"category": category, "label": label, "reason": reason}
 
 

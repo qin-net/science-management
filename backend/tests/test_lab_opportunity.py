@@ -12,7 +12,7 @@ from sqlalchemy import text
 
 from researchos.db import get_engine
 from researchos.worker import Worker
-from tests.conftest import Account, add_member, sign_up
+from tests.conftest import Account, add_member
 from tests.fake_model import ModelReply, message_reply
 from tests.pdf_samples import text_pdf
 

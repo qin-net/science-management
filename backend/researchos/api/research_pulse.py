@@ -521,7 +521,11 @@ def _stalled_projects(
             db.execute(
                 select(table.project_id, func.max(column))
                 .where(
-                    *([table.workspace_id == workspace_id] if hasattr(table, "workspace_id") else []),
+                    *(
+                        [table.workspace_id == workspace_id]
+                        if hasattr(table, "workspace_id")
+                        else []
+                    ),
                     table.project_id.in_(ids),
                 )
                 .group_by(table.project_id)
@@ -1217,7 +1221,9 @@ def explain_pulse(
     item = next((candidate for candidate in pulse.items if candidate.id == body.item_id), None)
     if item is None:
         raise ApiError(
-            404, "pulse_item_not_found", "this pulse item is not in the current result; reload first"
+            404,
+            "pulse_item_not_found",
+            "this pulse item is not in the current result; reload first",
         )
 
     fallback = _fallback(item)

@@ -430,7 +430,7 @@ def project_analytics(
     )
 
     outcome = ExperimentRun.record["outcome"].astext
-    outcome_counts = dict(
+    outcome_counts: dict[str, int] = dict(
         db.execute(
             select(outcome, func.count())
             .where(ExperimentRun.project_id == project.id)

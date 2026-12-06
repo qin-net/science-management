@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import text
 
 from researchos.db import get_engine
-from tests.conftest import Account, add_member, sign_up
+from tests.conftest import Account, add_member
 
 
 def url(account: Account) -> str:

@@ -199,11 +199,16 @@ def test_notebook_cell_order_types_and_bounds(owner):
     empty_version = empty.json()
     assert owner.client.post(
         executions,
-        json={"version_id": empty_version["version_id"], "cell_id": empty_version["cells"][0]["id"]},
+        json={
+            "version_id": empty_version["version_id"],
+            "cell_id": empty_version["cells"][0]["id"],
+        },
     ).status_code == 422
 
 
-def test_execution_is_unavailable_without_runner_and_never_runs_in_process(owner, outsider, tmp_path):
+def test_execution_is_unavailable_without_runner_and_never_runs_in_process(
+    owner, outsider, tmp_path
+):
     project = owner.new_project()
     viewer = add_member(owner, "viewer")
     pid = project["id"]

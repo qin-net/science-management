@@ -13,7 +13,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Iterable, Sequence
-from typing import Any
+from typing import Any, cast
 
 try:  # Optional dependency: the release venv does not have to ship Optuna.
     import optuna
@@ -73,7 +73,8 @@ def _linspace(low: float, high: float) -> list[float]:
 def parameter_choices(spec: dict[str, Any]) -> list[float | str]:
     """Values tried by the deterministic grid for one space entry."""
     if spec["kind"] == "numeric":
-        return numeric_points(spec)
+        # list is invariant, so widen the numeric grid explicitly.
+        return cast("list[float | str]", numeric_points(spec))
     return list(spec["values"])
 
 
@@ -88,7 +89,7 @@ def estimate_combinations(space: Sequence[dict[str, Any]]) -> int:
 
 def canonical_params(space: Sequence[dict[str, Any]], params: dict[str, Any]) -> tuple:
     """A stable key for matching an evaluation to a grid point."""
-    key = []
+    key: list[tuple[str, str, float | str]] = []
     for spec in space:
         value = params[spec["name"]]
         if spec["kind"] == "numeric":
@@ -372,7 +373,9 @@ def automl_candidates(
     params: dict[str, Any] = {}
     for spec in space:
         choices = parameter_choices(spec)
-        params[spec["name"]] = choices[len(choices) // 2] if spec["kind"] == "numeric" else choices[0]
+        params[spec["name"]] = (
+            choices[len(choices) // 2] if spec["kind"] == "numeric" else choices[0]
+        )
     candidates = []
     for rank, name in enumerate(ordered[:max_candidates], start=1):
         candidates.append(

@@ -1,6 +1,5 @@
 """Versioned agent evaluation: frozen inputs, explicit results and deterministic reports."""
 
-import uuid
 from datetime import UTC, datetime, timedelta
 
 from researchos.worker import Worker
@@ -1088,7 +1087,9 @@ def test_comparison_no_quality_gain_and_inconclusive(owner):
 
     only_one = _create_run(owner, pid, revision["id"], sample_count=1).json()
     assert (
-        _result(owner, pid, only_one["id"], "m1", numbers=[{"name": "accuracy", "value": 0.9}]).status_code
+        _result(
+            owner, pid, only_one["id"], "m1", numbers=[{"name": "accuracy", "value": 0.9}]
+        ).status_code
         == 200
     )
     mismatch = owner.client.post(

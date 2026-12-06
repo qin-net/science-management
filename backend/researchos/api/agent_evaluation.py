@@ -7,7 +7,7 @@ emits a single quality score. See specs/agent-evaluation.md.
 
 import uuid
 from datetime import UTC
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select
@@ -35,6 +35,7 @@ from researchos.models import (
 )
 from researchos.schemas import (
     AgentEvalCaseOut,
+    AgentEvalCaseScore,
     AgentEvalCompareIn,
     AgentEvalCompareOut,
     AgentEvalDatasetDetail,
@@ -43,6 +44,7 @@ from researchos.schemas import (
     AgentEvalDatasetPage,
     AgentEvalDatasetSummary,
     AgentEvalFinishIn,
+    AgentEvalMetricAggregate,
     AgentEvalReport,
     AgentEvalResultCreated,
     AgentEvalResultIn,
@@ -53,7 +55,9 @@ from researchos.schemas import (
     AgentEvalRunIn,
     AgentEvalRunOut,
     AgentEvalRunPage,
+    AgentEvalRunStatus,
     AgentEvalRunSummary,
+    AgentEvalTaskKind,
 )
 from researchos.security import current_user, require_project, require_writable_project
 
@@ -298,7 +302,7 @@ def _case_out(row: AgentEvalCase) -> AgentEvalCaseOut:
         id=row.id,
         position=row.position,
         case_key=row.case_key,
-        task_kind=row.task_kind,
+        task_kind=cast(AgentEvalTaskKind, row.task_kind),
         input=row.input,
         input_sha256=row.input_sha256,
         expected_evidence=list(row.expected_evidence or []),
@@ -384,7 +388,7 @@ def _run_out(
         tool_versions=dict(run.tool_versions or {}),
         optimization_steps=list(run.optimization_steps or []),
         sample_count=run.sample_count,
-        status=run.status,
+        status=cast(AgentEvalRunStatus, run.status),
         error_code=run.error_code,
         error_message=run.error_message,
         created_by=run.created_by,
@@ -426,7 +430,7 @@ def _dataset_summary(db: Session, dataset: AgentEvalDataset) -> AgentEvalDataset
     return AgentEvalDatasetSummary(
         id=dataset.id,
         name=dataset.name,
-        task_kind=dataset.task_kind,
+        task_kind=cast(AgentEvalTaskKind, dataset.task_kind),
         description=dataset.description,
         latest_revision=dataset.latest_revision,
         case_count=revision.case_count,
@@ -442,7 +446,7 @@ def _dataset_out(db: Session, dataset: AgentEvalDataset) -> AgentEvalDatasetOut:
         id=dataset.id,
         project_id=dataset.project_id,
         name=dataset.name,
-        task_kind=dataset.task_kind,
+        task_kind=cast(AgentEvalTaskKind, dataset.task_kind),
         description=dataset.description,
         latest_revision=dataset.latest_revision,
         created_by=dataset.created_by,
@@ -590,7 +594,7 @@ def read_dataset(
         id=dataset.id,
         project_id=dataset.project_id,
         name=dataset.name,
-        task_kind=dataset.task_kind,
+        task_kind=cast(AgentEvalTaskKind, dataset.task_kind),
         description=dataset.description,
         latest_revision=dataset.latest_revision,
         created_by=dataset.created_by,
@@ -693,7 +697,7 @@ def list_runs(
                 prompt_version=row.prompt_version,
                 graph_version=row.graph_version,
                 sample_count=row.sample_count,
-                status=row.status,
+                status=cast(AgentEvalRunStatus, row.status),
                 submitted_results=counts.get(row.id, 0),
                 created_by=row.created_by,
                 created_at=_utc(row.created_at),
@@ -965,7 +969,7 @@ def _build_report(
         case_count=revision.case_count,
         submitted_results=submitted,
         missing_results=revision.case_count - submitted,
-        status=run.status,
+        status=cast(AgentEvalRunStatus, run.status),
         model_name=run.model_name,
         prompt_version=run.prompt_version,
         graph_version=run.graph_version,
@@ -978,9 +982,9 @@ def _build_report(
             "case_inputs": input_cases,
             "references": references,
         },
-        metrics=metrics,
+        metrics=[AgentEvalMetricAggregate(**item) for item in metrics],
         cost=cost,
-        cases=case_scores,
+        cases=[AgentEvalCaseScore(**item) for item in case_scores],
         trace_export=agent_eval.trace_export_state(settings),
         mlflow=mlflow_tracking.eval_run_state(settings, run.id),
         caveats=agent_eval.CAVEATS,

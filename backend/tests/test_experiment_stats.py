@@ -16,7 +16,6 @@ import pytest
 
 from researchos import experiment_stats as stats
 
-
 # --- pure unit part: distributions -----------------------------------------------------
 
 
