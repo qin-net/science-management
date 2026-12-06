@@ -27,7 +27,13 @@ from researchos.api.research_plans import VersionSummary
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
-from researchos.manuscript_chapters import ManuscriptChapters, carry_chapters, saved_chapters
+from researchos.manuscript_chapters import (
+    ManuscriptChapters,
+    ManuscriptSection,
+    carry_chapters,
+    saved_chapters,
+    section_structure,
+)
 from researchos.manuscript_export import MEDIA_TYPES, ExportFormat, Paragraph, render
 from researchos.manuscript_format import (
     CITE,
@@ -135,6 +141,8 @@ class ManuscriptOut(ManuscriptFields, VersionSummary):
     citations: list[CitationOut]
     # Missing in every version saved before WRITE-01; read paths must not fail on it.
     rich_doc: RichDoc | None = None
+    # Derived from this version's Markdown on every read (WRITE-06); never stored or mutable.
+    structure: list[ManuscriptSection] = []
 
 
 class RichDocVersionOut(BaseModel):
@@ -315,12 +323,17 @@ def _show(db: Session, project: uuid.UUID, version: ManuscriptVersion) -> Manusc
                     status = "current"
         citations.append({**item, "status": status})
     fields = {key: value for key, value in data.items() if key != "rich_doc"}
+    outline, draft = data.get("outline"), data.get("draft")
     return ManuscriptOut.model_validate(
         {
             **fields,
             "chapters": saved_chapters(data.get("chapters")),
             "citations": citations,
             "rich_doc": saved_rich_doc(data.get("rich_doc")),
+            "structure": section_structure(
+                outline if isinstance(outline, str) else "",
+                draft if isinstance(draft, str) else "",
+            ),
             "id": version.id,
             "version_no": version.version_no,
             "manuscript_id": version.manuscript_id,

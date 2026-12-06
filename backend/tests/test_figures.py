@@ -8,9 +8,16 @@ from PIL import Image
 from researchos import storage
 from researchos.db import session_factory
 from researchos.models import PaperVersion
+from researchos.parsers import pdfium_parser
 from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
 from tests.pdf_samples import figure_pdf, text_pdf
+
+
+def test_table_without_determinable_region_stays_null():
+    """No mapped caption box means no determinable table region: bbox stays None."""
+    caption = {"kind": "table", "caption_bbox": None}
+    assert pdfium_parser._attach([caption], []) == [None]
 
 
 def test_figures_import_permissions_reparse_and_cleanup(owner: Account):
@@ -43,7 +50,8 @@ def test_figures_import_permissions_reparse_and_cleanup(owner: Account):
         "has_image",
     }
     assert table["kind"] == "table" and table["page_no"] == 3
-    assert table["has_image"] is False and table["bbox"] is None
+    # A table's caption is its deterministic region, so it gets a real bbox and crop.
+    assert table["bbox"] and table["caption_bbox"] and table["has_image"] is True
 
     image_url = f"{endpoint}/{figure['id']}/image"
     viewer = add_member(owner, "viewer")
@@ -53,7 +61,9 @@ def test_figures_import_permissions_reparse_and_cleanup(owner: Account):
     assert image.headers["cache-control"] == "private, no-store"
     crop = Image.open(io.BytesIO(image.content)).convert("RGB")
     assert crop.getpixel((crop.width // 2, crop.height // 2)) == (28, 72, 150)
-    assert owner.client.get(f"{endpoint}/{table['id']}/image").status_code == 404
+    table_image = viewer.client.get(f"{endpoint}/{table['id']}/image")
+    assert table_image.status_code == 200
+    assert table_image.headers["content-type"] == "image/png"
     outsider = sign_up()
     assert outsider.client.get(endpoint).status_code == 404
     assert outsider.client.get(image_url).status_code == 404

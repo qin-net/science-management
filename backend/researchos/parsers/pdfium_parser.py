@@ -9,8 +9,10 @@ Lines come from per-character iteration rather than count_rects/get_text_bounded
 reads duplicated characters on 7 of 15 pages of a real paper, see specs/spikes.
 
 Figures and tables are found by their captions (specs/018). Only embedded images and form
-objects count as graphics; a figure drawn with loose vector paths, and every table, is
-reported with its caption alone rather than with a guessed region.
+objects count as graphics; a figure drawn with loose vector paths is reported with its
+caption alone rather than with a guessed region. A table is located by its own caption
+text box: PDFium exposes no table structure, so the caption is the only deterministic
+region, and a table whose caption has no usable box keeps bbox=None.
 """
 
 import re
@@ -189,7 +191,12 @@ def _graphics(page, page_box, rotation) -> list[Box]:
 
 
 def _attach(captions: list[dict], graphics: list[Box]) -> list[Box | None]:
-    """Each graphic goes to the nearest figure caption below it in the same column."""
+    """Each figure graphic goes to the nearest figure caption below it in the same column.
+
+    A table has no graphic to attach (PDFium exposes no table structure), so its
+    determinable region is the located caption box itself. When that box is unavailable,
+    the region stays None instead of being invented.
+    """
     owned: list[list[Box]] = [[] for _ in captions]
     for graphic in graphics:
         best, best_gap = None, MAX_CAPTION_GAP
@@ -201,7 +208,15 @@ def _attach(captions: list[dict], graphics: list[Box]) -> list[Box | None]:
                     best, best_gap = index, gap
         if best is not None:
             owned[best].append(graphic)
-    return [_union(boxes) if boxes else None for boxes in owned]
+    regions = []
+    for caption, boxes in zip(captions, owned, strict=True):
+        if boxes:
+            regions.append(_union(boxes))
+        elif caption["kind"] == "table" and caption["caption_bbox"] is not None:
+            regions.append(list(caption["caption_bbox"]))
+        else:
+            regions.append(None)
+    return regions
 
 
 def _crop(page, boxes: list[Box], names: list[str], out_dir: Path) -> None:

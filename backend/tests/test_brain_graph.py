@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select, text
 
-from researchos import graph_retrieval
+from researchos import collaboration, graph_retrieval
 from researchos.api import brain_graph
 from researchos.db import get_engine, session_factory
 from researchos.models import Paper, PaperVersion
@@ -22,7 +22,7 @@ ALLOWED_RELATIONS = {
 }
 ALLOWED_TYPES = {
     "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
-    "question", "hypothesis", "technique", "draft",
+    "question", "hypothesis", "technique", "draft", "author", "direction",
 }
 
 
@@ -165,7 +165,7 @@ def test_entities_edges_provenance_and_table_use_only_stored_objects(owner, outs
     assert body["expansion"] is None
     assert [item["type"] for item in body["node_types"]] == [
         "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
-        "question", "hypothesis", "technique", "draft",
+        "question", "hypothesis", "technique", "draft", "author", "direction",
     ]
     assert {item["relation"] for item in body["relation_types"]} == ALLOWED_RELATIONS
     assert {node["type"] for node in body["nodes"]} <= ALLOWED_TYPES
@@ -240,6 +240,59 @@ def test_entities_edges_provenance_and_table_use_only_stored_objects(owner, outs
     assert f"question:{other_node['id']}" not in node_ids
     assert unrelated["counts"]["nodes"] == 1
     assert outsider.client.get(GRAPH_PATH.format(project_id=project_id)).status_code == 404
+
+
+def test_author_and_direction_nodes_derive_from_stored_metadata(owner):
+    project = owner.new_project("Direction project")
+    project_id = project["id"]
+    patched = owner.client.patch(
+        f"/api/v1/projects/{project_id}",
+        json={"goal": "Causal inference", "expected_version": project["version"]},
+    )
+    assert patched.status_code == 200, patched.text
+    first, _first_blocks = parsed_paper(owner, project_id, "author alpha", title="Causal Inference")
+    second, _second_blocks = parsed_paper(owner, project_id, "author beta")
+    blank, _blank_blocks = parsed_paper(owner, project_id, "author gamma")
+    for paper_id, authors in ((first, ["Jane Doe"]), (second, [" jane   doe ", ""])):
+        response = owner.client.patch(
+            f"/api/v1/projects/{project_id}/papers/{paper_id}",
+            json={"authors": authors},
+        )
+        assert response.status_code == 200, response.text
+    # Blank names may also be stored directly; they must not become junk nodes.
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE papers SET authors = CAST(:value AS jsonb) WHERE id = :id"),
+            {"value": json.dumps(["", "   "]), "id": blank},
+        )
+
+    body = graph(owner, project_id).json()
+    authors = [node for node in body["nodes"] if node["type"] == "author"]
+    assert len(authors) == 1
+    author = authors[0]
+    assert author["type_label"] == "作者"
+    assert collaboration.normalize(author["title"]) == "jane doe"
+    assert {item["object_id"] for item in author["provenance"]} == {first, second}
+    assert all(item["field"] == "authors" for item in author["provenance"])
+    assert author["link"] == (
+        f"/projects/{project_id}/papers/{author['provenance'][0]['object_id']}"
+    )
+
+    directions = {
+        node["title"]: node for node in body["nodes"] if node["type"] == "direction"
+    }
+    assert "causal" in directions and "inference" in directions
+    causal = directions["causal"]
+    assert causal["type_label"] == "方向"
+    sources = {
+        (item["object_type"], item["object_id"], item["field"])
+        for item in causal["provenance"]
+    }
+    assert ("project", project_id, "goal") in sources
+    assert ("paper", first, "title") in sources
+    # Provenance names the real stored source and the derived nodes are bounded by that data.
+    assert body["coverage"]["source_objects"]["author_names"] == 1
+    assert body["coverage"]["source_objects"]["direction_terms"] == len(directions)
 
 
 def test_dropped_weak_evidence_dedupe_and_caps(owner, monkeypatch):

@@ -2,7 +2,9 @@
 
 Covers BRAIN-01/03/04 (graph, relations, table), BRAIN-02 (manuscript draft nodes and
 explicit experiment references) and BRAIN-08 (graph search and graph-relation retrieval
-evidence). The graph is computed per request. Nothing is inferred by a model and nothing
+evidence). Author and direction nodes are derived from stored paper metadata and project
+text with the same deterministic term extractor the overview uses; they are not model
+inference. The graph is computed per request. Nothing is inferred by a model and nothing
 is persisted. Nodes exist only for real rows in this project; edges exist only where a
 stored reference (foreign key, JSON id list, or a manually entered matrix cell) resolves
 to another real row. References that are missing, foreign or of an unsupported type are
@@ -20,7 +22,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, undefer
 
-from researchos import graph_retrieval
+from researchos import collaboration, graph_retrieval
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.models import (
@@ -34,6 +36,7 @@ from researchos.models import (
     Note,
     Paper,
     PaperVersion,
+    Project,
     ProjectMemory,
     ResearchHypothesis,
     ResearchPlan,
@@ -57,10 +60,15 @@ TITLE_CHARS = 160
 DETAIL_CHARS = 500
 QUOTE_CHARS = 500
 MAX_DRAFT_REFERENCES = 50
+# Derived-node bounds. The same terms extractor (collaboration.terms) and per-paper limit that
+# the overview's reading topics use keep direction nodes identical to that view.
+TOPIC_TERMS_PER_PAPER = 12
+AUTHOR_CAP = 200
+DIRECTION_CAP = 60
 
 NodeType = Literal[
     "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
-    "question", "hypothesis", "technique", "draft",
+    "question", "hypothesis", "technique", "draft", "author", "direction",
 ]
 Relation = Literal[
     "支持", "反驳", "改进", "派生", "验证", "复用", "对比", "冲突", "依赖"
@@ -78,6 +86,9 @@ NODE_TYPES: tuple[tuple[NodeType, str], ...] = (
     ("hypothesis", "假设"),
     ("technique", "技术"),
     ("draft", "草稿"),
+    # Derived node types are appended so the rank of every existing type is unchanged.
+    ("author", "作者"),
+    ("direction", "方向"),
 )
 RELATIONS: tuple[Relation, ...] = (
     "支持", "反驳", "改进", "派生", "验证", "复用", "对比", "冲突", "依赖",
@@ -331,6 +342,11 @@ def _parse_uuid(value: object) -> uuid.UUID | None:
         return None
 
 
+def _digest(value: str) -> str:
+    """Stable, bounded id fragment for a normalized derived label (same scheme as methods)."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
+
+
 def _build(db: Session, project_id: uuid.UUID) -> _Builder:
     builder = _Builder(project_id)
 
@@ -350,6 +366,61 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
             paper.created_at, paper.updated_at,
             _prov("paper", paper.id, "title"),
         )
+
+    # BRAIN-01: author nodes derive only from the stored paper.authors list. Names are
+    # NFKC/case-folded and whitespace-collapsed so the same person across papers becomes one
+    # node; blank or non-string entries are skipped instead of becoming junk nodes.
+    author_sources: dict[str, list[tuple[Paper, str]]] = {}
+    for paper in papers:
+        seen: set[str] = set()
+        for candidate in paper.authors or []:
+            if not isinstance(candidate, str):
+                continue
+            display = _collapse(candidate)
+            key = collaboration.normalize(display)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            author_sources.setdefault(key, []).append((paper, display))
+    author_rows = sorted(
+        author_sources.items(), key=lambda item: (-len(item[1]), item[0])
+    )[:AUTHOR_CAP]
+    for key, sources in author_rows:
+        for paper, display in sources:
+            builder.node(
+                "author", _digest(key), display, None, None, None,
+                _prov("paper", paper.id, "authors", _clip(display, QUOTE_CHARS)),
+            )
+
+    # BRAIN-01: direction nodes reuse the overview's deterministic topic extractor
+    # (collaboration.terms over visible paper title/abstract) and add the project's own
+    # goal/background text. No tokenizer model, network call or subject taxonomy is involved.
+    direction_sources: dict[str, list[Provenance]] = {}
+    for paper in papers:
+        title = paper.title or ""
+        abstract = paper.abstract or ""
+        text = f"{title} {abstract}".strip()
+        if not text:
+            continue
+        title_terms = set(collaboration.terms(title, limit=TOPIC_TERMS_PER_PAPER))
+        for term in collaboration.terms(text, limit=TOPIC_TERMS_PER_PAPER):
+            field = "title" if term in title_terms else "abstract"
+            direction_sources.setdefault(term, []).append(_prov("paper", paper.id, field))
+    project = db.get(Project, project_id)
+    if project is not None:
+        for field_name, value in (("goal", project.goal), ("background", project.background)):
+            if not value:
+                continue
+            for term in collaboration.terms(value, limit=TOPIC_TERMS_PER_PAPER):
+                direction_sources.setdefault(term, []).append(
+                    _prov("project", project.id, field_name)
+                )
+    direction_rows = sorted(
+        direction_sources.items(), key=lambda item: (-len(item[1]), item[0])
+    )[:DIRECTION_CAP]
+    for term, provenances in direction_rows:
+        for provenance in provenances:
+            builder.node("direction", _digest(term), term, None, None, None, provenance)
 
     questions = list(
         db.scalars(
@@ -525,7 +596,7 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
             else:
                 builder.edge(
                     draft_node, target, "依赖",
-                    _prov("manuscript_version", version.id, field_name),
+                    _prov("manuscript_version", manuscript_version.id, field_name),
                 )
 
     notes = list(
@@ -744,6 +815,8 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
         "method_cells": len(cells),
         "memories": len(memories),
         "manuscripts": len(manuscript_rows),
+        "author_names": len(author_rows),
+        "direction_terms": len(direction_rows),
     }
     return builder
 
