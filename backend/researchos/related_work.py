@@ -366,14 +366,14 @@ def _model_prompt(
     lines.append("</papers>")
     lines.append("<cells>")
     order = {item.paper.id: index for index, item in enumerate(papers)}
-    for item in selected:
-        page = f' page="{item.source.page_no}"' if item.source else ""
+    for cell in selected:
+        page = f' page="{cell.source.page_no}"' if cell.source else ""
         lines.append(
-            f'<cell id="{model.xml_attr(item.cell_id)}" '
-            f'paper="{order[item.paper.id] + 1}" '
-            f'dimension="{model.xml_attr(item.label)}" '
-            f'key="{model.xml_attr(item.key)}"{page}>'
-            f"{model.xml_text(item.cell.text)}</cell>"
+            f'<cell id="{model.xml_attr(cell.cell_id)}" '
+            f'paper="{order[cell.paper.id] + 1}" '
+            f'dimension="{model.xml_attr(cell.label)}" '
+            f'key="{model.xml_attr(cell.key)}"{page}>'
+            f"{model.xml_text(cell.cell.text)}</cell>"
         )
     lines.append("</cells>")
     language_name = "Simplified Chinese" if language == "zh" else "English"

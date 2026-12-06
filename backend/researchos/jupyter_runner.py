@@ -181,12 +181,11 @@ class JupyterServerClient:
     ) -> None:
         self._base = base_url.rstrip("/")
         self._token = token
-        self._timeout = timeout
         self._kernel_name = kernel_name
         self._max_output = max_output_chars
         self._headers = {"Accept": "application/json", **_header_token(token)}
         self._timeout_seconds = timeout
-        self._timeout = httpx.Timeout(timeout)
+        self._timeout: httpx.Timeout = httpx.Timeout(timeout)
 
     def close(self) -> None:
         """Kept for symmetry; HTTP clients are scoped to each request."""

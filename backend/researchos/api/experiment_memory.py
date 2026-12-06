@@ -10,6 +10,7 @@ review clock (the "still applies" action bumps it); nothing runs in the backgrou
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select
@@ -185,7 +186,11 @@ def _input_ref(rec: dict | None, rows: dict[uuid.UUID, ExperimentInputVersion]):
     row = rows.get(uuid.UUID(rec["object_id"]))
     return ExperimentInputRef(
         id=uuid.UUID(rec["object_id"]),
-        label=f"{row.name} · {row.version}" if row is not None else (rec["label"] or "版本记录不可用"),
+        label=(
+            f"{row.name} · {row.version}"
+            if row is not None
+            else (rec["label"] or "版本记录不可用")
+        ),
         available=row is not None,
     )
 
@@ -242,7 +247,11 @@ def _views(
             body=item.body,
             run=ExperimentRunRef(
                 id=uuid.UUID(run["object_id"]),
-                title=run_row.record.get("title") if run_row is not None else (run["label"] or "运行记录不可用"),
+                title=(
+                    cast(str, run_row.record.get("title"))
+                    if run_row is not None
+                    else (run["label"] or "运行记录不可用")
+                ),
                 outcome=run_row.record.get("outcome") if run_row is not None else None,
                 available=run_row is not None,
             ),
@@ -361,13 +370,16 @@ def experiment_memory_reminders(
     )
     response.headers["Cache-Control"] = PRIVATE
     return ExperimentMemoryRemindersPage(
-        items=_views(
-            db,
-            project,
-            role,
-            rows,
-            stale_after_days=stale_after_days,
-            now=now,
+        items=cast(
+            "list[ExperimentMemoryReminderOut]",
+            _views(
+                db,
+                project,
+                role,
+                rows,
+                stale_after_days=stale_after_days,
+                now=now,
+            ),
         ),
         total=total,
         now=now,
@@ -547,7 +559,8 @@ def update_experiment_memory(
         changed.append("links")
     if refs != item.source_refs:
         item.source_refs = refs
-        if not any(name in changed for name in ("run_id", "dataset_input_id", "environment_input_id", "links")):
+        link_fields = ("run_id", "dataset_input_id", "environment_input_id", "links")
+        if not any(name in changed for name in link_fields):
             changed.append("links")
     if not changed:
         response.headers["Cache-Control"] = PRIVATE

@@ -25,12 +25,13 @@ try:  # websockets is pulled in by uvicorn[standard]; the import is explicit by 
     from websockets.exceptions import ConnectionClosed, WebSocketException
     from websockets.sync.client import connect as websocket_connect
 except ImportError:  # pragma: no cover - deployment dependency check
-    websocket_connect = None
+    # Optional dependency fallback: the import name is rebound when websockets is absent.
+    websocket_connect = None  # type: ignore[assignment]
 
-    class WebSocketException(Exception):
+    class WebSocketException(Exception):  # type: ignore[no-redef]
         pass
 
-    class ConnectionClosed(WebSocketException):
+    class ConnectionClosed(WebSocketException):  # type: ignore[no-redef]
         pass
 
 

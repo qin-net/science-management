@@ -338,6 +338,7 @@ def _parse_entry(raw: str, slices: list[Slice]) -> ReferenceEntry:
     if authors:
         title_text = field_body[author_end:].lstrip(" .")
 
+    title: str | None
     quoted = re.match(r'^[“"](.+?)[”"]\s*[.,]?\s*(.*)$', title_text)
     if quoted:
         title = quoted.group(1).strip() or None
@@ -354,9 +355,12 @@ def _parse_entry(raw: str, slices: list[Slice]) -> ReferenceEntry:
 
     venue = _clean_venue(remainder) if remainder else None
     if title is not None:
-        title = title.strip(" .,;:") or None
-        if len(title) > 500:
-            title = None
+        cleaned_title = title.strip(" .,;:") or None
+        title = (
+            cleaned_title
+            if cleaned_title is not None and len(cleaned_title) <= 500
+            else None
+        )
     if not authors:
         authors = []
     if not authors and not title:
@@ -488,7 +492,11 @@ def _entry_surnames(entry: ReferenceEntry) -> set[str]:
     return {key for key in keys if key}
 
 
-def _match(references: list[ReferenceEntry], citations: list[Citation], warnings: list[str]) -> None:
+def _match(
+    references: list[ReferenceEntry],
+    citations: list[Citation],
+    warnings: list[str],
+) -> None:
     by_number: dict[int, list[int]] = {}
     for entry in references:
         if entry.number is not None:

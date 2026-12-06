@@ -644,7 +644,11 @@ def _add_matrix_methods(
                 paper_of_version,
                 paper_id,
                 current_version_id,
-                parse_by_version.get(current_version_id),
+                (
+                    parse_by_version.get(current_version_id)
+                    if current_version_id is not None
+                    else None
+                ),
             )
             if was_dropped:
                 builder.dropped_evidence += 1

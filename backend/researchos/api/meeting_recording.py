@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from datetime import UTC
 from pathlib import Path
+from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -775,6 +776,7 @@ def _minutes_items(
     result: list[dict] = []
     for item in items:
         segment: MeetingTranscriptSegment | None = None
+        at_ms: int
         if item.segment_id is not None:
             segment = db.scalar(
                 select(MeetingTranscriptSegment).where(
@@ -793,13 +795,14 @@ def _minutes_items(
                     "the timestamp is not inside the referenced segment",
                 )
         else:
-            at_ms = item.at_ms
-            if at_ms is None:
+            raw_at_ms = item.at_ms
+            if raw_at_ms is None:
                 raise ApiError(
                     422,
                     "timestamp_required",
                     "each item needs a timestamp or a transcript segment",
                 )
+            at_ms = raw_at_ms
             segment = db.scalar(
                 select(MeetingTranscriptSegment)
                 .where(
@@ -1170,7 +1173,9 @@ def ask_advisor(
         )
     numbered = list(enumerate(segments, start=1))
     by_number = {number: segment for number, segment in numbered}
-    prompt = meeting_recording.build_advisor_prompt(numbered, payload.question)
+    prompt = meeting_recording.build_advisor_prompt(
+        cast("list[tuple[int, object]]", numbered), payload.question
+    )
     model.require_configured(settings)
     call: ModelCall | None = None
     try:

@@ -79,7 +79,7 @@ def paragraph(cell_ids: list[str], keys: list[str], text: str = "A supported cla
 
 def sent_cells(model_api, index: int = 0) -> list[Element]:
     content = model_api.calls[index].body["messages"][0]["content"]
-    from xml.etree.ElementTree import fromstring
+    from defusedxml.ElementTree import fromstring
 
     root = fromstring(f"<root>{content}</root>")
     return list(root.iter("cell"))

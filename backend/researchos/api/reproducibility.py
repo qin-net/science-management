@@ -295,14 +295,14 @@ def _present(
 
     missing: list[ReproMissingOut] = []
     seen_missing: set[tuple[str, str]] = set()
-    for raw in result.answer.missing[:MAX_MISSING]:
-        label = raw.label.strip() or CATEGORY_TITLES[raw.category]
-        reason = raw.reason.strip() or BLANK_MISSING_REASON
-        key = (raw.category, label)
+    for gap in result.answer.missing[:MAX_MISSING]:
+        label = gap.label.strip() or CATEGORY_TITLES[gap.category]
+        reason = gap.reason.strip() or BLANK_MISSING_REASON
+        key = (gap.category, label)
         if key in seen_missing:
             continue
         seen_missing.add(key)
-        missing.append(ReproMissingOut(category=raw.category, label=label, reason=reason))
+        missing.append(ReproMissingOut(category=gap.category, label=label, reason=reason))
 
     # A category with neither a quoted item nor a reported gap is still a gap. The checklist
     # covers every category, so an empty answer becomes six explicit 未找到 rows, not silence.

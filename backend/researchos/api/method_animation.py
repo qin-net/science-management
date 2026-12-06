@@ -9,7 +9,7 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr, ValidationError
@@ -285,7 +285,7 @@ def _template_out(spec: method_templates.TemplateSpec, language: str) -> MethodT
 def _unsupported(
     raw: RawMethodConfig,
     version_id: uuid.UUID,
-    language: str,
+    language: Literal["zh", "en"],
     result: model.ModelResult[RawMethodConfig],
 ) -> MethodAnimationOut:
     reason = raw.reason.strip()[:500]
@@ -320,7 +320,7 @@ def _present(
     result: model.ModelResult[RawMethodConfig],
     sources: list[Source],
     version_id: uuid.UUID,
-    language: str,
+    language: Literal["zh", "en"],
 ) -> MethodAnimationOut:
     raw = result.answer
     template_id = _normalize_template(raw.template)
@@ -462,8 +462,8 @@ def _present(
         template=_template_out(spec, language),
         config=values,
         fields=fields,
-        diagram=diagram,
-        steps=steps,
+        diagram=cast(MethodDiagramOut, diagram),
+        steps=cast("list[MethodStepOut]", steps),
         reason=None,
         hints=[],
         missing_fields=[],

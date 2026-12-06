@@ -8,7 +8,6 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on

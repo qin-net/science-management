@@ -98,7 +98,7 @@ def score_case(case: dict, result: dict | None) -> dict:
     explicitly submitted observation or None. No value is inferred from the observed text.
     """
 
-    metrics = {name: None for name in QUALITY_METRICS}
+    metrics: dict[str, float | None] = {name: None for name in QUALITY_METRICS}
     unverifiable: list[str] = []
     numeric_checks: list[dict] = []
     field_checks: list[dict] = []
@@ -345,15 +345,19 @@ def compare(
 
     cost: dict[str, dict] = {}
     for name in ("avg_latency_ms", "total_tokens", "total_cost"):
-        before = baseline.get(name)
-        after = candidate.get(name)
-        delta = after - before if before is not None and after is not None else None
+        cost_before = baseline.get(name)
+        cost_after = candidate.get(name)
+        cost_delta = (
+            cost_after - cost_before
+            if cost_before is not None and cost_after is not None
+            else None
+        )
         cost[name] = {
             "label_zh": COST_METRIC_LABELS[name],
-            "baseline": before,
-            "candidate": after,
-            "delta": delta,
-            "improved": delta is not None and delta < -EPSILON,
+            "baseline": cost_before,
+            "candidate": cost_after,
+            "delta": cost_delta,
+            "improved": cost_delta is not None and cost_delta < -EPSILON,
         }
 
     latency_improved = bool(cost["avg_latency_ms"]["improved"])

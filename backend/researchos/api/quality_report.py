@@ -316,9 +316,12 @@ def _terms(db: Session, project_id: uuid.UUID) -> list[dict[str, str]]:
 
 def _content(version: ManuscriptVersion) -> tuple[str, str, str, list, set[str]]:
     content = version.content if isinstance(version.content, dict) else {}
-    title = content.get("title") if isinstance(content.get("title"), str) else ""
-    outline = content.get("outline") if isinstance(content.get("outline"), str) else ""
-    draft = content.get("draft") if isinstance(content.get("draft"), str) else ""
+    title_value = content.get("title")
+    title = title_value if isinstance(title_value, str) else ""
+    outline_value = content.get("outline")
+    outline = outline_value if isinstance(outline_value, str) else ""
+    draft_value = content.get("draft")
+    draft = draft_value if isinstance(draft_value, str) else ""
     chapters = content.get("chapters")
     chapter_rows = chapters if isinstance(chapters, list) else []
     keys: set[str] = set()

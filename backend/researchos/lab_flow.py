@@ -99,7 +99,7 @@ def _json_bytes(value: Any) -> int:
     )
 
 
-def _valid_text(value: str, limit: int) -> bool:
+def _valid_text(value: object, limit: int) -> bool:
     return (
         isinstance(value, str)
         and 0 < len(value) <= limit
@@ -109,7 +109,7 @@ def _valid_text(value: str, limit: int) -> bool:
 
 
 def _validate_param(
-    key: str, value: Any, node_key: str
+    key: str, value: Any, node_key: str | None
 ) -> list[dict]:
     issues: list[dict] = []
     if not isinstance(key, str) or not PARAM_KEY_RE.fullmatch(key):
@@ -267,7 +267,9 @@ def validate_flow(nodes: list[dict], edges: list[dict]) -> list[dict]:
                 _issue("flow_params_bounds", "params exceed the 8 KiB limit", key)
             )
         for param_key, value in list(params.items())[:MAX_PARAM_KEYS]:
-            issues.extend(_validate_param(param_key, value, key))
+            issues.extend(
+                _validate_param(param_key, value, key if isinstance(key, str) else None)
+            )
         for required in TEMPLATES[node_type]["required"]:
             value = params.get(required)
             if value is None or (isinstance(value, str) and not value.strip()):

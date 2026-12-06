@@ -9,7 +9,7 @@ conversation is stored: the client sends a short, bounded history with each requ
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
@@ -506,7 +506,10 @@ def _collect(
         counts[name] = sum(1 for item in items if (item.kind, str(item.id)) in kept_ids)
     tools = [
         CopilotToolOut(
-            name=name,
+            name=cast(
+                'Literal["projects", "papers", "tasks", "notes", "meetings", "events"]',
+                name,
+            ),
             count=counts[name],
             truncated=truncated or counts[name] < len(items),
         )

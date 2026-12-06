@@ -8,9 +8,10 @@ Applying anything is a separate explicit request through the existing task and m
 
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -81,7 +82,7 @@ class MilestoneSpec:
 class TaskSpec:
     phase_id: str
     title: str
-    priority: str
+    priority: Literal["low", "normal", "high"]
     rationale_zh: str
     # Zero-based indexes into the same goal's task tuple; resolved to stable client ids.
     depends_on: tuple[int, ...] = ()
@@ -321,7 +322,10 @@ TASKS: dict[str, tuple[TaskSpec, ...]] = {
         ),
     ),
     "experiment_campaign": (
-        TaskSpec("design", "明确假设与评价指标", "high", "没有可证伪假设和指标，运行结果无法解释。"),
+        TaskSpec(
+            "design", "明确假设与评价指标", "high",
+            "没有可证伪假设和指标，运行结果无法解释。",
+        ),
         TaskSpec(
             "design", "准备数据与环境版本", "high",
             "记录数据与环境版本，保证运行可复现。", (0,),
@@ -706,7 +710,7 @@ def project_adjustments(
 
 def _progress(
     tasks: list[_TaskRow],
-    edges: list,
+    edges: Sequence[Any],
     milestones: list[_MilestoneRow],
     today: date,
 ) -> AdjustmentProgress:
@@ -762,7 +766,7 @@ def _suggestions(
     db: Session,
     project,
     tasks: list[_TaskRow],
-    edges: list,
+    edges: Sequence[Any],
     milestones: list[_MilestoneRow],
     today: date,
     now: datetime,
@@ -779,6 +783,7 @@ def _suggestions(
         key=lambda item: (item.due_date, str(item.id)),
     )
     for item in overdue_milestones[:CATEGORY_CAP]:
+        assert item.due_date is not None  # guaranteed by the filter above
         propose = today + timedelta(days=MILESTONE_EXTENSION_DAYS)
         overdue_days = (today - item.due_date).days
         suggestions.append(
@@ -814,6 +819,7 @@ def _suggestions(
         key=lambda task: (task.due_date, str(task.id)),
     )
     for task in overdue_tasks[:CATEGORY_CAP]:
+        assert task.due_date is not None  # guaranteed by the filter above
         propose = today + timedelta(days=TASK_EXTENSION_DAYS)
         overdue_days = (today - task.due_date).days
         suggestions.append(
@@ -1030,6 +1036,7 @@ def _slipping(
     if not late:
         return []
     task = late[0]
+    assert task.due_date is not None  # guaranteed by the filter above
     return [
         AdjustmentSuggestion(
             id=f"slipping_target:{submission.id}:{task.id}",

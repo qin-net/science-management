@@ -1,6 +1,7 @@
 """One-hop provider-verified citation network for a public paper identifier."""
 
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from researchos.config import Settings
 from researchos.literature import gateway, parsers
@@ -69,7 +70,7 @@ def load(settings: Settings, doi: str) -> dict:
         lambda body: parsers.parse_citation_lookup(body, doi),
         retry=False,
     )
-    report = {
+    report: dict[str, Any] = {
         "source": SOURCE,
         "status": anchor.status,
         "message": anchor.message,
