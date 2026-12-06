@@ -13,10 +13,10 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
-from typing import Sequence
 
 MAX_FINDINGS = 200
 MAX_CLAIMS = 200
@@ -80,7 +80,10 @@ _RANGE = re.compile(
 )
 
 _ORDER_TERMS = (
-    (re.compile(r"优于|好于|强于|胜过|outperform\w*|better\s+than|surpass\w*|beat\w*", re.I), "better"),
+    (
+        re.compile(r"优于|好于|强于|胜过|outperform\w*|better\s+than|surpass\w*|beat\w*", re.I),
+        "better",
+    ),
     (re.compile(r"差于|不如|弱于|underperform\w*|worse\s+than", re.I), "worse"),
     (re.compile(r"高于|大于|超过|多于|greater\s+than|higher\s+than", re.I), "greater"),
     (re.compile(r"低于|小于|少于|less\s+than|lower\s+than", re.I), "less"),
@@ -421,7 +424,10 @@ def _metric_variants(runs: Sequence[Run]) -> list[tuple[str, str]]:
             key = _norm(name)
             if key and key not in variants and key not in SAMPLE_METRIC_NAMES:
                 variants[key] = name
-    return sorted(((name, key) for key, name in variants.items()), key=lambda item: (-len(item[0]), item[0]))
+    return sorted(
+        ((name, key) for key, name in variants.items()),
+        key=lambda item: (-len(item[0]), item[0]),
+    )
 
 
 def _find_metrics(sentence: str, variants: Sequence[tuple[str, str]]) -> list[tuple[int, int, str]]:
@@ -464,7 +470,7 @@ def _extract_numeric_claims(
             if len(claims) >= MAX_CLAIMS:
                 return claims, 0
             location = _location(line, start, end, sentence)
-            for name_start, name_end, name in _find_metrics(sentence, variants):
+            for _name_start, name_end, name in _find_metrics(sentence, variants):
                 if len(claims) >= MAX_CLAIMS:
                     return claims, 0
                 tail = sentence[name_end : name_end + 80]
@@ -491,7 +497,7 @@ def _extract_numeric_claims(
                 separator = _SEPARATOR.match(window)
                 offset = separator.end() if separator else 0
                 operator_match = _OPERATOR.match(window[offset:])
-                operator = "="
+                operator: str | None = "="
                 number_offset = offset
                 if operator_match:
                     raw = operator_match.group("op")
@@ -513,6 +519,7 @@ def _extract_numeric_claims(
                         continue
                     number_offset = offset + operator_match.end()
                     # A bare "约" before a number is an approximation, not a value separator.
+                assert operator is not None
                 number = _number_at(window, number_offset)
                 if number is None:
                     continue
@@ -566,7 +573,10 @@ def _method_aliases(runs: Sequence[Run]) -> list[tuple[str, str]]:
         for alias in candidates:
             if len(alias) >= 2:
                 aliases.setdefault(alias, key)
-    return sorted(((alias, key) for alias, key in aliases.items()), key=lambda item: (-len(item[0]), item[0]))
+    return sorted(
+        ((alias, key) for alias, key in aliases.items()),
+        key=lambda item: (-len(item[0]), item[0]),
+    )
 
 
 def _deictic_keys(runs: Sequence[Run], kind: str) -> set[str]:
@@ -627,7 +637,10 @@ def _dataset_aliases(runs: Sequence[Run]) -> list[tuple[str, str]]:
         label = _norm(run.dataset)
         if len(label) >= 2:
             aliases.setdefault(label, run.dataset_key)
-    return sorted(((alias, key) for alias, key in aliases.items()), key=lambda item: (-len(item[0]), item[0]))
+    return sorted(
+        ((alias, key) for alias, key in aliases.items()),
+        key=lambda item: (-len(item[0]), item[0]),
+    )
 
 
 def _extract_ordering_claims(
@@ -1332,7 +1345,10 @@ def _evaluate_tables(
                         _finding(
                             ident=ident, source="rule", category="table", type_="table_cell",
                             status="unverifiable", severity="warning",
-                            message=f"表格单元格「{row_label} / {metric_name}」引用了未登记的数据集。",
+                            message=(
+                                f"表格单元格「{row_label} / {metric_name}」"
+                                "引用了未登记的数据集。"
+                            ),
                             why="没有对应数据集记录时不补值。",
                             location=_table_location(table, row_line, row_line.text),
                             table=ref, reasons=["dataset_no_record"],
@@ -1352,20 +1368,30 @@ def _evaluate_tables(
                         _finding(
                             ident=ident, source="rule", category="table", type_="table_cell",
                             status="unverifiable", severity="warning",
-                            message=f"表格单元格「{row_label} / {metric_name}」没有已完成的同指标记录。",
+                            message=(
+                                f"表格单元格「{row_label} / {metric_name}」"
+                                "没有已完成的同指标记录。"
+                            ),
                             why="没有记录时不补值、不猜来源。",
                             location=_table_location(table, row_line, row_line.text),
                             table=ref, reasons=["no_completed_run"],
                         )
                     )
                     continue
-                units = {_norm_unit(item.metric_unit) for item in records if item.metric_unit.strip()}
+                units = {
+                    _norm_unit(item.metric_unit)
+                    for item in records
+                    if item.metric_unit.strip()
+                }
                 if unit is None and len(units) > 1:
                     findings.append(
                         _finding(
                             ident=ident, source="rule", category="table", type_="table_cell",
                             status="unverifiable", severity="warning",
-                            message=f"表格单元格「{row_label} / {metric_name}」没有写单位，登记值有多个单位。",
+                            message=(
+                                f"表格单元格「{row_label} / {metric_name}」"
+                                "没有写单位，登记值有多个单位。"
+                            ),
                             why="单位不明确时不比较。",
                             location=_table_location(table, row_line, row_line.text),
                             table=ref, reasons=["unit_ambiguous"],
@@ -1383,7 +1409,10 @@ def _evaluate_tables(
                             _finding(
                                 ident=ident, source="rule", category="table", type_="table_cell",
                                 status="unverifiable", severity="warning",
-                                message=f"表格单元格「{row_label} / {metric_name}」的单位与登记记录不一致。",
+                                message=(
+                                    f"表格单元格「{row_label} / {metric_name}」"
+                                    "的单位与登记记录不一致。"
+                                ),
                                 why="单位不一致时不做换算。",
                                 location=_table_location(table, row_line, row_line.text),
                                 table=ref, reasons=["unit_mismatch"],
@@ -1397,7 +1426,10 @@ def _evaluate_tables(
                             _finding(
                                 ident=ident, source="rule", category="table", type_="table_cell",
                                 status="unverifiable", severity="warning",
-                                message=f"表格单元格「{row_label} / {metric_name}」在多个数据集上都有记录。",
+                                message=(
+                                    f"表格单元格「{row_label} / {metric_name}」"
+                                    "在多个数据集上都有记录。"
+                                ),
                                 why="数据集有歧义时不比较单元格数值。",
                                 location=_table_location(table, row_line, row_line.text),
                                 table=ref, recorded=_recorded(records),
@@ -1411,7 +1443,10 @@ def _evaluate_tables(
                             _finding(
                                 ident=ident, source="rule", category="table", type_="table_cell",
                                 status="unverifiable", severity="warning",
-                                message=f"表格单元格「{row_label} / {metric_name}」没有可确认的数据集标识。",
+                                message=(
+                                    f"表格单元格「{row_label} / {metric_name}」"
+                                    "没有可确认的数据集标识。"
+                                ),
                                 why="无法确认是否同一数据集时不比较。",
                                 location=_table_location(table, row_line, row_line.text),
                                 table=ref, recorded=_recorded(records),
@@ -1476,7 +1511,7 @@ def _evaluate_tables(
                 metric_name = metric_columns[sort_column][0]
                 order: list[tuple[int, float]] = []
                 sortable = True
-                for row_number, (row_line, cells) in enumerate(table.rows, start=1):
+                for row_number, (_row_line, cells) in enumerate(table.rows, start=1):
                     if sort_column >= len(cells):
                         sortable = False
                         break
@@ -1503,7 +1538,9 @@ def _evaluate_tables(
                             message=f"表格声明按「{metric_name}」排序，但无法唯一核对每行的记录值。",
                             why="行或记录有歧义时不判断排序是否正确。",
                             location=_table_location(table, table.header, table.header.text),
-                            table=_table_ref(table, 0, sort_column, "", table.columns[sort_column], None),
+                            table=_table_ref(
+                                table, 0, sort_column, "", table.columns[sort_column], None
+                            ),
                             reasons=["sort_unverifiable"],
                         )
                     )
@@ -1514,7 +1551,9 @@ def _evaluate_tables(
                     if actual_rows != expected_rows:
                         first = next(
                             index
-                            for index, (actual, wanted) in enumerate(zip(actual_rows, expected_rows))
+                            for index, (actual, wanted) in enumerate(
+                                zip(actual_rows, expected_rows, strict=False)
+                            )
                             if actual != wanted
                         )
                         row_number, cell_value = order[first]
@@ -1527,7 +1566,8 @@ def _evaluate_tables(
                                 status="mismatch", severity="warning",
                                 message=(
                                     f"表格声明按「{metric_name}」"
-                                    f"{'升序' if ascending else '降序'}排序，但与登记记录顺序不一致。"
+                                    f"{'升序' if ascending else '降序'}"
+                                    "排序，但与登记记录顺序不一致。"
                                 ),
                                 why="排序断言必须与已登记值一致；这里不判断差异是否显著。",
                                 location=_table_location(table, row_line, row_line.text),
@@ -1560,7 +1600,9 @@ def _evaluate_tables(
 
 
 def _section_title(location: Location) -> str:
-    return location.path[-1] if location.path else ("草稿" if location.section == "draft" else "大纲")
+    if location.path:
+        return location.path[-1]
+    return "草稿" if location.section == "draft" else "大纲"
 
 
 def _evaluate_cross_section(version_id: str, claims: Sequence[Claim]) -> list[Finding]:

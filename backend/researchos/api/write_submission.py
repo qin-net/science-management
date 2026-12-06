@@ -7,7 +7,7 @@ offered. Nothing here invents a venue rule, a page count or an acceptance state.
 
 import uuid
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, StrictStr
@@ -38,8 +38,8 @@ from researchos.schemas import (
     ResponseLetterItemOut,
     ResponseLetterOut,
     ReviewCommentCreate,
-    ReviewCommentPatch,
     ReviewCommentOut,
+    ReviewCommentPatch,
     ReviewCommentsPage,
     SubmissionAttemptCreate,
     SubmissionAttemptOut,
@@ -226,7 +226,7 @@ def _render_targets(
                 deadline_at=item.deadline_at.astimezone(UTC),
                 timezone=item.timezone,
                 requirements=item.requirements,
-                status=item.status,
+                status=cast("Literal['preparing', 'submitted', 'closed']", item.status),
                 task_id=item.task_id,
                 task_title=task.title if task else None,
                 task_status=task.status if task else None,
@@ -255,7 +255,7 @@ def _render_attempt(attempt: SubmissionAttempt) -> SubmissionAttemptOut:
         missing=attempt.missing,
         not_checkable=attempt.not_checkable,
         ready=attempt.ready,
-        status=attempt.status,
+        status=cast("Literal['prepared', 'submitted', 'withdrawn']", attempt.status),
         created_by=attempt.created_by,
         created_at=attempt.created_at.astimezone(UTC),
         updated_at=attempt.updated_at.astimezone(UTC),
@@ -301,11 +301,11 @@ def _render_comments(
             project_id=item.project_id,
             target_id=item.target_id,
             body=item.body,
-            severity=item.severity,
-            status=item.status,
+            severity=cast("Literal['minor', 'major', 'critical']", item.severity),
+            status=cast("Literal['open', 'addressed', 'rejected']", item.status),
             reject_reason=item.reject_reason,
             mapping=_render_mapping(manuscript, item.mapping),
-            mapping_origin=item.mapping_origin,
+            mapping_origin=cast("Literal['manual', 'ai']", item.mapping_origin),
             version=item.version,
             editable=writable,
             deletable=writable,
@@ -326,6 +326,7 @@ def _resolve_mapping(
 ) -> dict:
     """Verify the evidence now, or refuse; never store an uncheckable quote."""
     if payload.evidence_kind == "manuscript":
+        assert payload.version_no is not None
         version = _version(db, manuscript_id, payload.version_no)
         text = version.content.get(payload.field) or ""
         located = manuscript_evidence(text, payload.quote, payload.section)
@@ -473,7 +474,7 @@ def update_target(
     values = payload.model_dump(exclude_unset=True)
     if "task_id" in values and values["task_id"] is not None:
         _task(db, project.id, values["task_id"])
-    changed = []
+    changed: list[str] = []
     for name in ("venue", "deadline_at", "timezone", "status", "task_id"):
         if name in values and getattr(item, name) != values[name]:
             setattr(item, name, values[name])
@@ -722,6 +723,7 @@ def update_comment(
         )
     fields = payload.model_fields_set
     status = payload.status if "status" in fields else item.status
+    assert status is not None
     if payload.clear_mapping and payload.mapping is not None:
         raise ApiError(
             422, "validation_error", "clear the mapping or replace it, not both"
@@ -871,7 +873,7 @@ def suggest_mapping(
         raise failure.error from None
     model.finish(db, call, result=result)
 
-    suggestions = []
+    suggestions: list[SubmissionMappingOut] = []
     dropped = 0
     seen = set()
     for raw in result.answer.suggestions:
@@ -1010,9 +1012,9 @@ def response_letter(
         items.append(
             ResponseLetterItemOut(
                 comment_id=row.id,
-                severity=row.severity,
+                severity=cast("Literal['minor', 'major', 'critical']", row.severity),
                 comment=row.body,
-                status=row.status,
+                status=cast("Literal['open', 'addressed', 'rejected']", row.status),
                 mapping=mapping,
                 diff_reference=_diff_reference(row.mapping) if row.mapping else "",
                 reject_reason=row.reject_reason,

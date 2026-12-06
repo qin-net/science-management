@@ -347,7 +347,9 @@ def _selected_specs(requested: list[str], specs: list[DimensionSpec]) -> list[Di
         seen.add(raw)
         if raw not in by_key:
             raise ApiError(
-                422, "invalid_comparison_dimension", "that dimension does not belong to this project"
+                422,
+                "invalid_comparison_dimension",
+                "that dimension does not belong to this project",
             )
     # Canonical order, independent of the client's order.
     return [spec for spec in specs if spec.key in seen]

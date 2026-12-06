@@ -7,6 +7,7 @@ The rules, thresholds, caps and ordering are documented in the spec and mirrored
 import uuid
 from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, or_, select
@@ -91,7 +92,10 @@ def next_steps(
 
 
 def _at(value: date | datetime | None) -> datetime:
-    """Sort all anchors on one UTC timeline; undated rows go after dated rows of the same priority."""
+    """Sort all anchors on one UTC timeline.
+
+    Undated rows go after dated rows of the same priority.
+    """
     if isinstance(value, datetime):
         return value.astimezone(UTC)
     if isinstance(value, date):
@@ -180,7 +184,9 @@ def _tasks(
             parts.append("前置任务尚未完成：" + "、".join(ref.title for ref in unfinished))
         if not signals:
             continue
-        priority = "high" if ("task.overdue" in signals or waiting) else "medium"
+        priority: Literal["high", "medium", "low"] = (
+            "high" if ("task.overdue" in signals or waiting) else "medium"
+        )
         item = NextStep(
             kind="task",
             priority=priority,
@@ -227,7 +233,7 @@ def _milestones(
                 f"待验收里程碑「{revision.title}」目标日期 {revision.due_date.isoformat()} "
                 f"早于今天，已逾期 {(today - revision.due_date).days} 天。"
             )
-            priority = "high"
+            priority: Literal["high", "medium", "low"] = "high"
         else:
             rationale = (
                 f"待验收里程碑「{revision.title}」目标日期 {revision.due_date.isoformat()}，"
@@ -283,7 +289,7 @@ def _submissions(
     for project_id, submission in nearest.items():
         days = int((submission.deadline_at - now).total_seconds() // 86400)
         if days <= SUBMISSION_HIGH_DAYS:
-            priority = "high"
+            priority: Literal["high", "medium", "low"] = "high"
         elif days <= SUBMISSION_MEDIUM_DAYS:
             priority = "medium"
         else:
@@ -339,7 +345,9 @@ def _writing(
             parts.append(f"{card.unknown} 份稿件版本无法识别写作进度")
         if not signals:
             continue
-        priority = "medium" if (unconfirmed or card.outline_only) else "low"
+        priority: Literal["high", "medium", "low"] = (
+            "medium" if (unconfirmed or card.outline_only) else "low"
+        )
         item = NextStep(
             kind="writing",
             priority=priority,

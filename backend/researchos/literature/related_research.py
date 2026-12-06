@@ -141,7 +141,7 @@ def _sorted(records: list[Record]) -> list[Record]:
 
 def load(settings: Settings, kind: str, value: str) -> dict:
     anchor = _lookup(settings, kind, value)
-    report = {
+    report: dict[str, object] = {
         "source": SOURCE,
         "status": anchor.status,
         "message": anchor.message,
@@ -156,7 +156,7 @@ def load(settings: Settings, kind: str, value: str) -> dict:
     root = anchor.records[0]
     author_names = {
         author_id: name
-        for author_id, name in zip(root.author_ids, root.author_id_names)
+        for author_id, name in zip(root.author_ids, root.author_id_names, strict=False)
         if name
     }
     author_ids = list(dict.fromkeys(root.author_ids))[:AUTHOR_ID_LIMIT]

@@ -277,7 +277,7 @@ def _block_snapshot(block: PaperBlock, span: tuple[int, int] | None) -> dict:
 
 def _composite_snapshot(
     db: Session,
-    query: Select[tuple[PaperBlock]],
+    query: Select[PaperBlock],
     first_id: uuid.UUID,
     last_id: uuid.UUID,
     span: tuple[int, int],

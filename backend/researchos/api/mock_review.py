@@ -7,7 +7,8 @@ so no score is invented and disagreement stays visible.
 """
 
 import uuid
-from typing import Literal
+from collections.abc import Sequence
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
@@ -54,7 +55,7 @@ PERSONAS: dict[str, tuple[str, str]] = {
         "ethics, data and code availability, and enough detail to reproduce the work",
     ),
 }
-DEFAULT_PERSONAS: list[str] = list(PERSONAS)
+DEFAULT_PERSONAS: list[PersonaId] = cast("list[PersonaId]", list(PERSONAS))
 
 SECTION_FIELDS = (("outline", "大纲"), ("draft", "草稿"))
 
@@ -183,7 +184,7 @@ class _BadOutput(Exception):
     """The reply parsed but cannot be used as a committee."""
 
 
-def _system_prompt(personas: list[str]) -> str:
+def _system_prompt(personas: Sequence[str]) -> str:
     focus = "\n".join(f"- {pid} = {PERSONAS[pid][0]}: {PERSONAS[pid][1]}" for pid in personas)
     return (
         "You simulate an academic peer-review committee. Judge only the manuscript inside "
@@ -246,7 +247,7 @@ def _anchor(raw: RawAnchor, sections: dict[str, dict[str, str]]) -> AnchorOut | 
     return AnchorOut(section_id=section["id"], section_title=section["title"], quote=quote)
 
 
-def _recommendation(severities: list[str]) -> Recommendation:
+def _recommendation(severities: Sequence[str]) -> Recommendation:
     """Fixed mapping: any blocking rejects; else any major is a major revision, and so on."""
     seen = set(severities)
     if "blocking" in seen:
@@ -261,7 +262,7 @@ def _recommendation(severities: list[str]) -> Recommendation:
 def _present(
     result: model.ModelResult[RawCommittee],
     sections: list[dict[str, str]],
-    requested: list[str],
+    requested: Sequence[str],
     manuscript_id: uuid.UUID,
     version_no: int,
 ) -> CommitteeOut:
@@ -418,14 +419,14 @@ def review_committee(
             result, sections, body.reviewers, version.manuscript_id, version.version_no
         )
     except _BadOutput:
-        failure = model.ModelFailure(
+        bad_failure = model.ModelFailure(
             ApiError(
                 502, "model_bad_output", "the model returned a review that cannot be used"
             ),
             "bad_output",
             result.request_id,
         )
-        model.finish(db, call, result=None, failure=failure)
-        raise failure.error from None
+        model.finish(db, call, result=None, failure=bad_failure)
+        raise bad_failure.error from None
     model.finish(db, call, result=result)
     return out

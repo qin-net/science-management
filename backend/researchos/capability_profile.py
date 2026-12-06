@@ -72,6 +72,8 @@ def _dimension(
     empty_reason: str,
 ) -> CapabilityDimension:
     """Classify one metric without turning a small sample into a misleading percentage."""
+    status: Literal["ok", "insufficient"]
+    reason: str | None
     if denominator == 0:
         status, reason, percent = "insufficient", empty_reason, None
     elif denominator < minimum_sample:

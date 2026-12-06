@@ -113,7 +113,10 @@ def test_numeric_cross_references_cover_figures_and_sections():
     assert messages(okay, "numeric_cross_reference") == []
 
     section = assess_manuscript("稿件", "", "见第 4 节。")
-    assert any("没有该编号的标题" in message for message in messages(section, "numeric_cross_reference"))
+    assert any(
+        "没有该编号的标题" in message
+        for message in messages(section, "numeric_cross_reference")
+    )
 
     numbered = assess_manuscript("稿件", "", "# 4 方法\n见第 4 节。")
     assert messages(numbered, "numeric_cross_reference") == []

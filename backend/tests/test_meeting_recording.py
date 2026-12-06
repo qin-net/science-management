@@ -653,7 +653,9 @@ def test_advisor_upstream_failures_do_not_save_turns(owner: Account, model_api):
     assert turn_count() == 0
 
 
-def test_advisor_turn_limit_transcript_size_and_question_bounds(owner: Account, model_api, monkeypatch):
+def test_advisor_turn_limit_transcript_size_and_question_bounds(
+    owner: Account, model_api, monkeypatch
+):
     from researchos.config import get_settings
 
     project_id, meeting, _, _ = setup_recording(owner)

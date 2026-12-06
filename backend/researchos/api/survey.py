@@ -91,6 +91,7 @@ def _selection(
     entries: list[tuple[Paper, PaperVersion | None]] = []
     for item in body.papers:
         paper = papers[item.paper_id]
+        version: PaperVersion | None
         if item.version_id is not None:
             version = _load_version(db, project_id, paper.id, item.version_id)
         elif paper.current_version_id is not None:
@@ -151,11 +152,13 @@ def _corpus(
             {"characters": total, "limit": settings.model_context_chars},
         )
 
-    blocks = db.scalars(
-        select(PaperBlock)
-        .where(PaperBlock.parse_job_id.in_(list(jobs)))
-        .order_by(PaperBlock.paper_version_id, PaperBlock.seq)
-    ).all()
+    blocks = list(
+        db.scalars(
+            select(PaperBlock)
+            .where(PaperBlock.parse_job_id.in_(list(jobs)))
+            .order_by(PaperBlock.paper_version_id, PaperBlock.seq)
+        ).all()
+    )
     present = {block.paper_version_id for block in blocks}
     with_text = [(paper, version) for paper, version in usable if version.id in present]
     present_papers = {paper.id for paper, _version in with_text}

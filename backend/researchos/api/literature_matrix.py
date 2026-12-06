@@ -644,7 +644,7 @@ def get_timeline(
     truncated = len(rows) > TIMELINE_LIMIT
     selected = rows[:TIMELINE_LIMIT]
     paper_ids = [row.id for row in selected]
-    versions = {
+    versions: dict[uuid.UUID, tuple[uuid.UUID | None, uuid.UUID | None]] = {
         ident: (version, parse)
         for ident, version, parse in db.execute(
             select(PaperVersion.paper_id, PaperVersion.id, PaperVersion.current_parse_job_id)
@@ -730,8 +730,8 @@ def get_timeline(
         key=lambda record: (record[0], record[1], record[2]),
     ):
         for dimension, (display, normalized) in keys.items():
-            if normalized not in first[dimension]:
-                first[dimension][normalized] = (year, display)  # type: ignore[arg-type]
+            if normalized not in first[dimension] and year is not None:
+                first[dimension][normalized] = (year, display)
     appearances = TrendFirstAppearances(
         method=_appearance_list(first["method"]),
         dataset=_appearance_list(first["dataset"]),

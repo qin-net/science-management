@@ -21,7 +21,6 @@ from researchos.worker import Worker
 from tests.conftest import Account, add_member
 from tests.pdf_samples import text_pdf
 
-
 # --- pure analysis ----------------------------------------------------------------------------
 
 B = ra.Block

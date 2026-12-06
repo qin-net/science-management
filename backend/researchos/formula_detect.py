@@ -1,4 +1,4 @@
-"""Deterministic detection of formula-like spans inside parsed PDF blocks (specs/read-formula-detect).
+"""Deterministic detection of formula-like spans in PDF blocks (specs/read-formula-detect).
 
 This is a reader aid, not a LaTeX OCR engine: it finds text-layer formulas such as ``y = W_q x + b``
 and keeps their exact block offsets. The same text always yields the same spans, so the API can

@@ -7,7 +7,7 @@ deterministic capacity, FIFO queue and deny rules; it is not a cluster scheduler
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -236,7 +236,9 @@ def _execution_out(row: NotebookExecution) -> ExecutionOut:
         version_id=row.version_id,
         version_no=row.version_no,
         cell_id=row.cell_id,
-        status=row.status,
+        status=cast(
+            "Literal['unavailable', 'running', 'succeeded', 'failed']", row.status
+        ),
         runner_name=row.runner_name,
         runner_job_id=row.runner_job_id,
         output=row.output,
@@ -730,7 +732,7 @@ def _resource_out(db: Session, resource: GpuResource) -> GpuResourceOut:
         gpu_model=resource.gpu_model,
         memory_gb=resource.memory_gb,
         total_count=resource.total_count,
-        status=resource.status,
+        status=cast("Literal['active', 'disabled']", resource.status),
         active_grants=active,
         queued_requests=queued,
         available=available,
@@ -747,7 +749,10 @@ def _allocation_out(row: GpuAllocation, resource_name: str) -> GpuAllocationOut:
         gpu_count=row.gpu_count,
         duration_minutes=row.duration_minutes,
         purpose=row.purpose,
-        status=row.status,
+        status=cast(
+            "Literal['queued', 'granted', 'denied', 'cancelled', 'expired']",
+            row.status,
+        ),
         reason=row.reason,
         created_at=_utc(row.created_at),
         granted_at=_utc(row.granted_at) if row.granted_at else None,

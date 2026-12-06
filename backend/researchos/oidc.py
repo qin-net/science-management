@@ -17,15 +17,15 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
+from researchos.config import get_settings
+from researchos.errors import ApiError
+
 try:  # authlib may route its token call through the httpx2 transport
     import httpx2 as _httpx2
 except ImportError:  # pragma: no cover - httpx2 is an optional transitive dependency
     _httpx2 = None
 
 _HTTP_ERRORS = (httpx.HTTPError, OSError) + ((_httpx2.HTTPError,) if _httpx2 else ())
-
-from researchos.config import get_settings
-from researchos.errors import ApiError
 
 # Symmetric algorithms and ``none`` are deliberately absent: a JWKS publication only carries
 # public keys, so accepting them would let a forged token pass.

@@ -37,8 +37,8 @@ from researchos.schemas import (
     ProjectOutcomeCreate,
     ProjectOutcomeOut,
     ProjectOutcomePatch,
-    ProjectOutcomeTransition,
     ProjectOutcomesPage,
+    ProjectOutcomeTransition,
 )
 from researchos.security import ROLE_RANK, current_user, require_project
 
@@ -314,7 +314,11 @@ def _render(
             venue=item.venue,
             stage=item.stage,
             manuscript_version_id=item.manuscript_version_id,
-            manuscript=manuscripts.get(item.manuscript_version_id),
+            manuscript=(
+                manuscripts.get(item.manuscript_version_id)
+                if item.manuscript_version_id is not None
+                else None
+            ),
             submitted_on=item.submitted_on,
             revised_on=item.revised_on,
             accepted_on=item.accepted_on,
