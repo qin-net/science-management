@@ -4,6 +4,8 @@
 只有验收证据齐备才能标“完成”。`scripts/check_requirements.py` 校验本表覆盖全部功能 ID。
 
 > 2026-12-04 第 20 轮缺口收尾快照：152 项中 21 完成 / 131 进行中 / 0 阻塞。第 19 轮报告列出的 22 项代码缺口已在本轮补齐；131 项「进行中」现在主要缺远端 PostgreSQL/Chromium 验收证据。第 19 轮远端后端验收（206 + 303 + 83 个测试、迁移降级/升级/漂移检查）仍有效；浏览器全量回归受验收机 1130 MiB / 875 s 窗口限制未跑完。逐项实现、测试与限制见 [第 20 轮缺口收尾报告](./round-twenty-gap-report.md)，历史快照见 [第 19 轮集成报告](./round-nineteen-integration-report.md)。
+>
+> 2026-12-07 规格符合性审计：以 `specs/` 为基准逐域只读对照实现，确认 60 余处行为与文档不符，已在 READ、WRITE、TEAM/MEET、LAB、BRAIN、HOME、LIT 及平台层（通知、Temporal、Redis、评测导出）修复并补回归用例。远端后端全量 1910 通过 / 32 跳过 / 0 失败（第二波修正前快照）；第二波修正同步后远端 9 批定向回归 610 通过 / 2 跳过 / 0 失败，本地全量 1903 通过 / 36 跳过 / 0 失败，本地 50 文件合并回归 561 通过 / 2 跳过 / 0 失败。逐项证据见 [.acceptance/round-gateway-acceptance.md](../.acceptance/round-gateway-acceptance.md)。
 
 ## HOME 科研驾驶舱
 
@@ -27,19 +29,19 @@
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
-| LIT-01 | arXiv 检索 | P0 | 完成 | `specs/002` 第 7 节：F/G/H/I 后端用例、J 浏览器用例、在线契约已跑一次。限制：停用词表未逐词验证，见 7.3 |
+| LIT-01 | arXiv 检索 | P0 | 完成 | `specs/002` 第 7 节：F/G/H/I 后端用例、J 浏览器用例、在线契约已跑一次。限制：停用词表未逐词验证，见 7.3。2026-12-07 规格符合性修正：arXiv 对不存在的 ID 返回 HTTP 200 错误条目时按 `not_found` 处理，导入接口返回 404 `arxiv_not_found` 而不是 502（`tests/test_literature_import.py`）。 |
 | LIT-02 | OpenAlex 检索 | P0 | 完成 | `specs/002` 第 7 节。带 key 路径与真实 429 形态未在线验证，见 7.3；额度见 D-009 |
 | LIT-03 | Crossref 检索与 DOI | P0 | 完成 | `specs/002` 第 7 节：检索、DOI 导入、DOI 核验。polite pool 未验证，见 7.3 |
-| LIT-04 | Semantic Scholar | P1 | 进行中 | 远端离线与 Chromium 已验证可选检索、雷达入口及本地排序。真实公共额度与密钥联机验收待补。 |
+| LIT-04 | Semantic Scholar | P1 | 进行中 | 远端离线与 Chromium 已验证可选检索、雷达入口及本地排序。真实公共额度与密钥联机验收待补。2026-12-07：上游 400 的说明文字保留但会遮蔽响应中重复出现的 API key（`[redacted]`），`tests/test_semantic_scholar.py` 通过。 |
 | LIT-05 | PubMed | P1 | 进行中 | 远端离线与 Chromium 已验证可选 PubMed、原页、DOI 融合、PMID 和 PMCID 保留；真实 NCBI 联机验收待补。 |
 | LIT-06 | DBLP | P1 | 进行中 | 远端离线与 Chromium 已验证检索和雷达选择、DBLP 原页及年份限制；真实 DBLP 联机验收待补。 |
-| LIT-07 | IEEE/ACM | P2 | 进行中 | IEEE Xplore Metadata API（需 `IEEE_API_KEY`，缺失时显式 `unavailable` / `ieee_api_key_missing` 且不发请求）与 ACM Digital Library 的 Crossref `10.1145` 视图已实现，见 [规格](./ieee-acm-sources.md)；静态检查通过，后端假 HTTP 用例与 Chromium 验收待补，远端验收待补。 |
+| LIT-07 | IEEE/ACM | P2 | 进行中 | IEEE Xplore Metadata API（需 `IEEE_API_KEY`，缺失时显式 `unavailable` / `ieee_api_key_missing` 且不发请求）与 ACM Digital Library 的 Crossref `10.1145` 视图已实现，见 [规格](./ieee-acm-sources.md)；静态检查通过，后端假 HTTP 用例与 Chromium 验收待补，远端验收待补。2026-12-07 规格符合性修正：IEEE 缺 `articles`、计数非法或正数却空页一律 `bad_response`，不伪装成空结果；会议视图改用 OpenAlex 额度预约而不是 arXiv 的咨询锁，避免无关串行（`tests/test_ieee_acm.py`、`tests/test_extra_sources.py`）。 |
 | LIT-08 | 自然语言检索 | P0 | 完成 | `specs/016` 第 7 节：一句话描述解析成主题、领域、年份与中英文关键词，原描述与解析存为检索记录；点关键词走三源检索；真实模型实测一次。限制：领域不过滤、不跨关键词合并（D-029） |
-| LIT-09 | 研究问题驱动多轮检索 | P1 | 进行中 | specs/multi-round-search：研究问题驱动的有界多轮子查询、跨轮 DOI/外部标识去重与查询出处、逐轮来源状态、停止原因与确定性关键词回退；本地静态检查（compileall、check_requirements、tsc）通过，pytest/Playwright 用例已编写但未在本地运行，远端验收待补。此前 specs/020、037、038 的背景补查与历史状态另计 |
+| LIT-09 | 研究问题驱动多轮检索 | P1 | 进行中 | specs/multi-round-search：研究问题驱动的有界多轮子查询、跨轮 DOI/外部标识去重与查询出处、逐轮来源状态、停止原因与确定性关键词回退。2026-12-07 规格符合性修正：桥接查询合并时保留首次见到记录的标题/作者/年份，但缺失的 DOI/arXiv/PMID/PMCID/IEEE 标识从后续记录补齐；无标识时标题键按来源限定，避免不同数据库的同名论文被误合并。本地 `test_multi_round_search.py` 全部通过，远端验收待补。此前 specs/020、037、038 的背景补查与历史状态另计 |
 | LIT-10 | 去重、相关性及质量筛选 | P0 | 完成 | DOI/arXiv ID 去重、标题提示、分来源被引数和筛选。本地 E5 与逐次授权的远端 BGE-M3 可用于公开结果重排，失败时回退到来源融合。中英文实测和质量边界见 specs/040。 |
 | LIT-11 | 引用/被引网络 | P1 | 进行中 | OpenAlex 一跳双向网络和年份展开见 [引文网络规格](./citation-network.md)。 |
 | LIT-12 | 同作者、同方法与关键论文 | P1 | 进行中 | OpenAlex 同作者（按作者 ID）、同主题高被引与关键参考文献三组按需推荐，合并去重理由并显示截断；远端 `test_related_research.py` 14 项通过；新增畸形/null/超长 OpenAlex 数组的确定性解析、ID/DOI 多形态去重、自引排除、分桶失败隔离（含 429/Retry-After 与三桶中两桶失败）、CJK 标题/作者和稳定排序。 |
-| LIT-13 | 自动综述 | P1 | 进行中 | specs/auto-survey.md：显式选定的已解析版本生成结构化综述，服务端校验引用与逐字原文证据，脏造引用丢弃、无法核对证据整份拒绝；远端 `test_survey.py` 14 项通过；超预算时按完整块前缀确定性截断并返回 `truncated`/`corpus` 统计（422 仅保留给一个块都放不下的退化情形），部分论文不可用逐篇隔离，重复/越界引用计入丢弃，超大模型回复在逐字校验前拒绝。 |
+| LIT-13 | 自动综述 | P1 | 进行中 | specs/auto-survey.md：显式选定的已解析版本生成结构化综述，服务端校验引用与逐字原文证据，脏造引用丢弃、无法核对证据整份拒绝；远端 `test_survey.py` 14 项通过；超预算时按完整块前缀确定性截断并返回 `truncated`/`corpus` 统计（422 仅保留给一个块都放不下的退化情形），部分论文不可用逐篇隔离，重复/越界引用计入丢弃，超大模型回复在逐字校验前拒绝。2026-12-07：综述主题按单行文本校验，拒绝全部 C0 控制字符与 DEL（`tests/test_survey.py`）。 |
 
 ## READ 论文阅读
 
@@ -65,14 +67,14 @@
 | READ-18 | 多篇论文对比 | P1 | 进行中 | specs/literature-comparison.md：项目内 2–5 篇文献按矩阵单元格并排对比，值/证据与「未提取」显式，逐维度按已记录的数据集/评价协议/指标/研究对象判断可比性，条件不同标不可比或需人工确认，不排序、不打分、不调用模型；本地静态检查通过，远端验收待补。 |
 | READ-19 | 方法动画/模型结构/算法执行 | P3 | 进行中 | 单篇、指定 PDF 版本；四个标准模板（Transformer 堆叠、CNN 链、训练循环、排序算法）；模型只填字段，服务端校验类型/维度/边并生成几何；逐字证据与字段舍弃计数；unsupported/empty/缓存与 viewer 读取，见 specs/read-method-animation.md。本地静态检查通过；远端 PostgreSQL/Chromium 验收待补。 |
 | READ-20 | 张量维度与公式推导 | P3 | 进行中 | 按 PDF 版本与选中块/公式片段提取符号、张量维度、公式、推导步骤与前提，逐字引文经服务端校验，作者陈述与模型推断分开，无公式显式标未找到（specs/047-p3-tensor-formula.md）。本地静态检查通过，远端验收待补。 |
-| READ-21 | 单篇/多篇论文 AI 问答 | P0 | 完成 | PaperQA2 2026.8.12 接入项目与阅读器问答。验收文献选择、多轮选区、长文原文召回、越权拒绝、无依据和出处定位。合成 PDF 经 Anthropic Messages 协议跑通真实 DeepSeek 网关与 Chromium 回归（specs/007、044、045）。可选 RAGFlow 检索后端见 specs/ragflow-retrieval，不改变现有问答路径。 |
+| READ-21 | 单篇/多篇论文 AI 问答 | P0 | 完成 | PaperQA2 2026.8.12 接入项目与阅读器问答。验收文献选择、多轮选区、长文原文召回、越权拒绝、无依据和出处定位。合成 PDF 经 Anthropic Messages 协议跑通真实 DeepSeek 网关与 Chromium 回归（specs/007、044、045）。可选 RAGFlow 检索后端见 specs/ragflow-retrieval，不改变现有问答路径；查询的 `limit` 默认取 `RAGFLOW_TOP_K` 且显式值受其约束。 |
 
 ## MATRIX 文献矩阵
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
 | MATRIX-01 | 研究问题/方法/数据集/创新/局限对比 | P1 | 完成 | 五个固定维度，项目页可编辑和分页，测试见 specs/021 §7；自定义维度另计 MATRIX-02 |
-| MATRIX-02 | 自定义维度 | P1 | 进行中 | 项目自定义维度 API/UI/测试已实现，待远端验收；见 specs/matrix-custom-dimensions.md §7 |
+| MATRIX-02 | 自定义维度 | P1 | 进行中 | 项目自定义维度 API/UI/测试已实现，待远端验收；见 specs/matrix-custom-dimensions.md §7。2026-12-07：新建或改名与既有维度同名时返回 409 `matrix_dimension_exists`，不再依赖数据库唯一约束抛 500（`tests/test_literature_matrix_custom.py`）。 |
 | MATRIX-03 | 趋势与技术演进时间线 | P1 | 进行中 | specs/matrix-trend-timeline：按真实文献年份分桶，方法/数据集标签与首次出现来自人工填写的矩阵单元格；样本上限 300、未知年份与截断显式提示。本地类型检查与编译通过，远端 PostgreSQL 与 Chromium 验收待补 |
 | MATRIX-04 | Related Work 初稿 | P1 | 进行中 | specs/matrix-related-work.md：按 2–8 篇所选文献和 1–8 个维度，只用矩阵单元格确定性装配或经模型合成初稿；引用键来自项目引用键或 DOI/arXiv 派生，服务端校验单元格与引用键并丢弃/计数；模型未配置或输出不合法时回退模板；生成只读，追加复用既有稿件接口与确认。本地 compileall、需求映射与 tsc 通过，远端验收待补 |
 | MATRIX-05 | 原文溯源 | P1 | 进行中 | specs/019：按原始文献版本和解析块记录证据，区分换版、重解析和删除；specs/021 矩阵单元格已可打开原文块。新增 `GET /literature-matrix/{paper_id}/{dimension}/sentences`：返回单元格文本在存储块中的精确半开区间、逐句 offset、located/stale 状态及来源链接，并把项目内研究问题/假设按词面重合映射为 Claim（每题最多 3 条，显式说明无映射原因）；远端 `test_matrix_sentences.py` 5 项通过；新增 `e.g./i.e./Fig.` 等缩写、单字母首字母和小数点不切句，换行 span 保持精确 offset，单格最多 500 句并返回 `truncated`。 |
@@ -88,7 +90,7 @@
 | BRAIN-05 | 3D 知识星图 | P3 | 进行中 | specs/brain-star-map.md：复用 `GET /projects/{id}/brain-graph` 的节点/关系与权限过滤，react-force-graph 提供 3D/2D 与列表切换、类型颜色、节点详情/证据/关系路径、1–3 层展开与显示上限，减弱动效/无 WebGL 回退；本地静态检查通过，远端验收待补 |
 | BRAIN-06 | 用户记忆 | P0 | 完成 | `specs/017` 第 7 节：方向、偏好按用户私有，可手写、编辑、删除；模型推断的标来源与依据项目，编辑或确认后变成用户声明；自然语言检索带上记忆；真实模型实测一次。限制：其他模型功能暂不使用（D-030） 问答、核心贡献总结与 Copilot 提示接入本人记忆：按请求词重叠/类型/新近排序，2000 字符整行截断并标「（已截断）」，逐条标 `[memory:<id>]` 与「我说的/AI 推断」，系统提示明确记忆不是证据、请求与论文原文优先；另用户/跨项目记忆不出现。本地 `test_ask.py`/`test_memories.py` 等相关 139 项通过。 |
 | BRAIN-07 | 项目记忆 | P1 | 进行中 | specs/brain-project-memory-decisions.md：项目内事实/背景/偏好/约束的显式 CRUD、乐观并发、归档只读与有界上下文接口；远端验收待补 项目事实/约束/决策以 `[project-memory:<id>]` 注入问答、总结与 Copilot 提示，仅限命名项目（严格按 project_id），新近优先、2000 字符整行截断；系统提示同样声明记忆不是证据、引用仍须来自当前文献块。本地相关 139 项通过。 |
-| BRAIN-08 | 知识记忆 | P1 | 进行中 | 项目内私有全文索引和知识查询可返回版本化原文与分数（specs/044）。可选 specs/lightrag-retrieval.md 用真实 lightrag-hku 在已解析块上建立项目级索引，查询映射回 paper/version/block 并在问答中超预算时回退；禁用或空索引保持原路径。specs/ragflow-retrieval 新增默认关闭的 RAGFlow 后端；未配置 503。新增 `researchos/graph_retrieval.py`：用字面查询词、文献矩阵 method、问题/假设/稿件引用和笔记锚点对已解析块排序，在上下文超预算且 LightRAG 无命中或私有嵌入关闭时作为问答回退，仍以普通带 span 的 Source 返回；`GET /brain-graph/relations?q=` 暴露只读证据。检索不再全量读入矩阵方法单元、问题/假设、稿件草案或笔记：每类来源先按查询词 SQL 过滤并定序限长（方法单元/问题/假设/笔记 500、稿件 100），稿件正文只对入选版本加载，省略数经 `RetrievalDiagnostics` 暴露。远端 `test_brain_graph.py` + 回退用例 14 项通过。 |
+| BRAIN-08 | 知识记忆 | P1 | 进行中 | 项目内私有全文索引和知识查询可返回版本化原文与分数（specs/044）。可选 specs/lightrag-retrieval.md 用真实 lightrag-hku 在已解析块上建立项目级索引，查询映射回 paper/version/block 并在问答中超预算时回退；禁用或空索引保持原路径。specs/ragflow-retrieval 新增默认关闭的 RAGFlow 后端；未配置 503。新增 `researchos/graph_retrieval.py`：用字面查询词、文献矩阵 method、问题/假设/稿件引用和笔记锚点对已解析块排序，在上下文超预算且 LightRAG 无命中或私有嵌入关闭时作为问答回退，仍以普通带 span 的 Source 返回；`GET /brain-graph/relations?q=` 暴露只读证据。检索不再全量读入矩阵方法单元、问题/假设、稿件草案或笔记：每类来源先按查询词 SQL 过滤并定序限长（方法单元/问题/假设/笔记 500、稿件 100），稿件正文只对入选版本加载，省略数经 `RetrievalDiagnostics` 暴露。远端 `test_brain_graph.py` + 回退用例 14 项通过。2026-12-07：RAGFlow 查询未传 `limit` 时使用配置的 `RAGFLOW_TOP_K`，显式值以该配置为上限，未知配置不再被静默忽略（`tests/test_ragflow.py`）。 |
 | BRAIN-09 | 实验记忆 | P2 | 进行中 | specs/brain-experiment-memory.md：复用 0044 项目记忆行，关联真实实验运行与版本，显式确认与长期复查提醒；本地静态检查通过，远端验收待补 |
 | BRAIN-10 | 决策记忆与长期提醒 | P1 | 进行中 | specs/brain-project-memory-decisions.md：决策 CRUD、显式复查 PATCH、项目与工作区到期提醒查询（无后台任务/通知）；远端验收待补 |
 | BRAIN-11 | 论文之间结论矛盾 | P3 | 进行中 | specs/brain-conflict-checks.md：显式选择 2–10 篇已解析论文，模型网关只提出候选；每条候选须带两篇不同论文的逐字引文并经服务端文本块核对，无法核对丢弃并计数；候选固定标「待人工确认」且不是事实。未配置/上游异常/非法输出有显式错误，无付费调用。本地静态检查通过，远端验收待补 |
@@ -104,7 +106,7 @@
 | WRITE-02 | 批注与共同编辑 | P2 | 进行中 | 版本级批注线程（服务端校验原文区间）、回复/解决/作者编辑，以及每稿件 Yjs 文档房间、事件日志、轮询回退和版本化快照已实现（specs/write-collab-comments）。批注列表支持 `offset/limit` 与真实 `total`，前端加载更多而非静默截断；远端 `test_write_collab.py` 12 项通过。 |
 | WRITE-03 | LaTeX 编辑与 PDF 预览 | P1 | 进行中 | specs/manuscript-latex.md：Monaco LaTeX 源码编辑、不可变版本、带行列的确定性 lint、编译适配器未配置时显式 compiler_unavailable，不伪造 PDF；本地静态检查通过，远端验收待补。 |
 | WRITE-04 | BibTeX/公式补全/模板切换 | P1 | 进行中 | specs/manuscript-latex.md：BibTeX 键只读项目真实文献，公式片段与模板来自固定已测目录，模板切换使用显式参数映射与前导预览；本地静态检查通过，远端验收待补。 |
-| WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 进行中 | [paperagent-integration](./paperagent-integration.md)：上游无 LICENSE（D-010 仍禁止复制/分发）；所有者授权后以固定提交 `275ef88` 的外部服务接入。项目级运行、附件上传、WebSocket 提交、有界轮询、真实状态/结果导入与 SHA-256 来源、暂停、viewer/归档权限和未配置/不可达显式状态已实现；本地 10 个后端用例、迁移漂移与 tsc 通过。完整服务需 OpenSandbox 与执行镜像，且不在 1130M 验收窗口内运行；真实服务端到端验收待补。 |
+| WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 进行中 | [paperagent-integration](./paperagent-integration.md)：上游无 LICENSE（D-010 仍禁止复制/分发）；所有者授权后以固定提交 `275ef88` 的外部服务接入。项目级运行、附件上传、WebSocket 提交、有界轮询、真实状态/结果导入与 SHA-256 来源、暂停、viewer/归档权限和未配置/不可达显式状态已实现；本地 10 个后端用例、迁移漂移与 tsc 通过。完整服务需 OpenSandbox 与执行镜像，且不在 1130M 验收窗口内运行。2026-12-07 已对部署方提供的线上实例完成真实端到端调用：注册/登录、模型角色配置、创建 work、附件上传、WebSocket 提交、任务完成、文件列表/下载/paper/export 全部返回真实结果；生成论文含真实均值分析。线上账号凭据只存于 gitignored `.env`。浏览器端面板验收仍待补；网关 `DeepSeek-V3.1-W8A8` 的工具调用有 `xgrammar` 500 缺陷，线上配置已改用 `Qwen3.5-122B-A10B`。 |
 | WRITE-06 | 大纲、相关工作、方法、实验章节 | P1 | 进行中 | specs/024 已实现人工大纲和草稿版本；人工切片浏览器已通过；`section_structure` 从已保存大纲/草稿确定性解析 ATX 标题（忽略围栏代码块），返回行号、偏移与来源，详情接口每次读取派生，`test_manuscripts.py` 通过；写作页按层级展示来源与行号；浏览器验收待补 |
 | WRITE-07 | 学术表达润色/中英翻译 | P1 | 进行中 | specs/writing-polish 已实现选区润色/中英翻译、术语与引用标记校验、客户端替换；远端验收待补 |
 | WRITE-08 | 引用真实性检查 | P1 | 进行中 | specs/024：校验键及项目内原文版本、标注出处失效。新增 `POST /papers/{id}/verify-doi`：通过 Crossref 比较 DOI/标题/年份，返回 verified/mismatch/not_found/unavailable，网络或解析失败绝不编造；新增 `POST /manuscripts/{id}/versions/{n}/claim-check`：对每个 `[[cite:key]]` 论断句与所引文献标题、摘要、引用块及当前解析文本做确定性词面覆盖，返回 supported/weak/unsupported 与证据 offset。`test_doi_verification.py`、`test_claim_check.py` 本地通过，远端验收待补。 |
