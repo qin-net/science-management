@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:pdfx/pdfx.dart';
 
 import '../../../core/api.dart';
@@ -560,6 +561,14 @@ class _BlocksPage extends StatefulWidget {
 
 class _BlocksPageState extends State<_BlocksPage> {
   final Set<String> _selected = <String>{};
+  final FlutterTts _tts = FlutterTts();
+  String? _speakingId;
+
+  @override
+  void dispose() {
+    unawaited(_tts.stop());
+    super.dispose();
+  }
 
   Future<_BlocksData> _load(BuildContext context) {
     return _withSession(context, () async {
@@ -590,6 +599,36 @@ class _BlocksPageState extends State<_BlocksPage> {
     await Clipboard.setData(ClipboardData(text: content));
     if (!mounted) return;
     showSuccessSnack(context, '已复制 ${texts.length} 个文本块');
+  }
+
+  Future<void> _speak(PaperBlock block) async {
+    final text = block.text.trim();
+    if (text.isEmpty) {
+      showErrorSnack(context, '这个文本块没有可朗读的内容');
+      return;
+    }
+    if (_speakingId == block.id) {
+      await _tts.stop();
+      if (mounted) setState(() => _speakingId = null);
+      return;
+    }
+    try {
+      await _tts.stop();
+      await _tts.awaitSpeakCompletion(true);
+      await _tts.setLanguage('zh-CN');
+      await _tts.setSpeechRate(0.5);
+      if (!mounted) return;
+      setState(() => _speakingId = block.id);
+      await _tts.speak(text);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _speakingId = null);
+      showErrorSnack(context, '设备语音合成失败：$error');
+    } finally {
+      if (mounted && _speakingId == block.id) {
+        setState(() => _speakingId = null);
+      }
+    }
   }
 
   @override
@@ -721,8 +760,10 @@ class _BlocksPageState extends State<_BlocksPage> {
               key: ValueKey<String>(block.id),
               block: block,
               selected: _selected.contains(block.id),
+              speaking: _speakingId == block.id,
               onTap: () => _toggle(block),
               onCopy: () => _copy([block.text]),
+              onSpeak: () => _speak(block),
             ),
           const SizedBox(height: 8),
           FilledButton.icon(
@@ -737,7 +778,7 @@ class _BlocksPageState extends State<_BlocksPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            '依次点按文本块可多选；PDF 内的坐标高亮未在移动端复现。',
+            '依次点按文本块可多选；逐字符坐标高亮请使用「字符选择」标签。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -753,14 +794,18 @@ class _BlockTile extends StatelessWidget {
     super.key,
     required this.block,
     required this.selected,
+    required this.speaking,
     required this.onTap,
     required this.onCopy,
+    required this.onSpeak,
   });
 
   final PaperBlock block;
   final bool selected;
+  final bool speaking;
   final VoidCallback onTap;
   final VoidCallback onCopy;
+  final VoidCallback onSpeak;
 
   @override
   Widget build(BuildContext context) {
@@ -810,6 +855,14 @@ class _BlockTile extends StatelessWidget {
                       style: theme.textTheme.bodyMedium,
                     ),
                   ],
+                ),
+              ),
+              IconButton(
+                tooltip: speaking ? '停止朗读' : '朗读此块',
+                onPressed: block.text.trim().isEmpty ? null : onSpeak,
+                icon: Icon(
+                  speaking ? Icons.stop_circle_outlined : Icons.volume_up,
+                  size: 18,
                 ),
               ),
               IconButton(

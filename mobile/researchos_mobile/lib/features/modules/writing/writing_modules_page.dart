@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../../core/api.dart';
 import '../../../core/format.dart';
@@ -680,6 +683,54 @@ class _ManuscriptWorkspaceTabState extends State<_ManuscriptWorkspaceTab> {
     );
   }
 
+  Future<void> _exportVersion(
+    Map<String, dynamic> version,
+    String format,
+  ) async {
+    if (_busy) return;
+    final versionNo = moduleInt(version['version_no'], 1);
+    final api = AppScope.read(context).api;
+    setState(() {
+      _busy = true;
+      _busyLabel = '正在导出 $format…';
+      _checkError = null;
+    });
+    try {
+      final payload = await api.fetchBytes(
+        '$_base/versions/$versionNo/export?format=$format',
+      );
+      final directory = await getApplicationDocumentsDirectory();
+      final file = File('${directory.path}/manuscript-v$versionNo.$format');
+      await file.writeAsBytes(payload.bytes, flush: true);
+      final opened = await OpenFilex.open(file.path);
+      if (!mounted) return;
+      if (opened.type == ResultType.done) {
+        showSuccessSnack(context, '已导出第 $versionNo 版到 ${file.path}');
+      } else {
+        showSuccessSnack(
+          context,
+          '已保存到 ${file.path}，但无法打开：${opened.message}',
+        );
+      }
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      if (error.status == 401) {
+        await AppScope.read(context).expireSession();
+        return;
+      }
+      showErrorSnack(context, error);
+    } catch (error) {
+      if (mounted) showErrorSnack(context, error);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyLabel = null;
+        });
+      }
+    }
+  }
+
   Widget _contentPanel(Map<String, dynamic> version) {
     final theme = Theme.of(context);
     final outline = textOf(version['outline']);
@@ -771,12 +822,36 @@ class _ManuscriptWorkspaceTabState extends State<_ManuscriptWorkspaceTab> {
                 ),
               ),
           const SizedBox(height: 8),
-          Text(
-            'DOCX / PDF / TEX 导出属于网页端下载功能，移动端这里不生成文件。',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+          const Text('导出当前版本', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final entry in const {
+                'docx': 'DOCX',
+                'pdf': 'PDF',
+                'tex': 'TEX',
+              }.entries)
+                OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => _exportVersion(version, entry.key),
+                  icon: const Icon(Icons.download_outlined, size: 18),
+                  label: Text(entry.value),
+                ),
+            ],
           ),
+          if (_busyLabel != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                _busyLabel!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
         ],
       ),
     );

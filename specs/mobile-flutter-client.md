@@ -145,7 +145,7 @@ $ flutter test
 ```text
 $ flutter analyze
 Analyzing researchos_mobile...
-No issues found! (ran in 2.8s)
+No issues found! (ran in 4.0s)
 
 $ flutter test
 00:01 +28: All tests passed!
@@ -154,7 +154,8 @@ $ flutter test
 - 新增 `lib/ui/module_widgets.dart`、`lib/features/modules/` 共 16 个分组页、1 个功能中心 `ProjectModulesPage` 与账号工具页；`web/src/components` 的 109 个 TSX 组件在 README 覆盖矩阵中逐项对应（已实现/功能等价/受限，受限项写明原因）。
 - 第二批测试在原有 23 项上增加 5 项模块数据辅助函数用例，共 28 项。
 - 修复 `dart fix --apply` 的 79 处安全建议后，手工处理了 lab 的非空字段初始化、未使用成员与异步 `BuildContext` 守卫；最终静态检查零问题。
-- 设备能力补齐：`record` 采集 16 kHz PCM 并按约 5 秒封装 WAV 分片上传；`speech_to_text` 以设备识别结果提交 `input_kind=asr`；`flutter_tts` 朗读服务端回答；`url_launcher`/`path_provider`/`open_filex` 保存并打开浏览器抓取的下载与截图。
+- 设备能力补齐：`record` 采集 16 kHz PCM 并按约 5 秒封装 WAV 分片上传；`speech_to_text` 以设备识别结果提交 `input_kind=asr`；`flutter_tts` 朗读服务端回答与阅读器文本块；`url_launcher`/`path_provider`/`open_filex` 保存并打开浏览器抓取的下载与截图。
+- 稿件导出补齐 `docx/pdf/tex` 三种真实后端格式：二进制保存到应用文档目录并交给系统查看器，LaTeX 保留源码预览/复制。
 - PDF `selection-geometry` 的逐字符框已叠加到 `pdfx` 渲染页，点选两点后高亮并复制原文；任务依赖图改为 `InteractiveViewer` 平移缩放，排期条支持整体拖动及左右把手改期，保存携带 `expected_version` 并处理 409。
 - `python scripts/spec_graph.py --check` 输出 `152 requirements, 48 specs, 108 nodes, 31 baseline, 23 queued, 54 draft, 9 layers`，无缺失提示。
 - **仍未执行**：`flutter build apk`（按要求不打包、不产生 APK/AAB），也未在模拟器/真机连接真实后端做 M11–M14 手工验收；M11–M14 的“可打开、真实端点、原生替代、覆盖矩阵”目前由代码审查、端点核对和静态检查支撑，不能记为真机通过。
@@ -176,16 +177,18 @@ Web 项目详情页把 100+ 个功能面板放在同一长页。移动端改为�
 | `BrowserWorkerPage` | BrowserWorkerPanel | 网页抓取、下载/截图保存并用系统应用打开、外部浏览器打开、PDF 导入文献库 |
 | `LiteratureMatrixModulesPage` | LiteratureMatrix、MatrixTrend、LiteratureComparison、RelatedWorkPanel、RelatedResearchPanel、ConflictsPanel、CitationNetworkPanel、CitationFlow | 文献矩阵、趋势、对比、相关工作、冲突、引文网络 |
 | `ReaderDeepModulesPage` | PaperStructurePanel、FiguresPanel、FormulaPanel、TranslationPanel、BilingualView、PaperReadingMark、PaperCodePanel、LimitationsPanel、MotivationPanel、MethodAnimationPanel、SummaryPanel | 结构、图表、公式、翻译、阅读标记、代码、局限/动机/方法 |
-| `PdfCanvasPage` | PdfView、PdfOutline、PdfSelection | 原生 PDF 分页渲染、页码跳转、文本块与 `selection-geometry` 逐字符框选择复制 |
+| `PdfCanvasPage` | PdfView、PdfOutline、PdfSelection、SpeechControls | 原生 PDF 分页渲染、页码跳转、文本块选择/设备 TTS 朗读、`selection-geometry` 逐字符框选择复制 |
 | `ExperimentModulesPage` | ExperimentProtocols、ExperimentRuns、ExperimentMemory、ExperimentConsistencyPanel、ExperimentProgress、ExperimentDesignPanel、ExperimentDataPanel、ExperimentTwin、ExperimentMetricCharts、MeetingExperimentControls | 实验协议、运行、记忆、一致性、进度、设计、数据、孪生、指标图 |
 | `LabModulesPage` | LabNotebook、LabAutoml、LabFlowPanel、FlowGraphNode、CodeWorkspace、EvaluationPanel、ReproducibilityPanel、TeamHub、LabView | 实验记录、AutoML、实验流、代码、评估、可复现性、团队中心 |
 | `MeetingModulesPage` | MeetingIntelligence、MeetingRecordingPanel、MeetingPptImport、SpeechControls | 组会智能、设备麦克风 PCM 分片录音、设备语音识别与 TTS、PPT 导入 |
-| `WritingModulesPage` | Manuscript、ManuscriptRichDoc、ManuscriptRichDocEditor、ManuscriptLatex、LatexSourceEditor、WriteCollab、QualityReport、MockReview | 富文本、LaTeX、协同、质量报告、模拟审稿 |
+| `WritingModulesPage` | Manuscript、ManuscriptRichDoc、ManuscriptRichDocEditor、ManuscriptLatex、LatexSourceEditor、WriteCollab、QualityReport、MockReview | 富文本、LaTeX、DOCX/PDF/TEX 导出、协同快照、质量报告、模拟审稿 |
 | `TeamModulesPage` | Members、TeamRolesPanel、CapabilityProfile、Notifications、NoteBody、ui | 成员、团队角色、能力档案、通知（已有基础页） |
 | `AccountModulesPage` | PasswordReset、TimeMachine | 找回密码、时间机器 |
 | `ProjectModulesPage` | 上述分组页入口 | 功能中心 |
 
 纯子组件（`FlowGraphNode`、`PdfOutline`、`PdfSelection`、`NoteBody`、`SpeechControls`、`MatrixTrend`、`ExperimentMetricCharts`、`ui`、`LatexSourceEditor`）不单独建页，由所属分组内联实现。
+
+明确保留的真实差异：PDF 大纲（`pdfx` 无书签树 API，用页码跳转与解析结构代替）和实时 Yjs 协同编辑（Flutter 无内嵌 Yjs 引擎，仅接入协作状态、批注与快照）。其余桌面专属交互（React Flow、Monaco、PDF.js、3D）为原生功能等价实现。
 
 第二阶段验收：
 

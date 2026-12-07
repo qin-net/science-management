@@ -62,7 +62,7 @@ flutter run
 | `ExperimentModulesPage` | ExperimentProtocols、ExperimentRuns、ExperimentMemory、ExperimentConsistencyPanel、ExperimentProgress、ExperimentDesignPanel、ExperimentDataPanel、ExperimentTwin、ExperimentMetricCharts、MeetingExperimentControls | 功能等价 |
 | `LabModulesPage` | LabNotebook、LabAutoml、LabFlowPanel、FlowGraphNode、CodeWorkspace、EvaluationPanel、ReproducibilityPanel、TeamHub、LabView | 功能等价 |
 | `MeetingModulesPage` | MeetingIntelligence、MeetingRecordingPanel、MeetingPptImport、SpeechControls | 功能等价 |
-| `WritingModulesPage` | Manuscript、ManuscriptRichDoc、ManuscriptRichDocEditor、ManuscriptLatex、LatexSourceEditor、WriteCollab、QualityReport、MockReview | 功能等价 |
+| `WritingModulesPage` | Manuscript、ManuscriptRichDoc、ManuscriptRichDocEditor、ManuscriptLatex、LatexSourceEditor、WriteCollab、QualityReport、MockReview | 受限（实时 Yjs 编辑） |
 | `TeamModulesPage` | Members、TeamRolesPanel、CapabilityProfile、Notifications、NoteBody | 已实现 |
 | `AccountModulesPage` | PasswordReset、TimeMachine | 已实现 |
 
@@ -76,7 +76,9 @@ flutter run
 - 浏览器下载/截图 → 通过已登录的 `ApiClient` 取回字节，写入应用文档目录后用系统应用打开；
   “在浏览器打开”使用服务端返回的真实 `final_url`。
 - 浏览器 `SpeechRecognition`/`SpeechSynthesis` → Android `SpeechRecognizer` 与设备 TTS；
-  语音输入结果以 `input_kind=asr` 提交，回答仍由服务端依据真实转写生成。
+  语音输入结果以 `input_kind=asr` 提交，回答仍由服务端依据真实转写生成；阅读器每个文本块
+  也可用设备 TTS 朗读/停止。
+- 稿件导出 → 直接调用后端 `export?format=docx|pdf|tex`，保存到应用文档目录并用系统应用打开。
 - 浏览器 `MediaRecorder` → `record` 采集 16 kHz PCM，按约 5 秒封装为 WAV 分片上传到
   现有录音会话；同时保留音频文件选择与服务端 ASR。
 - 任务排期 → 时间线条可整体拖动，左右把手分别调整开始/期限，保存时携带
@@ -86,10 +88,10 @@ flutter run
 
 - **PDF 大纲**：`pdfx` 不暴露 PDF 书签树，移动端以真实页码跳转和解析结构代替；
   字符框选择已按服务端坐标复现。
-- **任务图**：支持平移/缩放与节点选中，但不含 React Flow 的小地图和节点拖拽布局。
+- **实时协同编辑**：Web 的 `WriteCollab` 使用 Yjs + WebSocket/轮询；Flutter 已接入版本批注、
+  协作传输状态和快照浏览/恢复，但没有内嵌 Yjs 引擎，因此不做多人实时文本合并。
 - **语音能力**：`SpeechRecognizer`/设备 TTS 是否存在取决于系统语音服务；不可用时页面
   明确提示并允许直接输入文字，不生成假转写或假音频。
-- **稿件导出**：仅提供后端支持的 LaTeX 源码（`format=tex`）；DOCX/PDF 二进制导出留在 Web。
 - 不包含离线缓存；所有内容实时来自后端。Cookie 存在应用私有 SharedPreferences 中，
   后续可迁移到 Android Keystore。开发期允许明文 HTTP，生产部署必须使用 HTTPS。
 
