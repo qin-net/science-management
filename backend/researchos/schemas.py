@@ -5393,11 +5393,80 @@ class PaperAgentAttachmentIn(Strict):
         return name
 
 
+class PaperAgentSetupIn(Strict):
+    """Entry configuration, mirrored from upstream ``ResearchSetupRequest``.
+
+    Upstream accepts it only before the first research turn. Defaults matter: sending this
+    object at all enables experience reuse and literature collection at the upstream defaults.
+    """
+
+    request_limit: int | None = Field(default=None, ge=1, le=100_000)
+    timeout_seconds: float | None = Field(
+        default=None, gt=0, le=86_400, allow_inf_nan=False
+    )
+    output_token_limit: int | None = Field(default=None, ge=1, le=10_000_000)
+    total_token_limit: int | None = Field(default=None, ge=1, le=100_000_000)
+    cost_limit_usd: float | None = Field(
+        default=None, gt=0, le=1_000_000, allow_inf_nan=False
+    )
+    compact_paper: bool = True
+    reuse_experience: bool = True
+    literature_mode: Literal["off", "on_request", "auto"] = "on_request"
+    literature_query: str = Field(default="", max_length=300)
+    source_urls: list[str] = Field(default_factory=list, max_length=3)
+    skill_keys: list[str] = Field(default_factory=list, max_length=25)
+
+    @field_validator("literature_query")
+    @classmethod
+    def _literature_query(cls, value: str) -> str:
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("literature query must be a single line")
+        return value.strip()
+
+    @field_validator("source_urls")
+    @classmethod
+    def _source_urls(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in value:
+            url = raw.strip()
+            if (
+                not url
+                or len(url) > 2000
+                or any(ord(char) <= 32 or ord(char) == 127 for char in url)
+            ):
+                raise ValueError("each source URL must be a non-empty single-line URL")
+            parts = urlsplit(url)
+            if parts.scheme not in {"http", "https"} or not parts.netloc:
+                raise ValueError("source URLs must be absolute http(s) URLs")
+            if url not in cleaned:
+                cleaned.append(url)
+        return cleaned
+
+    @field_validator("skill_keys")
+    @classmethod
+    def _skill_keys(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in value:
+            key = raw.strip()
+            if (
+                not key
+                or len(key) > 100
+                or any(ord(char) < 32 or ord(char) == 127 for char in key)
+            ):
+                raise ValueError("each skill key must be a non-empty single-line string")
+            if key not in cleaned:
+                cleaned.append(key)
+        return cleaned
+
+
 class PaperAgentRunIn(Strict):
     question: str = Field(min_length=1, max_length=20000)
     title: str | None = Field(default=None, max_length=200)
     manuscript_question_id: uuid.UUID | None = None
     task_id: uuid.UUID | None = None
+    template_id: int | None = Field(default=None, ge=1, le=2147483647)
+    output_mode: Literal["markdown", "word", "latex"] = "markdown"
+    setup: PaperAgentSetupIn | None = None
     attachments: list[PaperAgentAttachmentIn] = Field(default_factory=list, max_length=20)
 
     @field_validator("question")
@@ -5491,6 +5560,33 @@ class PaperAgentOutputsOut(BaseModel):
     error_message: str | None = None
     files: list[PaperAgentFileOut] = Field(default_factory=list)
     imported: list[PaperAgentOutputOut] = Field(default_factory=list)
+
+
+class PaperAgentTemplateOut(BaseModel):
+    id: int
+    name: str
+    description: str | None = None
+    category: str | None = None
+    output_format: str = "markdown"
+    is_public: bool = False
+
+
+class PaperAgentTemplatesOut(BaseModel):
+    configured: bool
+    upstream_available: bool
+    error_code: str | None = None
+    error_message: str | None = None
+    items: list[PaperAgentTemplateOut] = Field(default_factory=list)
+
+
+class PaperAgentExperimentsOut(BaseModel):
+    run_id: uuid.UUID
+    upstream_available: bool
+    error_code: str | None = None
+    error_message: str | None = None
+    policy: dict = Field(default_factory=dict)
+    files: list[dict] = Field(default_factory=list)
+    comparisons: list[dict] = Field(default_factory=list)
 
 
 class PaperAgentImportIn(Strict):

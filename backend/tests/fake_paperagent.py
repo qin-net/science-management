@@ -33,6 +33,10 @@ class FakeWork:
     work_id: str
     title: str
     status: str = "created"
+    template_id: int | None = None
+    output_mode: str = "markdown"
+    setup: dict[str, Any] | None = None
+    events: list[str] = field(default_factory=list)
     attachments: dict[str, bytes] = field(default_factory=dict)
     messages: list[str] = field(default_factory=list)
     task: dict[str, Any] = field(
@@ -41,6 +45,13 @@ class FakeWork:
     research: dict[str, Any] = field(default_factory=dict)
     files: dict[str, tuple[bytes, float]] = field(default_factory=dict)
     paper: dict[str, Any] = field(default_factory=dict)
+    experiments: dict[str, Any] = field(
+        default_factory=lambda: {
+            "policy": {"enabled": False, "spec": None, "version": 0},
+            "files": [],
+            "comparisons": [],
+        }
+    )
 
 
 class FakePaperAgent:
@@ -64,6 +75,10 @@ class FakePaperAgent:
         self.message_behavior = "start"  # start | never_start | error
         self.message_error = "当前有任务正在执行，请等待完成"
         self.pause_behavior = "ok"  # ok | ineffective | error
+        self.create_behavior = "ok"  # ok | template_missing | template_forbidden | bad_output
+        self.setup_behavior = "ok"  # ok | reject
+        self.user_templates: list[dict[str, Any]] = []
+        self.public_templates: list[dict[str, Any]] = []
         self.app = FastAPI(title="Fake PaperAgent")
         self._build()
         self.server: uvicorn.Server | None = None
@@ -109,6 +124,49 @@ class FakePaperAgent:
             self.login_calls = 0
             self.message_behavior = "start"
             self.pause_behavior = "ok"
+            self.create_behavior = "ok"
+            self.setup_behavior = "ok"
+            now = "2026-01-01T00:00:00Z"
+            self.user_templates = [
+                {
+                    "id": 11,
+                    "name": "自定义实验报告",
+                    "description": "用户自己的模板",
+                    "category": "report",
+                    "output_format": "markdown",
+                    "file_path": "templates/11.md",
+                    "is_public": True,
+                    "created_at": now,
+                    "updated_at": now,
+                    "created_by": 1,
+                }
+            ]
+            self.public_templates = [
+                {
+                    "id": 7,
+                    "name": "IEEE 会议模板",
+                    "description": "公开的双栏模板",
+                    "category": "conference",
+                    "output_format": "latex",
+                    "file_path": "templates/7.tex",
+                    "is_public": True,
+                    "created_at": now,
+                    "updated_at": now,
+                    "created_by": 2,
+                },
+                {
+                    "id": 11,
+                    "name": "自定义实验报告",
+                    "description": "用户自己的模板",
+                    "category": "report",
+                    "output_format": "markdown",
+                    "file_path": "templates/11.md",
+                    "is_public": True,
+                    "created_at": now,
+                    "updated_at": now,
+                    "created_by": 1,
+                },
+            ]
 
     # --- helpers ---------------------------------------------------------------------
 
@@ -183,22 +241,49 @@ class FakePaperAgent:
                 "is_active": True,
             }
 
+        @app.get("/templates")
+        async def templates(authorization: str | None = Header(default=None)) -> list[dict]:
+            self._auth(authorization)
+            self._count("templates")
+            return self.user_templates
+
+        @app.get("/templates/public")
+        async def public_templates(
+            authorization: str | None = Header(default=None),
+        ) -> list[dict]:
+            self._auth(authorization)
+            self._count("public_templates")
+            return self.public_templates
+
         @app.post("/api/works")
         async def create_work(
             body: dict[str, Any], authorization: str | None = Header(default=None)
         ) -> dict[str, Any]:
             self._auth(authorization)
             self._count("create_work")
+            if self.create_behavior == "template_missing" and body.get("template_id") is not None:
+                raise HTTPException(404, "Template not found")
+            if self.create_behavior == "template_forbidden" and body.get("template_id") is not None:
+                raise HTTPException(403, "Not authorized to use this template")
+            if self.create_behavior == "bad_output":
+                raise HTTPException(400, "Invalid output mode")
             work_id = f"work-{uuid.uuid4().hex[:12]}"
             with self.lock:
-                self.works[work_id] = FakeWork(work_id=work_id, title=str(body.get("title")))
+                work = FakeWork(
+                    work_id=work_id,
+                    title=str(body.get("title")),
+                    template_id=body.get("template_id"),
+                    output_mode=str(body.get("output_mode") or "markdown"),
+                )
+                work.events.append("create")
+                self.works[work_id] = work
             return {
                 "id": len(self.works),
                 "work_id": work_id,
                 "title": body.get("title"),
                 "description": body.get("description"),
                 "tags": body.get("tags"),
-                "template_id": None,
+                "template_id": body.get("template_id"),
                 "output_mode": body.get("output_mode", "markdown"),
                 "is_hidden": False,
                 "architecture_version": 2,
@@ -208,6 +293,31 @@ class FakePaperAgent:
                 "updated_at": "2026-01-01T00:00:00Z",
                 "created_by": 1,
             }
+
+        @app.put("/api/workspace/{work_id}/research-setup")
+        async def research_setup(
+            work_id: str,
+            body: dict[str, Any],
+            authorization: str | None = Header(default=None),
+        ) -> dict[str, Any]:
+            self._auth(authorization)
+            self._count("research_setup")
+            with self.lock:
+                work = self._work(work_id)
+                if work.task.get("status") == "running":
+                    raise HTTPException(409, "研究执行中不能修改入口配置")
+                if self.setup_behavior == "reject":
+                    raise HTTPException(422, "未知的技能 key: unknown")
+                work.setup = body
+                work.events.append("setup")
+                return {
+                    "configured": True,
+                    "literature": {
+                        "policy": body.get("literature_mode", "on_request"),
+                        "sources": [],
+                        "operations": [],
+                    },
+                }
 
         @app.post("/api/works/{work_id}/attachment")
         async def upload_attachment(
@@ -223,6 +333,7 @@ class FakePaperAgent:
                     raise HTTPException(409, "文件名已存在")
                 content = await file.read()
                 work.attachments[file.filename] = content
+                work.events.append("attachment")
             return {
                 "message": "Attachment uploaded successfully",
                 "attachment": {
@@ -283,6 +394,14 @@ class FakePaperAgent:
                 work.task.update({"has_task": True, "status": "cancelled", "task_id": "task-fake"})
                 work.status = "paused"
                 return {"work_status": "paused"}
+
+        @app.get("/api/workspace/{work_id}/experiments")
+        async def experiments(
+            work_id: str, authorization: str | None = Header(default=None)
+        ) -> dict[str, Any]:
+            self._auth(authorization)
+            self._count("experiments")
+            return self._work(work_id).experiments
 
         @app.get("/api/workspace/{work_id}/files")
         async def files(
@@ -399,6 +518,7 @@ class FakePaperAgent:
                     self._count("message")
                     with self.lock:
                         work.messages.append(problem)
+                        work.events.append("message")
                         if self.message_behavior == "error":
                             await websocket.send_json(
                                 {

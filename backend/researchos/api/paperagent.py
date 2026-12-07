@@ -34,6 +34,7 @@ from researchos.models import (
 )
 from researchos.schemas import (
     PaperAgentAttachmentOut,
+    PaperAgentExperimentsOut,
     PaperAgentFileOut,
     PaperAgentImportIn,
     PaperAgentImportOut,
@@ -43,6 +44,8 @@ from researchos.schemas import (
     PaperAgentRunOut,
     PaperAgentRunPage,
     PaperAgentStatusOut,
+    PaperAgentTemplateOut,
+    PaperAgentTemplatesOut,
 )
 from researchos.security import current_user, require_project, require_writable_project
 
@@ -51,6 +54,8 @@ PRIVATE = "private, no-store"
 RUN_PAGE_LIMIT = 100
 UPSTREAM_COMMIT = paperagent.UPSTREAM_COMMIT
 TERMINAL = {"completed", "failed", "paused", "unavailable"}
+MAX_TEMPLATES = 200
+MAX_EXPERIMENT_ITEMS = 100
 
 
 def _utc(value):
@@ -171,8 +176,16 @@ def _failure(exc: paperagent.PaperAgentError, run_id: uuid.UUID | None = None) -
         status = 503
     elif exc.code == "paperagent_attachment_exists":
         status = 409
-    elif exc.code in {"paperagent_message_rejected"}:
+    elif exc.code in {
+        "paperagent_message_rejected",
+        "paperagent_setup_rejected",
+        "paperagent_work_rejected",
+    }:
         status = 422
+    elif exc.code == "paperagent_template_not_found":
+        status = 404
+    elif exc.code == "paperagent_template_forbidden":
+        status = 403
     elif exc.upstream_status == 409:
         status = 409
     else:
@@ -313,6 +326,79 @@ def status(
     )
 
 
+def _template_out(raw: Any) -> PaperAgentTemplateOut | None:
+    if not isinstance(raw, dict):
+        return None
+    identifier = raw.get("id")
+    if not isinstance(identifier, int) or isinstance(identifier, bool) or identifier < 1:
+        return None
+    name = raw.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+
+    def _text(key: str) -> str | None:
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:500]
+        return None
+
+    output_format = raw.get("output_format")
+    return PaperAgentTemplateOut(
+        id=identifier,
+        name=name.strip()[:200],
+        description=_text("description"),
+        category=_text("category"),
+        output_format=(
+            output_format.strip()[:32]
+            if isinstance(output_format, str) and output_format.strip()
+            else "markdown"
+        ),
+        is_public=raw.get("is_public") is True,
+    )
+
+
+@router.get("/templates", response_model=PaperAgentTemplatesOut)
+def list_templates(
+    project_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> PaperAgentTemplatesOut:
+    """Templates visible to the configured PaperAgent account: its own plus public ones."""
+    require_project(db, user, project_id)
+    _headers(response)
+    if not paperagent.configured(settings):
+        return PaperAgentTemplatesOut(
+            configured=False,
+            upstream_available=False,
+            error_code="paperagent_not_configured",
+            error_message="PaperAgent is not configured",
+        )
+    client = paperagent.PaperAgentClient(settings)
+    try:
+        own = client.templates()
+        public = client.public_templates()
+    except paperagent.PaperAgentError as exc:
+        return PaperAgentTemplatesOut(
+            configured=True,
+            upstream_available=False,
+            error_code=exc.code,
+            error_message=exc.message,
+        )
+    items: list[PaperAgentTemplateOut] = []
+    seen: set[int] = set()
+    for raw in [*own, *public]:
+        item = _template_out(raw)
+        if item is None or item.id in seen:
+            continue
+        seen.add(item.id)
+        items.append(item)
+        if len(items) >= MAX_TEMPLATES:
+            break
+    return PaperAgentTemplatesOut(configured=True, upstream_available=True, items=items)
+
+
 @router.post("/runs", response_model=PaperAgentRunOut, status_code=201)
 def start_run(
     project_id: uuid.UUID,
@@ -350,10 +436,19 @@ def start_run(
 
     client = paperagent.PaperAgentClient(settings)
     try:
-        work = client.create_work(title, description=payload.question)
+        work = client.create_work(
+            title,
+            description=payload.question,
+            template_id=payload.template_id,
+            output_mode=payload.output_mode,
+        )
         work_id = str(work["work_id"])
         row.external_work_id = work_id
         db.commit()
+        # Upstream refuses research-setup once a graph checkpoint exists, so apply it before
+        # uploading attachments and submitting the first turn.
+        if payload.setup is not None:
+            client.research_setup(work_id, payload.setup.model_dump())
         for filename, content in blobs:
             client.upload_attachment(work_id, filename, content)
         client.send_problem(work_id, payload.question)
@@ -517,6 +612,66 @@ def list_outputs(
         )
     return PaperAgentOutputsOut(
         run_id=row.id, upstream_available=True, files=items, imported=imported
+    )
+
+
+@router.get("/runs/{run_id}/experiments", response_model=PaperAgentExperimentsOut)
+def list_experiments(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> PaperAgentExperimentsOut:
+    """Experiment policy and comparison history as reported by the external service."""
+    require_project(db, user, project_id)
+    _headers(response)
+    row = _run(db, project_id, run_id)
+    if not paperagent.configured(settings):
+        return PaperAgentExperimentsOut(
+            run_id=row.id,
+            upstream_available=False,
+            error_code="paperagent_not_configured",
+            error_message="PaperAgent is not configured",
+        )
+    if not row.external_work_id:
+        return PaperAgentExperimentsOut(
+            run_id=row.id,
+            upstream_available=False,
+            error_code="paperagent_not_started",
+            error_message="no external work was created for this run",
+        )
+    client = paperagent.PaperAgentClient(settings)
+    try:
+        payload = client.experiments(row.external_work_id)
+    except paperagent.PaperAgentError as exc:
+        row.error_code = exc.code[:64]
+        row.error_message = exc.message[:500]
+        db.commit()
+        return PaperAgentExperimentsOut(
+            run_id=row.id,
+            upstream_available=False,
+            error_code=exc.code,
+            error_message=exc.message,
+        )
+    policy = payload.get("policy")
+    files = payload.get("files")
+    comparisons = payload.get("comparisons")
+    return PaperAgentExperimentsOut(
+        run_id=row.id,
+        upstream_available=True,
+        policy=policy if isinstance(policy, dict) else {},
+        files=(
+            [item for item in files if isinstance(item, dict)][:MAX_EXPERIMENT_ITEMS]
+            if isinstance(files, list)
+            else []
+        ),
+        comparisons=(
+            [item for item in comparisons if isinstance(item, dict)][:MAX_EXPERIMENT_ITEMS]
+            if isinstance(comparisons, list)
+            else []
+        ),
     )
 
 
