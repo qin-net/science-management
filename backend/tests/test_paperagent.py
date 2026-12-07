@@ -57,6 +57,14 @@ def _pause(account, pid, run_id):
     return account.client.post(f"{_base(pid)}/runs/{run_id}/pause")
 
 
+def _templates(account, pid):
+    return account.client.get(_base(pid) + "/templates")
+
+
+def _experiments(account, pid, run_id):
+    return account.client.get(f"{_base(pid)}/runs/{run_id}/experiments")
+
+
 @pytest.fixture(scope="module")
 def paperagent_server():
     server = FakePaperAgent().start()
@@ -399,3 +407,184 @@ def test_pause_returns_the_upstream_state(owner, service):
     ineffective = _pause(owner, pid, started.json()["id"])
     assert ineffective.status_code == 409
     assert ineffective.json()["error"]["code"] == "paperagent_pause_ineffective"
+
+
+def test_start_passes_template_mode_and_applies_setup_before_any_turn(owner, service):
+    pid = owner.new_project()["id"]
+    setup = {
+        "literature_mode": "auto",
+        "literature_query": "  graphene growth  ",
+        "source_urls": ["https://example.org/paper.pdf", "https://example.org/paper.pdf"],
+        "skill_keys": ["data.analysis", "data.analysis"],
+        "compact_paper": False,
+        "reuse_experience": False,
+        "request_limit": 5,
+        "timeout_seconds": 1.5,
+        "output_token_limit": 1000,
+        "total_token_limit": 2000,
+        "cost_limit_usd": 2.5,
+    }
+    started = _start(
+        owner,
+        pid,
+        template_id=11,
+        output_mode="word",
+        setup=setup,
+        attachments=[("notes.txt", b"real bytes")],
+    )
+    assert started.status_code == 201, started.text
+    work_id = started.json()["external_work_id"]
+    work = service.works[work_id]
+    assert work.template_id == 11
+    assert work.output_mode == "word"
+    assert work.setup is not None
+    assert work.setup["literature_query"] == "graphene growth"
+    assert work.setup["source_urls"] == ["https://example.org/paper.pdf"]
+    assert work.setup["skill_keys"] == ["data.analysis"]
+    assert work.setup["literature_mode"] == "auto"
+    assert work.setup["compact_paper"] is False
+    assert work.setup["reuse_experience"] is False
+    assert work.setup["request_limit"] == 5
+    assert work.setup["timeout_seconds"] == 1.5
+    assert work.setup["cost_limit_usd"] == 2.5
+    # Upstream refuses setup after research starts. The caller must configure first, then
+    # upload, then submit the first turn.
+    assert work.events == ["create", "setup", "attachment", "message"]
+
+
+def test_setup_rejection_is_explicit_and_leaves_no_message(owner, service):
+    service.setup_behavior = "reject"
+    pid = owner.new_project()["id"]
+    started = _start(owner, pid, setup={"skill_keys": ["unknown"]})
+    assert started.status_code == 422, started.text
+    error = started.json()["error"]
+    assert error["code"] == "paperagent_setup_rejected"
+    assert "未知的技能" in error["message"]
+    run_id = error["details"]["run_id"]
+
+    work = next(iter(service.works.values()))
+    assert work.setup is None
+    assert work.events == ["create"]
+    assert work.messages == []
+    item = _runs(owner, pid).json()["items"][0]
+    assert item["id"] == run_id
+    assert item["status"] == "failed"
+    assert item["error_code"] == "paperagent_setup_rejected"
+    outputs = _outputs(owner, pid, run_id).json()
+    assert outputs["upstream_available"] is True
+    assert outputs["files"] == [] and outputs["imported"] == []
+
+
+def test_work_creation_errors_keep_their_real_status(owner, service):
+    pid = owner.new_project()["id"]
+    cases = [
+        (
+            "template_missing",
+            404,
+            404,
+            "paperagent_template_not_found",
+            {"template_id": 99},
+        ),
+        (
+            "template_forbidden",
+            403,
+            403,
+            "paperagent_template_forbidden",
+            {"template_id": 1},
+        ),
+        ("bad_output", 422, 400, "paperagent_work_rejected", {}),
+    ]
+    for behavior, status, upstream_status, code, extra in cases:
+        service.create_behavior = behavior
+        started = _start(owner, pid, **extra)
+        assert started.status_code == status, (behavior, started.text)
+        assert started.json()["error"]["code"] == code
+        assert started.json()["error"]["details"]["upstream_status"] == upstream_status
+    assert service.works == {}
+
+
+def test_template_run_input_validation_is_bounded(owner, service):
+    pid = owner.new_project()["id"]
+    assert _start(owner, pid, output_mode="pdf").status_code == 422
+    assert _start(owner, pid, template_id=0).status_code == 422
+    assert _start(owner, pid, setup={"source_urls": ["ftp://example.org/x"]}).status_code == 422
+    assert _start(owner, pid, setup={"literature_query": "two\nlines"}).status_code == 422
+    assert _start(owner, pid, setup={"skill_keys": ["  "]}).status_code == 422
+    assert service.calls.get("create_work", 0) == 0
+
+
+def test_templates_are_merged_deduplicated_and_report_unavailability(owner, service, settings):
+    pid = owner.new_project()["id"]
+    listed = _templates(owner, pid)
+    assert listed.status_code == 200, listed.text
+    assert listed.headers["cache-control"] == "private, no-store"
+    body = listed.json()
+    assert body["configured"] is True
+    assert body["upstream_available"] is True
+    assert [item["id"] for item in body["items"]] == [11, 7]
+    own, public = body["items"]
+    assert own["name"] == "自定义实验报告"
+    assert own["output_format"] == "markdown" and own["is_public"] is True
+    assert public["name"] == "IEEE 会议模板"
+    assert public["category"] == "conference" and public["output_format"] == "latex"
+    assert "file_path" not in public
+
+    settings.set(paperagent_token="wrong-token", paperagent_email="", paperagent_password="")
+    rejected = _templates(owner, pid).json()
+    assert rejected["configured"] is True
+    assert rejected["upstream_available"] is False
+    assert rejected["error_code"] == "paperagent_auth_failed"
+    assert rejected["items"] == []
+
+    _unconfigured(settings)
+    missing = _templates(owner, pid).json()
+    assert missing["configured"] is False
+    assert missing["upstream_available"] is False
+    assert missing["error_code"] == "paperagent_not_configured"
+
+
+def test_experiments_expose_policy_and_comparisons(owner, service):
+    pid = owner.new_project()["id"]
+    started = _start(owner, pid)
+    assert started.status_code == 201, started.text
+    run_id = started.json()["id"]
+    work_id = started.json()["external_work_id"]
+    service.works[work_id].experiments = {
+        "policy": {"enabled": True, "spec": {"metric": "rmse"}, "version": 3},
+        "files": [{"path": "data.csv", "sha256": "abc"}, "junk"],
+        "comparisons": [
+            {"task_id": "t1", "metric": "rmse", "historical": True, "input_current": True},
+            7,
+        ],
+    }
+    listed = _experiments(owner, pid, run_id)
+    assert listed.status_code == 200, listed.text
+    assert listed.headers["cache-control"] == "private, no-store"
+    body = listed.json()
+    assert body["run_id"] == run_id
+    assert body["upstream_available"] is True
+    assert body["policy"] == {"enabled": True, "spec": {"metric": "rmse"}, "version": 3}
+    assert body["files"] == [{"path": "data.csv", "sha256": "abc"}]
+    assert body["comparisons"] == [
+        {"task_id": "t1", "metric": "rmse", "historical": True, "input_current": True}
+    ]
+
+
+def test_experiments_for_an_unstarted_run_are_explicit(owner, settings):
+    settings.set(
+        paperagent_base_url="http://127.0.0.1:9",
+        paperagent_email="",
+        paperagent_password="",
+        paperagent_token="not-a-real-token",
+        paperagent_timeout_seconds=0.5,
+        paperagent_message_timeout_seconds=0.2,
+        paperagent_poll_max_attempts=2,
+    )
+    pid = owner.new_project()["id"]
+    started = _start(owner, pid)
+    assert started.status_code == 503, started.text
+    run_id = started.json()["error"]["details"]["run_id"]
+    body = _experiments(owner, pid, run_id).json()
+    assert body["upstream_available"] is False
+    assert body["error_code"] == "paperagent_not_started"
+    assert body["policy"] == {} and body["comparisons"] == []

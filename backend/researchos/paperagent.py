@@ -38,6 +38,7 @@ except ImportError:  # pragma: no cover - deployment dependency check
 from researchos.config import Settings
 
 UPSTREAM_COMMIT = "275ef880dcd9da68d0e10afca629cadbed3219c8"
+OUTPUT_MODES = ("markdown", "word", "latex")
 DEFAULT_TIMEOUT = 30.0
 MAX_ERROR_BODY = 4096
 MAX_ERROR_DETAIL = 500
@@ -155,6 +156,25 @@ class PaperAgentClient:
                 body = b""
         detail = _parse_detail(body[:MAX_ERROR_BODY]) if body else ""
         status = response.status_code
+        if status == 422 and path.endswith("/research-setup"):
+            return PaperAgentError(
+                "paperagent_setup_rejected",
+                detail or "PaperAgent rejected the research setup",
+                upstream_status=status,
+                details={"upstream_status": status},
+            )
+        if path == "/api/works" and status in (400, 403, 404):
+            code = {
+                400: "paperagent_work_rejected",
+                403: "paperagent_template_forbidden",
+                404: "paperagent_template_not_found",
+            }[status]
+            return PaperAgentError(
+                code,
+                detail or f"PaperAgent returned HTTP {status}",
+                upstream_status=status,
+                details={"upstream_status": status},
+            )
         if status in (401, 403):
             return PaperAgentError(
                 "paperagent_auth_failed",
@@ -299,16 +319,22 @@ class PaperAgentClient:
 
     # --- works, attachments, messages -------------------------------------------------
 
-    def create_work(self, title: str, description: str = "") -> dict[str, Any]:
-        response = self._request(
-            "POST",
-            "/api/works",
-            json={
-                "title": title[:200],
-                "description": description[:20000],
-                "output_mode": "markdown",
-            },
-        )
+    def create_work(
+        self,
+        title: str,
+        description: str = "",
+        *,
+        template_id: int | None = None,
+        output_mode: str = "markdown",
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "title": title[:200],
+            "description": description[:20000],
+            "output_mode": output_mode,
+        }
+        if template_id is not None:
+            body["template_id"] = template_id
+        response = self._request("POST", "/api/works", json=body)
         try:
             payload = response.json()
         except ValueError as exc:
@@ -318,6 +344,68 @@ class PaperAgentClient:
         if not isinstance(payload, dict) or not isinstance(payload.get("work_id"), str):
             raise PaperAgentError(
                 "paperagent_protocol_error", "PaperAgent work response has no work_id"
+            )
+        return payload
+
+    def research_setup(self, work_id: str, setup: dict[str, Any]) -> dict[str, Any]:
+        """Apply entry configuration before the first research turn.
+
+        Upstream only accepts this while the work has no graph checkpoint; callers must send
+        it after ``create_work`` and before ``send_problem``.
+        """
+        response = self._request(
+            "PUT",
+            f"/api/workspace/{quote(work_id, safe='')}/research-setup",
+            json=setup,
+        )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise PaperAgentError(
+                "paperagent_protocol_error",
+                "PaperAgent research setup response was not valid JSON",
+            ) from exc
+        if not isinstance(payload, dict):
+            raise PaperAgentError(
+                "paperagent_protocol_error", "PaperAgent research setup was not an object"
+            )
+        return payload
+
+    def templates(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        return self._template_list("/templates", limit=limit)
+
+    def public_templates(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        return self._template_list("/templates/public", limit=limit)
+
+    def _template_list(self, path: str, *, limit: int) -> list[dict[str, Any]]:
+        response = self._request(
+            "GET", path, params={"skip": 0, "limit": max(1, min(limit, 100))}
+        )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise PaperAgentError(
+                "paperagent_protocol_error", "PaperAgent template list was not valid JSON"
+            ) from exc
+        if not isinstance(payload, list):
+            raise PaperAgentError(
+                "paperagent_protocol_error", "PaperAgent template list was not an array"
+            )
+        return [item for item in payload if isinstance(item, dict)]
+
+    def experiments(self, work_id: str) -> dict[str, Any]:
+        response = self._request(
+            "GET", f"/api/workspace/{quote(work_id, safe='')}/experiments"
+        )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise PaperAgentError(
+                "paperagent_protocol_error", "PaperAgent experiments response was not valid JSON"
+            ) from exc
+        if not isinstance(payload, dict):
+            raise PaperAgentError(
+                "paperagent_protocol_error", "PaperAgent experiments response was not an object"
             )
         return payload
 

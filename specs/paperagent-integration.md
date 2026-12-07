@@ -12,8 +12,8 @@
 
 **目标**：
 
-- 新增 `researchos/paperagent.py`：用 `httpx` 访问认证、工作、附件、任务状态、研究状态、暂停、文件下载/导出与生成论文；用 WebSocket 提交真实研究问题。所有凭据只从环境读取，不写日志、不出现在错误中。
-- 新 API `/api/v1/projects/{project_id}/paperagent`：启动运行、查看状态、列出结果、导入真实结果、暂停。
+- 新增 `researchos/paperagent.py`：用 `httpx` 访问认证、模板、工作（模板/输出模式）、研究入口配置、实验策略、附件、任务状态、研究状态、暂停、文件下载/导出与生成论文；用 WebSocket 提交真实研究问题。所有凭据只从环境读取，不写日志、不出现在错误中。
+- 新 API `/api/v1/projects/{project_id}/paperagent`：启动运行（含模板/输出模式/入口配置）、查看状态、列出模板与实验结果、列出结果、导入真实结果、暂停。
 - 运行去绑定项目；可选绑定本项目的研究问题与任务；可随运行上传数据附件（文件名、SHA-256、大小入库）。
 - 导入只接受上游实际返回的文件字节；保存外部工作 id、上游提交、时间戳、文件名、路径、大小与 SHA-256。重复导入不覆盖。
 - 未配置或不可达时返回显式状态（`paperagent_not_configured` / `paperagent_unreachable`），不创建假输出；上游调用失败时持久化真实错误码并在响应中返回。
@@ -34,9 +34,9 @@
 ## 2. 用户场景与行为
 
 1. 成员打开项目页。后端报告 `configured=false` 时面板不渲染；配置后显示“PaperAgent 自主研究”。
-2. 成员填写研究问题、可选选择本地数据文件；前端把文件读为 base64，随启动请求提交。
-3. 后端校验项目权限、研究问题/任务归属、附件数量/大小/文件名、base64 与 SHA-256；先持久化 `starting` 运行，再调用外部服务。
-4. 外部服务登录（或使用配置的 bearer token）→ 创建 work → 上传附件 → 通过 WebSocket 发送 `problem` → 有界轮询 `task-status`。任何一步失败都会把运行标记为 `failed`/`unavailable` 并保存真实错误码。
+2. 成员填写研究问题，可选从 `GET /templates` 选择 PaperAgent 模板与输出模式（`markdown` / `word` / `latex`），可选选择本地数据文件；前端把文件读为 base64，随启动请求提交。模板列表按上游 `id` 去重合并本账号模板与公开模板。
+3. 后端校验项目权限、研究问题/任务归属、模板/输出模式、入口配置、附件数量/大小/文件名、base64 与 SHA-256；先持久化 `starting` 运行，再调用外部服务。
+4. 外部服务登录（或使用配置的 bearer token）→ 创建 work（带 `template_id`/`output_mode`）→ 若提供 `setup` 则 `PUT research-setup` → 上传附件 → 通过 WebSocket 发送 `problem` → 有界轮询 `task-status`。入口配置必须在上游首个研究轮次/检查点之前应用；任何一步失败都会把运行标记为 `failed`/`unavailable` 并保存真实错误码。
 5. 前端每 2 秒轮询运行列表（仅活动状态）；`GET /runs/{id}` 刷新上游任务状态和研究快照，更新 `last_seen_at`。
 6. 成员查看结果：`GET /runs/{id}/outputs` 返回上游工作区文件（真实列表）与已导入记录；不可达时只返回已导入记录和错误码。
 7. 成员点击“导入全部结果”：服务端按文件路径下载字节、计算 SHA-256、写入 `paperagent_outputs`；可选把 `GET .../paper` 返回的、确实含正文的生成论文保存为 `paper/document.json`。空工作区或空文档返回 `409 paperagent_no_outputs`，不生成任何内容。
@@ -52,7 +52,10 @@
 | `POST /auth/login` `{email,password}` → `{access_token,token_type}` | 获取 bearer token |
 | `POST /auth/register` `{email,password,username}` | 可选自动注册（`PAPERAGENT_AUTO_REGISTER=true`） |
 | `GET /health` | 可选健康探测 |
-| `POST /api/works` `{title,description,output_mode}` → `{work_id,...}` | 创建外部工作 |
+| `POST /api/works` `{title,description,template_id?,output_mode}` → `{work_id,...}` | 创建外部工作；`output_mode` 只接受 `markdown/word/latex`，模板不存在 404、无权限 403、格式不匹配 400 |
+| `PUT /api/workspace/{work_id}/research-setup` `ResearchSetupRequest` → `{configured,literature}` | 在首个研究轮次前设置预算、文献模式、来源 URL、技能等；运行中或已有检查点 409，非法 URL/技能 422 |
+| `GET /templates`、`GET /templates/public` | 本账号模板 / 公开模板（`PaperTemplateResponse[]`） |
+| `GET /api/workspace/{work_id}/experiments` → `{policy,files,comparisons}` | 实验策略与比较历史；上游最多返回 30 条比较记录 |
 | `POST /api/works/{work_id}/attachment`（multipart `file`） | 上传附件；同名 409 |
 | `GET /api/works/{work_id}/attachments` | 附件清单 |
 | `GET /api/chat/work/{work_id}/task-status` | `{has_task,status,task_id,error,...}` |
@@ -123,15 +126,17 @@ OIDC Agent 拥有 `0062`；**合并顺序必须先 OIDC 后本切片**。本分�
 | 方法与路径 | 权限 | 说明 |
 | --- | --- | --- |
 | `GET /status` | viewer | `configured/enabled/credentials/base_url/upstream_commit` |
-| `POST /runs` | member | 启动；可带 base64 附件；`503 not_configured` / `503 unreachable` / `502` / `422` |
+| `GET /templates` | viewer | 合并本账号 + 公开模板并按 `id` 去重；未配置/不可达时 `upstream_available=false` |
+| `POST /runs` | member | 启动；可带 `template_id`、`output_mode`、`setup` 与 base64 附件；`503 not_configured` / `503 unreachable` / `409` / `404` / `403` / `422` / `502` |
 | `GET /runs?offset=&limit=` | viewer | 最近运行，不主动联系上游 |
 | `GET /runs/{run_id}` | viewer | 读取并更新真实任务状态/研究快照；不可达时 `reachable=false` |
 | `GET /runs/{run_id}/outputs` | viewer | 上游文件列表 + 已导入记录；不可达时只返回已导入 |
+| `GET /runs/{run_id}/experiments` | viewer | 上游实验策略、输入文件与比较历史；不可达/未启动时显式错误码 |
 | `POST /runs/{run_id}/import` | member | 下载并追加真实结果；`409 no_outputs` / `404 output_not_found` / `413` |
 | `POST /runs/{run_id}/pause` | member | 只有上游明确暂停才成功 |
 | `GET /runs/{run_id}/outputs/{output_id}/download` | viewer | 下载已导入字节，`private, no-store` |
 
-错误码：`paperagent_not_configured`(503)、`paperagent_unreachable`(503)、`paperagent_auth_failed`(502)、`paperagent_http_error`(502)、`paperagent_attachment_exists`(409)、`paperagent_attachment_invalid`(422)、`paperagent_message_rejected`(422)、`paperagent_task_not_started`(502)、`paperagent_task_failed`(状态字段)、`paperagent_no_outputs`(409)、`paperagent_output_not_found`(404)、`paperagent_import_too_large`(413)、`paperagent_not_started`(409)、`paperagent_run_finished`(409)、`paperagent_pause_ineffective`(409)。复用 `not_found`、`forbidden`、`project_archived`、`validation_error`。
+错误码：`paperagent_not_configured`(503)、`paperagent_unreachable`(503)、`paperagent_auth_failed`(502)、`paperagent_http_error`(502)、`paperagent_attachment_exists`(409)、`paperagent_attachment_invalid`(422)、`paperagent_message_rejected`(422)、`paperagent_setup_rejected`(422)、`paperagent_work_rejected`(422)、`paperagent_template_not_found`(404)、`paperagent_template_forbidden`(403)、`paperagent_task_not_started`(502)、`paperagent_task_failed`(状态字段)、`paperagent_no_outputs`(409)、`paperagent_output_not_found`(404)、`paperagent_import_too_large`(413)、`paperagent_not_started`(409)、`paperagent_run_finished`(409)、`paperagent_pause_ineffective`(409)。复用 `not_found`、`forbidden`、`project_archived`、`validation_error`。
 
 ## 7. 权限与缓存
 
@@ -167,6 +172,10 @@ OIDC Agent 拥有 `0062`；**合并顺序必须先 OIDC 后本切片**。本分�
 | P8 | 附件重复、非法 base64、路径文件名被拒绝 | `test_attachment_validation` |
 | P9 | viewer/非成员/归档权限与 `private, no-store` | `test_permissions_archived_and_private_headers` |
 | P10 | 暂停只在外部确实暂停时成功 | `test_pause_returns_the_upstream_state` |
+| P11 | 模板合并/去重；不可达与未配置均显式；响应 `private, no-store` | `test_templates_are_merged_deduplicated_and_report_unavailability` |
+| P12 | 启动透传模板/输出模式；入口配置在附件与 WS 之前应用；URL/技能/查询去重与单行校验 | `test_start_passes_template_mode_and_applies_setup_before_any_turn`、`test_template_run_input_validation_is_bounded` |
+| P13 | 上游拒绝入口配置：422 持久化、未提交任何问题、无假输出 | `test_setup_rejection_is_explicit_and_leaves_no_message` |
+| P14 | 上游创建工作错误保留 404/403/400 语义；实验结果真实转发；未启动显式 | `test_work_creation_errors_keep_their_real_status`、`test_experiments_expose_policy_and_comparisons`、`test_experiments_for_an_unstarted_run_are_explicit` |
 
 前端：`npx tsc --noEmit`；项目页面板在未配置时隐藏，活动运行轮询，导入/下载/暂停按钮受 `canWrite` 与归档状态约束。
 
@@ -196,7 +205,7 @@ OIDC Agent 拥有 `0062`；**合并顺序必须先 OIDC 后本切片**。本分�
 ## 12. 验收证据
 
 - `cd backend && uv sync --group dev`（pyproject 把 dev 放在 dependency-group，`--extra dev` 不适用）。
-- `RESEARCHOS_PG_OPTIONS="-c timezone=GMT" uv run pytest -q --tb=short -p no:cacheprovider tests/test_paperagent.py` → `10 passed`。
+- `RESEARCHOS_PG_OPTIONS="-c timezone=GMT" uv run pytest -q --tb=short -p no:cacheprovider tests/test_paperagent.py` → `17 passed`（本地与验收机 `212.64.14.155` 均为 17）。
 - `tests/test_foundation.py::test_models_and_migrations_do_not_drift` → `1 passed`（测试期间使用未提交的临时 `0062` 占位迁移；提交前已删除）。
 - `cd web && npx tsc --noEmit` → exit 0。
 - `uv run python -c "from researchos.main import app"` → 成功。
@@ -244,3 +253,22 @@ chat、workspace、model-configs 路由，与固定提交 `275ef88` 的路由集
 结论：ResearchOS 侧客户端与线上 PaperAgent 的 13 个 HTTP 端点及 1 个 WebSocket 协议均可用；
 使用工具调用的模型必须避开当前网关上有 `xgrammar` 缺陷的 `DeepSeek-V3.1-W8A8`，改用
 `Qwen3.5-122B-A10B` 等可工具调用的模型。
+
+**扩展接口第二轮（模板 / 输出模式 / 入口配置 / 实验）**：
+
+- `GET /templates` 返回 0 条（该账号尚无自有模板），`GET /templates/public` 返回 1 条
+  公开模板（`id=13`，`output_format=word`，`is_public=true`）。
+- `POST /api/works` 传 `template_id=13, output_mode=word`：响应和随后的 `GET /api/works/{id}`
+  都返回 `template_id=13, output_mode=word`，证明模板与输出模式真实透传。
+- `PUT research-setup` 在提交问题前返回 `{configured:true,literature:{mode,policy,sources,
+  operations,budget}}`。仅设置 `literature_mode=off/compact_paper/reuse_experience` 的最小配置
+  后，WS 提交的普通轮次正常完成（工作 `6d2bf94d…`，6 个工作区文件）；`GET experiments`
+  返回 `{policy:{enabled:false,spec:null,version:0},files:[],comparisons:[]}`，与上游实际
+  状态一致。
+- 若同时设置 `cost_limit_usd`（预算额度），上游要求模型连接已有“已确认的单次调用价格”；
+  当前线上模型价格未知，任务立即失败且**未发起任何模型请求**，错误原文为
+  “费用额度需要已确认的连接价格；当前价格未知，未发起请求”（工作 `bf447fbb…`）。这是
+  上游预算策略的真实行为，ResearchOS 只透传并展示，不伪造成功。
+- 上游的 409 保护是“任务运行中或已存在研究检查点”；纯聊天轮次完成后不会创建检查点，
+  因此再次 `PUT research-setup` 仍可能被接受。测试 fake 以“任务运行中”模拟该保护，
+  不在客户端伪称所有后续配置都会被拒绝。
