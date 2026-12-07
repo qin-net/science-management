@@ -201,3 +201,46 @@ OIDC Agent 拥有 `0062`；**合并顺序必须先 OIDC 后本切片**。本分�
 - `cd web && npx tsc --noEmit` → exit 0。
 - `uv run python -c "from researchos.main import app"` → 成功。
 - 未下载、未运行上游 PaperAgent；测试只连接本地 fake。
+
+## 13. 线上服务接入与调用测试（2026-12-07）
+
+部署方提供了线上实例 `https://pa.songhahaha.com`、账号与模型网关 key。凭据只写入
+gitignored 的 `.env` 与 `.acceptance/`，未进入任何提交。
+
+**接口一致性**：`GET /openapi.json` 返回 79 条路径，包含本节第 3 节列出的认证、works、
+chat、workspace、model-configs 路由，与固定提交 `275ef88` 的路由集合一致；安全方案只有
+`HTTPBearer`，没有额外 API key 头。
+
+**账号与模型**：
+
+- 提供的账号当时不存在（`POST /auth/login` 401），`POST /auth/register` 注册成功，随后登录
+  200；注册使用 `schemas.UserCreate` 的 `email/username/password`。
+- `POST /model-configs/test` 对 `DeepSeek-V3.1-W8A8` 返回 `{"ok":true}`；保存 `brain` 后
+  `POST /model-configs/apply-default` 复制到 `code/writing`，`readiness` 三项为 `true`。
+- 但真实研究轮次失败：`task-status.error` 为“模型服务暂时不可用”。直接探测网关
+  `POST http://aigw.dlut.edu.cn/v1/chat/completions` 发现：只要请求带 `tools` 且
+  `tool_choice` 为 `auto` 或缺省，网关返回 **HTTP 500**
+  `cannot import name 'normalize_tool_choice' from 'xgrammar'`；`tool_choice:"none"` 与纯
+  聊天正常。PaperAgent 的 brain 必须工具调用，因此该模型在该网关上不可用于研究轮次。
+  `Qwen3.5-122B-A10B`、`Qwen3.5-35B-A3B`、`MiniMax-M2.5-bf16`、
+  `deepseek-coder-33b-instruct` 的工具调用均为 200。
+- 三个角色已切到 `Qwen3.5-122B-A10B`，连接测试 200，`readiness` 仍为三项 `true`。
+
+**客户端真实调用**（全部通过 `researchos.paperagent.PaperAgentClient`）：
+
+- 创建工作：`POST /api/works` 返回 `architecture_version=2`，满足 WS 的历史项目限制。
+- 上传附件：`POST /api/works/{id}/attachment` multipart 字段 `file`，返回真实
+  `AttachmentUploadResponse`。
+- 提交：`WS /api/chat/ws/{id}`，`{"token":...}` → `auth_success`，
+  `{"problem","action":"auto","request_id":null}` → 任务出现；`poll_started` 有界确认。
+- `GET /api/chat/work/{id}/task-status`、`/research`、`POST .../pause` 均返回真实结构。
+- 完成轮次（工作 `f0597880…`）：状态 `running` → `completed`，助手回复 `OK`。
+- 附件分析轮次（工作 `e4e54ab0…`，`data.csv`，A/B 各 3 个数值）：约 42 秒完成，
+  `output_count=38`；`GET /api/workspace/{id}/files` 返回
+  `outputs/code-history/research_solution.py`、`paper.md`、`attachment/data.csv`；
+  `download` 返回真实字节；`paper` 返回含标题/章节的 JSON；`export` 返回 3579 字节 ZIP。
+  生成的 `paper.md` 真实包含 A 组均值 2.0、B 组均值 4.0 与差异说明，不是空壳或模板。
+
+结论：ResearchOS 侧客户端与线上 PaperAgent 的 13 个 HTTP 端点及 1 个 WebSocket 协议均可用；
+使用工具调用的模型必须避开当前网关上有 `xgrammar` 缺陷的 `DeepSeek-V3.1-W8A8`，改用
+`Qwen3.5-122B-A10B` 等可工具调用的模型。
