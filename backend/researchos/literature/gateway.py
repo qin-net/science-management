@@ -397,6 +397,9 @@ def _execute(
         records, total = result.parsed if result.parsed is not None else parse(result.body)
     except BadResponse as exc:
         _finish(conn, source, interval, extra_state)
+        if op == "lookup" and isinstance(exc, ArxivErrorEntry):
+            # A 200 error entry says the requested arXiv ID does not exist (spec 002 2.5).
+            return SourceOutcome(source, "not_found", message=f"{name} 没有这条记录")
         return SourceOutcome(source, "bad_response", message=f"{name} 的响应不可用：{exc}")
     if source in OPENALEX_VIEWS:
         extra_state.update(_openalex_quota(result.headers))

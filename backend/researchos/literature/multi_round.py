@@ -281,6 +281,20 @@ class Accumulator:
         keep_item, drop_item = self.items[keep], self.items.pop(drop)
         keep_item.keys |= drop_item.keys
         keep_item.sources |= drop_item.sources
+        # Identifiers are identity, not metadata: when the first-seen record only had an arXiv
+        # ID and a later query brings the DOI, the result must expose both while title, authors
+        # and year stay those of the record that was seen first.
+        keep_merged, drop_merged = keep_item.merged, drop_item.merged
+        keep_merged.keys = sorted(set(keep_merged.keys) | set(drop_merged.keys))
+        for name in ("doi", "arxiv_id", "pmid", "pmcid", "ieee_id"):
+            if getattr(keep_merged, name) is None:
+                value = getattr(drop_merged, name)
+                if value is not None:
+                    setattr(keep_merged, name, value)
+                    if name in drop_merged.provenance and name not in keep_merged.provenance:
+                        keep_merged.provenance[name] = drop_merged.provenance[name]
+                    if name in keep_merged.missing:
+                        keep_merged.missing.remove(name)
         for reference in drop_item.queries:
             if reference not in keep_item.queries:
                 keep_item.queries.append(reference)
