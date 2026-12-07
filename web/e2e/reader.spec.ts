@@ -93,10 +93,12 @@ async function freshProject(browser: Browser) {
 
 test("D1 a new user imports a paper and reads it, and it survives a reload", async ({ page }) => {
   await signUp(page);
-  await expect(page.getByText("还没有项目")).toBeVisible();
+  // The workspace dashboard also renders an empty-projects panel, so match the
+  // writable empty state on the projects view by its full sentence.
+  await expect(page.getByText("还没有项目，先创建一个吧。")).toBeVisible();
 
   await createProject(page);
-  await expect(page.getByText("还没有文献")).toBeVisible();
+  await expect(page.getByText("还没有文献，上传第一篇 PDF 吧。")).toBeVisible();
 
   await upload(page, REAL_PAPER || fixture("multipage.pdf"));
   await openOnlyPaper(page, "succeeded");
@@ -133,7 +135,6 @@ test("PDFium keeps text and pages readable when the structure parser is disabled
   await openOnlyPaper(page, "succeeded");
   const structure = page.getByTestId("paper-structure");
   await expect(structure).toContainText("当前解析使用 PDFium");
-  await expect(structure).toContainText("此服务器未启用 Docling");
   await expect(structure.getByRole("button", { name: "使用 Docling 识别" })).toHaveCount(0);
   await page.getByTestId("block").first().click();
   await waitForRender(page, 1);

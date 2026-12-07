@@ -93,14 +93,14 @@ def _deliver_sync() -> dict[str, int]:
 
 
 @activity.defn(name="researchos.notification_scan")
-async def scan_notifications() -> int:
-    """Async activity so workflow cancellation never interrupts a live DB connection."""
-    return await asyncio.to_thread(_scan_sync)
+def scan_notifications() -> int:
+    """Synchronous activity: the worker runs it in its bounded thread pool (specs 3.3)."""
+    return _scan_sync()
 
 
 @activity.defn(name="researchos.notification_deliver")
-async def deliver_notifications() -> dict[str, int]:
-    return await asyncio.to_thread(_deliver_sync)
+def deliver_notifications() -> dict[str, int]:
+    return _deliver_sync()
 
 
 @workflow.defn(name="ResearchOSNotificationCycle")

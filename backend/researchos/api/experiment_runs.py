@@ -10,7 +10,7 @@ from math import isfinite
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -61,8 +61,10 @@ class RunInput(BaseModel):
     environment_input_id: uuid.UUID | None = None
     seed: int = Field(strict=True, ge=-(2**31), le=2**31 - 1)
     parameters: str = Field(default="", max_length=4000)
-    result: str = Field(min_length=1, max_length=4000)
-    outcome: Literal["completed", "failed"]
+    result: str = Field(default="", max_length=4000)
+    # "pending" is used by reruns: the inputs and parameters are known, but no result has been
+    # observed yet, so the row must not be counted as a completed or failed trial.
+    outcome: Literal["pending", "completed", "failed"]
     metrics: list[Metric] = Field(default_factory=list, max_length=20)
 
     @field_validator("metrics")
@@ -71,6 +73,15 @@ class RunInput(BaseModel):
         if len({(item.name, item.unit) for item in metrics}) != len(metrics):
             raise ValueError("duplicate metric name and unit")
         return metrics
+
+    @model_validator(mode="after")
+    def pending_has_no_result(self):
+        if self.outcome == "pending":
+            if self.result.strip() or self.metrics:
+                raise ValueError("a pending run must not carry a result or metrics")
+        elif not self.result.strip():
+            raise ValueError("result is required for completed and failed runs")
+        return self
 
     @field_validator("title", "dataset_version", "environment", "parameters", "result")
     @classmethod
@@ -85,7 +96,7 @@ class RunSummary(BaseModel):
     id: uuid.UUID
     created_at: datetime
     title: str
-    outcome: Literal["completed", "failed"]
+    outcome: Literal["pending", "completed", "failed"]
 
 
 class RunOut(RunInput):
@@ -200,13 +211,16 @@ def record_run(
     )
     db.add(row)
     db.flush()
-    notifications.experiment_outcome(db, run=row, project=project, actor_id=user.id)
+    if payload.outcome != "pending":
+        notifications.experiment_outcome(db, run=row, project=project, actor_id=user.id)
     result = _output(db, row)
     db.commit()
-    # Log after the database commit so a tracking failure never loses the recorded run.
-    result.mlflow = mlflow_tracking.log_experiment_run(
-        settings, project_id=project_id, run_id=row.id, record=row.record
-    )
+    # Log after the database commit so a tracking failure never loses the recorded run. A
+    # pending rerun has no observed result, so it is not a trackable trial.
+    if payload.outcome != "pending":
+        result.mlflow = mlflow_tracking.log_experiment_run(
+            settings, project_id=project_id, run_id=row.id, record=row.record
+        )
     response.headers["Cache-Control"] = PRIVATE
     return result
 
@@ -414,9 +428,7 @@ def metric_statistics(
     requested = baseline_ids + candidate_ids
     rows = {
         row.id: row
-        for row in db.scalars(
-            _scope(project_id).where(ExperimentRun.id.in_(tuple(set(requested))))
-        )
+        for row in db.scalars(_scope(project_id).where(ExperimentRun.id.in_(tuple(set(requested)))))
     }
     if len(rows) != len(set(requested)):
         raise not_found("experiment run")
@@ -427,9 +439,7 @@ def metric_statistics(
         )
     )
     usable = {
-        run_id: _metric_values(rows[run_id])
-        for run_id in requested
-        if run_id not in excluded
+        run_id: _metric_values(rows[run_id]) for run_id in requested if run_id not in excluded
     }
     baseline_usable = [run_id for run_id in baseline_ids if run_id in usable]
     candidate_usable = [run_id for run_id in candidate_ids if run_id in usable]
@@ -562,9 +572,9 @@ def _now_iso() -> str:
 
 
 def _canonical_json(value: object) -> bytes:
-    return json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
 
 
 def _bounded(value: object, limit: int) -> str:
@@ -674,9 +684,7 @@ def _submit_execution(db: Session, row: ExperimentRun, runner, actor_id: uuid.UU
     try:
         submission = runner.submit(job)
     except lab_runner.RunnerError as exc:
-        raise ApiError(
-            502, "runner_error", "the experiment runner did not accept the job"
-        ) from exc
+        raise ApiError(502, "runner_error", "the experiment runner did not accept the job") from exc
     if isinstance(submission, str):
         # Accept the old notebook-style contract where submit returns only the job id.
         submission = {"status": "submitted", "job_id": submission}
@@ -695,9 +703,7 @@ def _submit_execution(db: Session, row: ExperimentRun, runner, actor_id: uuid.UU
         )
     job_id = submission.get("job_id")
     if not isinstance(job_id, str) or not job_id.strip():
-        raise ApiError(
-            502, "runner_error", "the experiment runner did not return a usable job id"
-        )
+        raise ApiError(502, "runner_error", "the experiment runner did not return a usable job id")
     backend = submission.get("backend")
     execution = {
         "job_id": job_id[:200],
@@ -762,8 +768,7 @@ def _refresh_execution(db: Session, project_id: uuid.UUID, run_id: uuid.UUID) ->
                 "status": getattr(outcome, "status", None),
                 "logs": getattr(outcome, "logs", None),
                 "output": getattr(outcome, "output", None),
-                "error": getattr(outcome, "error", None)
-                or getattr(outcome, "error_message", None),
+                "error": getattr(outcome, "error", None) or getattr(outcome, "error_message", None),
                 "duration_ms": getattr(outcome, "duration_ms", None),
             }
     except lab_runner.RunnerError as exc:
@@ -801,9 +806,7 @@ def execute_run(
     row = _locked_run(db, project_id, run_id)
     current = row.record.get("execution")
     if isinstance(current, dict) and current.get("status") in ACTIVE_EXECUTION:
-        raise ApiError(
-            409, "execution_in_progress", "this run already has a job in progress"
-        )
+        raise ApiError(409, "execution_in_progress", "this run already has a job in progress")
     runner = _require_runner()
     execution = _submit_execution(db, row, runner, user.id)
     db.commit()
@@ -883,9 +886,7 @@ def _environment_snapshot(db: Session, row: ExperimentRun) -> dict:
         "project_id": str(row.project_id),
         "run_id": str(row.id),
         "dataset": _input_snapshot(db, row.project_id, row.dataset_input_id, "dataset"),
-        "environment": _input_snapshot(
-            db, row.project_id, row.environment_input_id, "environment"
-        ),
+        "environment": _input_snapshot(db, row.project_id, row.environment_input_id, "environment"),
         "parameters": _bounded(record.get("parameters"), 4000),
         "seed": seed if isinstance(seed, int) and not isinstance(seed, bool) else 0,
         "commit": _bounded(record.get("commit"), 64),
@@ -934,9 +935,18 @@ def create_rerun(
     record = {
         key: value
         for key, value in original.record.items()
-        if key not in {"execution", "environment_snapshot", "rerun_of"}
+        if key not in {
+            "execution",
+            "environment_snapshot",
+            "metrics",
+            "outcome",
+            "result",
+            "rerun_of",
+        }
     }
-    record["rerun_of"] = str(original.id)
+    # A rerun reuses inputs and parameters, never the observed result. Counting the copied
+    # outcome/metrics would create a phantom completed trial before anything has run.
+    record.update(outcome="pending", result="", metrics=[], rerun_of=str(original.id))
     row = ExperimentRun(
         project_id=project.id,
         created_by=actor_id,
@@ -984,22 +994,20 @@ def rerun_run(
         # Refuse before creating a row when no bridge exists.
         _require_runner()
     try:
-        row = create_rerun(
-            db, project=project, original=original, actor_id=user.id, submit=submit
-        )
+        row = create_rerun(db, project=project, original=original, actor_id=user.id, submit=submit)
     except lab_runner.RunnerError as exc:
         db.rollback()
-        raise ApiError(
-            502, "runner_error", "the experiment runner did not accept the job"
-        ) from exc
+        raise ApiError(502, "runner_error", "the experiment runner did not accept the job") from exc
     except Exception:
         db.rollback()
         raise
     result = _output(db, row)
     db.commit()
-    result.mlflow = mlflow_tracking.log_experiment_run(
-        settings, project_id=project_id, run_id=row.id, record=row.record
-    )
+    # A rerun is pending until a result is observed; do not log it as a trial.
+    if row.record.get("outcome") != "pending":
+        result.mlflow = mlflow_tracking.log_experiment_run(
+            settings, project_id=project_id, run_id=row.id, record=row.record
+        )
     response.headers["Cache-Control"] = PRIVATE
     return result
 
@@ -1010,16 +1018,21 @@ def download_manifest(
     run_id: uuid.UUID,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> Response:
     require_project(db, user, project_id)
     row = db.scalar(_scope(project_id).where(ExperimentRun.id == run_id))
     if row is None:
         raise not_found("experiment run")
+    # The manifest must describe the same run the read and create endpoints return; leaving
+    # mlflow at its model default would export null where the run response reports a state.
+    out = _output(db, row)
+    out.mlflow = mlflow_tracking.experiment_run_state(settings, row.id)
     manifest = {
         "schema_version": 1,
         "project_id": str(project_id),
         "exported_at": datetime.now(UTC).isoformat(),
-        "run": _output(db, row).model_dump(mode="json"),
+        "run": out.model_dump(mode="json"),
         "artifacts": [item.model_dump(mode="json") for item in artifact_metadata(db, run_id)],
         "reproduction_status": "not_verified",
     }

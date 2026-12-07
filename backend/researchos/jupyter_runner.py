@@ -16,7 +16,9 @@ import logging
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -31,7 +33,54 @@ log = logging.getLogger(__name__)
 MAX_RESPONSE_BYTES = 256 * 1024
 MAX_NOTEBOOK_BYTES = 1 * 1024 * 1024
 MAX_PENDING_JOBS = 256
+MAX_QUEUED_JOBS_PER_NOTEBOOK = 32
+MAX_CONCURRENT_EXECUTIONS = 8
 PENDING_JOB_TTL_SECONDS = 3600.0
+KERNEL_DEAD_CODE = "jupyter_kernel_dead"
+INTERRUPTED_CODE = "jupyter_interrupted"
+TIMEOUT_CODE = "jupyter_timeout"
+EXECUTION_ERROR_CODE = "jupyter_execution_error"
+
+
+class _OutputBuffer:
+    """Accumulate kernel output without letting a single cell grow memory unbounded.
+
+    The buffer stops adding characters at the configured limit and records that truncation
+    happened, so ``result`` can append an explicit marker instead of silently dropping text.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self._limit = max(1, limit)
+        self._parts: list[str] = []
+        self._length = 0
+        self._truncated = False
+
+    def append(self, value: object) -> None:
+        if value is None:
+            return
+        if isinstance(value, (list, tuple)):
+            value = "".join(str(item) for item in value)
+        if not isinstance(value, str):
+            return
+        text = runner.sanitize_text(value)
+        if not text:
+            return
+        remaining = self._limit - self._length
+        if remaining <= 0:
+            self._truncated = True
+            return
+        if len(text) > remaining:
+            self._parts.append(text[:remaining])
+            self._length = self._limit
+            self._truncated = True
+        else:
+            self._parts.append(text)
+            self._length += len(text)
+
+    def result(self) -> str | None:
+        return runner.bound_output(
+            "".join(self._parts), self._limit, truncated=self._truncated
+        )
 
 
 class JupyterError(runner.RunnerError):
@@ -280,7 +329,13 @@ class JupyterServerClient:
         return urlunsplit((scheme, parts.netloc, path, query, ""))
 
     def execute(self, kernel_id: str, code: str, timeout: float) -> runner.RunnerOutcome:
-        """Execute one code cell through the Jupyter messaging WebSocket."""
+        """Execute one code cell through the Jupyter messaging WebSocket.
+
+        The result is always explicit: a closed channel maps to ``jupyter_kernel_dead``, a
+        missing reply within the bound to ``jupyter_timeout``, and an ``aborted`` reply to
+        ``jupyter_interrupted``. Partial output accumulated before any of those is retained
+        (bounded, with a truncation marker) rather than discarded.
+        """
 
         from websockets.exceptions import WebSocketException
         from websockets.sync.client import connect
@@ -310,18 +365,25 @@ class JupyterServerClient:
             "buffers": [],
             "channel": "shell",
         }
-        chunks: list[str] = []
+        output = _OutputBuffer(self._max_output)
         error_name: str | None = None
         error_value: str | None = None
+        reply_status: str | None = None
         timed_out = False
+        connection_lost = False
+        connected = False
         try:
             with connect(
                 self._channel_url(kernel_id, session_id),
                 open_timeout=min(self._timeout_seconds, timeout),
                 close_timeout=5,
                 additional_headers=_header_token(self._token),
-                max_size=MAX_RESPONSE_BYTES,
+                # A single oversized frame is rejected by the websocket protocol; allow up
+                # to the notebook upload bound so large text is truncated by our buffer
+                # instead of being misreported as a dead kernel.
+                max_size=MAX_NOTEBOOK_BYTES,
             ) as socket:
+                connected = True
                 socket.send(json.dumps(request, ensure_ascii=False))
                 deadline = time.monotonic() + timeout
                 while True:
@@ -334,6 +396,18 @@ class JupyterServerClient:
                     except TimeoutError:
                         timed_out = True
                         break
+                    except (WebSocketException, OSError):
+                        # The kernel or the channel died after the request was sent.
+                        connection_lost = True
+                        break
+                    except Exception:  # noqa: BLE001 - odd transport frame; treat as death
+                        log.warning("unexpected Jupyter channel read failure")
+                        connection_lost = True
+                        break
+                    if isinstance(raw, (bytes, bytearray)):
+                        # Binary frames are legal websocket traffic; decode leniently so a
+                        # non-UTF-8 byte cannot crash the runner.
+                        raw = bytes(raw).decode("utf-8", "replace")
                     try:
                         message = json.loads(raw)
                     except (TypeError, ValueError):
@@ -343,48 +417,98 @@ class JupyterServerClient:
                     kind = message.get("msg_type") or (message.get("header") or {}).get(
                         "msg_type"
                     )
-                    content = message.get("content") or {}
+                    content = message.get("content")
+                    if not isinstance(content, dict):
+                        content = {}
                     if kind == "stream":
-                        text = content.get("text")
-                        if isinstance(text, str):
-                            chunks.append(text)
+                        output.append(content.get("text"))
                     elif kind in {"execute_result", "display_data"}:
-                        data = content.get("data") or {}
+                        data = content.get("data")
+                        if not isinstance(data, dict):
+                            data = {}
                         text = data.get("text/plain")
                         if isinstance(text, str):
-                            chunks.append(text + ("\n" if not text.endswith("\n") else ""))
+                            output.append(text + ("" if text.endswith("\n") else "\n"))
+                        elif isinstance(text, list):
+                            output.append("".join(str(part) for part in text) + "\n")
                     elif kind == "error":
-                        error_name = str(content.get("ename") or "jupyter_error")[:64]
-                        error_value = str(content.get("evalue") or "")[:500]
+                        raw_name = content.get("ename")
+                        error_name = runner.sanitize_text(
+                            raw_name if isinstance(raw_name, str) else "jupyter_error"
+                        )[:64] or "jupyter_error"
+                        raw_value = content.get("evalue")
+                        error_value = runner.sanitize_text(
+                            raw_value if isinstance(raw_value, str) else ""
+                        )[:500]
                     elif kind == "execute_reply":
-                        status = content.get("status")
-                        if status != "ok" and error_name is None:
-                            error_name = "jupyter_error"
-                            error_value = str(status or "execution failed")[:500]
+                        raw_status = content.get("status")
+                        reply_status = (
+                            runner.sanitize_text(raw_status)
+                            if isinstance(raw_status, str)
+                            else ""
+                        )
                         break
         except (OSError, WebSocketException) as exc:
-            # Includes WebSocket handshake/auth failures and closed channels.
-            raise JupyterError("Jupyter kernel channel failed") from exc
+            if not connected:
+                # Handshake/auth failures happen before execution; nothing was run.
+                raise JupyterError("Jupyter kernel channel failed") from exc
+            connection_lost = True
+        except Exception as exc:  # noqa: BLE001 - never leak credentials or tracebacks
+            if not connected:
+                raise JupyterError("Jupyter kernel channel failed") from exc
+            log.warning("unexpected Jupyter channel failure: %s", type(exc).__name__)
+            connection_lost = True
 
-        duration_ms = int((time.monotonic() - started) * 1000)
+        duration_ms = max(0, int((time.monotonic() - started) * 1000))
+        partial = output.result()
         if timed_out:
             self.interrupt_kernel(kernel_id)
             return runner.RunnerOutcome(
                 status="failed",
-                error_code="jupyter_timeout",
+                output=partial,
+                error_code=TIMEOUT_CODE,
                 error_message="the kernel did not finish within the execution bound",
                 duration_ms=duration_ms,
             )
-        output = "".join(chunks)[: self._max_output] or None
         if error_name is not None:
             return runner.RunnerOutcome(
                 status="failed",
-                output=output,
+                output=partial,
                 error_code=error_name,
                 error_message=error_value,
                 duration_ms=duration_ms,
             )
-        return runner.RunnerOutcome(status="succeeded", output=output, duration_ms=duration_ms)
+        if reply_status == "ok":
+            return runner.RunnerOutcome(
+                status="succeeded", output=partial, duration_ms=duration_ms
+            )
+        if reply_status == "aborted":
+            return runner.RunnerOutcome(
+                status="failed",
+                output=partial,
+                error_code=INTERRUPTED_CODE,
+                error_message="the kernel execution was interrupted before completion",
+                duration_ms=duration_ms,
+            )
+        if connection_lost or reply_status is None or reply_status == "dead":
+            return runner.RunnerOutcome(
+                status="failed",
+                output=partial,
+                error_code=KERNEL_DEAD_CODE,
+                error_message=(
+                    "the kernel channel closed before returning an execution reply"
+                    if connection_lost
+                    else "the kernel returned no execution reply"
+                ),
+                duration_ms=duration_ms,
+            )
+        return runner.RunnerOutcome(
+            status="failed",
+            output=partial,
+            error_code=EXECUTION_ERROR_CODE,
+            error_message=f"the kernel returned status {reply_status or 'unknown'}"[:500],
+            duration_ms=duration_ms,
+        )
 
 
 @dataclass
@@ -392,25 +516,40 @@ class _PendingJob:
     event: threading.Event
     outcome: runner.RunnerOutcome | None = None
     created_at: float = 0.0
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def complete(self, outcome: runner.RunnerOutcome) -> None:
+        """Publish exactly one outcome; later/losing writers are ignored."""
+
+        with self._lock:
+            if self.event.is_set():
+                return
+            self.outcome = outcome
+            self.event.set()
 
 
 class _Registry:
+    """Bounded, thread-safe map of in-flight Jupyter jobs.
+
+    Only completed jobs are evicted. Running jobs are never silently dropped, because doing
+    so would turn a legitimate poll into an ``unknown job`` error while the kernel still runs.
+    """
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, _PendingJob] = {}
 
-    def add(self, job_id: str, pending: _PendingJob) -> None:
+    def add(self, job_id: str, pending: _PendingJob) -> bool:
         with self._lock:
             self._prune_locked()
             if len(self._jobs) >= MAX_PENDING_JOBS:
-                oldest = min(
-                    self._jobs,
-                    key=lambda key: self._jobs[key].created_at,
-                    default=None,
-                )
-                if oldest is not None:
-                    self._jobs.pop(oldest, None)
+                return False
             self._jobs[job_id] = pending
+            return True
+
+    def discard(self, job_id: str) -> None:
+        with self._lock:
+            self._jobs.pop(job_id, None)
 
     def get(self, job_id: str) -> _PendingJob | None:
         with self._lock:
@@ -426,7 +565,59 @@ class _Registry:
             self._jobs.pop(key, None)
 
 
+class _KeyedSerialExecutor:
+    """Run tasks for the same key one at a time, in submission (FIFO) order.
+
+    Notebook cells that share a notebook/version must not interleave: even though each job
+    gets a fresh kernel, overlapping submissions would make completion order non-deterministic
+    and could exceed the bounded concurrency the operator sized for. Different notebooks keep
+    independent workers and still run in parallel.
+    """
+
+    def __init__(self, max_queued: int = MAX_QUEUED_JOBS_PER_NOTEBOOK) -> None:
+        self._lock = threading.Lock()
+        self._queues: dict[object, deque[Callable[[], None]]] = {}
+        self._workers: dict[object, threading.Thread] = {}
+        self._max_queued = max_queued
+
+    def submit(self, key: object, task: Callable[[], None]) -> bool:
+        with self._lock:
+            queue = self._queues.setdefault(key, deque())
+            if len(queue) >= self._max_queued:
+                return False
+            queue.append(task)
+            worker = self._workers.get(key)
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(
+                    target=self._drain,
+                    args=(key,),
+                    name=f"jupyter-serial-{str(key)[-8:]}",
+                    daemon=True,
+                )
+                self._workers[key] = worker
+                worker.start()
+            return True
+
+    def _drain(self, key: object) -> None:
+        while True:
+            with self._lock:
+                queue = self._queues.get(key)
+                if not queue:
+                    self._queues.pop(key, None)
+                    self._workers.pop(key, None)
+                    return
+                task = queue.popleft()
+            try:
+                task()
+            except Exception:  # noqa: BLE001 - a broken task must not kill the worker
+                log.exception("notebook execution task failed")
+
+
 _REGISTRY = _Registry()
+_EXECUTOR = _KeyedSerialExecutor()
+# Independent notebooks may execute in parallel, but the whole API process keeps a bounded
+# number of live kernel sessions so a burst of submissions cannot exhaust the host.
+_EXECUTION_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_EXECUTIONS)
 
 
 def _notebook_path(settings: Settings, job: runner.RunnerJob) -> str:
@@ -497,35 +688,59 @@ class JupyterRunnerAdapter:
             ),
         )
         pending = _PendingJob(event=threading.Event(), created_at=time.monotonic())
-        _REGISTRY.add(job_id, pending)
+        if not _REGISTRY.add(job_id, pending):
+            server.delete_kernel(kernel_id)
+            server.close()
+            raise runner.RunnerError("too many Jupyter jobs are in flight")
 
         def run() -> None:
-            outcome: runner.RunnerOutcome
-            try:
-                outcome = server.execute(kernel_id, job.code, timeout)
-            except JupyterError as exc:
-                outcome = runner.RunnerOutcome(
+            outcome: runner.RunnerOutcome | None = None
+            with _EXECUTION_SLOTS:
+                try:
+                    outcome = server.execute(kernel_id, job.code, timeout)
+                except JupyterError as exc:
+                    outcome = runner.RunnerOutcome(
+                        status="failed",
+                        error_code=EXECUTION_ERROR_CODE,
+                        error_message=str(exc)[:500],
+                    )
+                except Exception:  # noqa: BLE001 - never leak credentials or tracebacks to the API
+                    log.exception("unexpected Jupyter execution failure")
+                    outcome = runner.RunnerOutcome(
+                        status="failed",
+                        error_code=EXECUTION_ERROR_CODE,
+                        error_message="the kernel channel failed unexpectedly",
+                    )
+                finally:
+                    try:
+                        server.delete_kernel(kernel_id)
+                    finally:
+                        server.close()
+            pending.complete(
+                outcome
+                or runner.RunnerOutcome(
                     status="failed",
-                    error_code="jupyter_execution_error",
-                    error_message=str(exc)[:500],
+                    error_code=EXECUTION_ERROR_CODE,
+                    error_message="the Jupyter job produced no result",
                 )
-            except Exception:  # noqa: BLE001 - never leak credentials or tracebacks to the API
-                log.exception("unexpected Jupyter execution failure")
-                outcome = runner.RunnerOutcome(
-                    status="failed",
-                    error_code="jupyter_execution_error",
-                    error_message="the kernel channel failed unexpectedly",
-                )
-            finally:
-                server.delete_kernel(kernel_id)
-                server.close()
-            pending.outcome = outcome
-            pending.event.set()
+            )
 
-        threading.Thread(target=run, name=f"jupyter-{job_id[-8:]}", daemon=True).start()
+        key = (str(job.project_id), str(job.notebook_id))
+        if not _EXECUTOR.submit(key, run):
+            _REGISTRY.discard(job_id)
+            server.delete_kernel(kernel_id)
+            server.close()
+            raise runner.RunnerError("too many queued executions for this notebook")
         return job_id
 
     def poll(self, job_id: str) -> runner.RunnerOutcome:
+        """Idempotent read of a job's outcome.
+
+        Polling a terminal job repeatedly returns the same outcome; a poll that arrives
+        while the kernel is still running reports ``running`` and changes nothing. An
+        unknown id (for example after a process restart) raises instead of inventing success.
+        """
+
         pending = _REGISTRY.get(job_id)
         if pending is None:
             raise runner.RunnerError("unknown Jupyter job")
@@ -533,7 +748,7 @@ class JupyterRunnerAdapter:
             return runner.RunnerOutcome(status="running")
         return pending.outcome or runner.RunnerOutcome(
             status="failed",
-            error_code="jupyter_execution_error",
+            error_code=EXECUTION_ERROR_CODE,
             error_message="the Jupyter job produced no result",
         )
 

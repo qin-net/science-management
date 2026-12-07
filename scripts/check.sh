@@ -19,6 +19,7 @@ backend() {
 
 step "secrets" backend python "$ROOT/scripts/check_secrets.py"
 step "requirements mapping" backend python "$ROOT/scripts/check_requirements.py"
+step "model schema parity" backend python "$ROOT/scripts/check_model_schemas.py"
 step "ruff" backend ruff check .
 step "mypy" backend mypy
 step "migration drift and backend tests" backend pytest -q -p no:cacheprovider

@@ -6,6 +6,7 @@ against PostgreSQL and the existing experiment-run/artifact records.
 """
 
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 
@@ -13,6 +14,13 @@ import pytest
 
 from researchos import dvc_store
 from tests.conftest import add_member
+
+# The real-package tests exercise the dvc extra; without it the adapter is explicitly
+# unavailable, which is its documented default deployment. Skipping keeps the suite
+# meaningful on installations that do not opt in.
+requires_dvc = pytest.mark.skipif(
+    importlib.util.find_spec("dvc") is None, reason="the dvc extra is not installed"
+)
 
 RUN_PAYLOAD = {
     "title": "DVC export run",
@@ -25,6 +33,7 @@ RUN_PAYLOAD = {
 }
 
 
+@requires_dvc
 def test_local_dvc_repo_roundtrip_without_remote(tmp_path, settings):
     settings.set(dvc_enabled=True, dvc_repo_dir=tmp_path / "dvc-repo")
     root = dvc_store.require_enabled()
@@ -55,6 +64,7 @@ def test_dvc_disabled_is_explicit(tmp_path, settings):
     assert dvc_store.status()["enabled"] is False
 
 
+@requires_dvc
 def test_export_project_dataset_and_artifact_via_api(owner, outsider, tmp_path, settings):
     settings.set(dvc_enabled=True, dvc_repo_dir=tmp_path / "dvc-repo")
     project = owner.new_project("DVC project")
@@ -113,6 +123,7 @@ def test_export_project_dataset_and_artifact_via_api(owner, outsider, tmp_path, 
     assert outsider.client.get(f"{root}/dvc/status").status_code == 404
 
 
+@requires_dvc
 def test_export_agent_evaluation_revision(owner, tmp_path, settings):
     settings.set(dvc_enabled=True, dvc_repo_dir=tmp_path / "dvc-repo")
     project = owner.new_project("DVC evaluation")
@@ -145,6 +156,7 @@ def test_export_agent_evaluation_revision(owner, tmp_path, settings):
     assert payload["cases"][0]["no_answer"] is True
 
 
+@requires_dvc
 def test_export_requires_available_pointer(owner, tmp_path, settings):
     settings.set(dvc_enabled=True, dvc_repo_dir=tmp_path / "dvc-repo")
     project = owner.new_project("Empty DVC project")

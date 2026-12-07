@@ -45,14 +45,20 @@ def stop(*processes: subprocess.Popen) -> None:
 
 
 def pg_ctl(action: str) -> None:
+    import pgserver
     from pgserver import postgres_server
 
     binary = Path(postgres_server.POSTGRES_BIN_PATH) / "pg_ctl"
+    # When the suite runs as root, pgserver owns the data directory as its unprivileged
+    # service user; pg_ctl must run as that same user or it cannot read postmaster.pid.
+    run_as = pgserver.get_server(EMBEDDED_PGDATA).system_user
+    extra = {"user": run_as} if run_as else {}
     subprocess.run(
         [str(binary), "-D", str(EMBEDDED_PGDATA), "-w", "-m", "fast", action],
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        **extra,
     )
 
 

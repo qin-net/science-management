@@ -226,13 +226,27 @@ function CommentsPanel({
   const [error, setError] = useState<ApiFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const PAGE = 100;
+  const [pageOffset, setPageOffset] = useState(0);
+  const [threadItems, setThreadItems] = useState<ManuscriptCommentThread[]>([]);
   const threads = useResource(
     () =>
       api<ManuscriptCommentThreadPage>(
-        `${base}?version_no=${versionNo}&limit=100`,
+        `${base}?version_no=${versionNo}&limit=${PAGE}&offset=${pageOffset}`,
       ),
-    `${base}:${versionNo}`,
+    `${base}:${versionNo}:${pageOffset}`,
   );
+  useEffect(() => {
+    if (!threads.data) return;
+    setThreadItems((previous) => {
+      if (pageOffset === 0) return threads.data!.items;
+      const seen = new Set(previous.map((thread) => thread.id));
+      return [...previous, ...threads.data!.items.filter((thread) => !seen.has(thread.id))];
+    });
+  }, [threads.data, pageOffset]);
+  useEffect(() => {
+    setPageOffset(0);
+  }, [base, versionNo]);
   const text = texts[field];
 
   useEffect(() => {
@@ -246,7 +260,7 @@ function CommentsPanel({
 
   const ranges = useMemo(
     () =>
-      (threads.data?.items ?? [])
+      threadItems
         .filter((thread) => thread.field === field)
         .map((thread) => ({ id: thread.id, start: thread.start, end: thread.end })),
     [threads.data, field],
@@ -285,7 +299,8 @@ function CommentsPanel({
       setSelection(null);
       setNotice("批注已添加");
       setActive(made.id);
-      await threads.reload();
+      if (pageOffset === 0) await threads.reload();
+      else setPageOffset(0);
     } catch (failure) {
       setError(errorOf(failure));
     } finally {
@@ -293,10 +308,10 @@ function CommentsPanel({
     }
   }
 
-  let offset = 0;
+  let cursor = 0;
   const preview = parts.map((part, index) => {
-    const start = offset;
-    offset += Array.from(part.text).length;
+    const start = cursor;
+    cursor += Array.from(part.text).length;
     if (!part.marked) return <span key={index}>{part.text}</span>;
     const matched = ranges.find((range) => range.start === start);
     return (
@@ -372,8 +387,8 @@ function CommentsPanel({
       {error && <ErrorNotice error={error} />}
       {notice && <p role="status">{notice}</p>}
       <div className="stack" aria-label="批注线程">
-        {threads.data && threads.data.items.length === 0 && <p className="muted">这个版本还没有批注。</p>}
-        {threads.data?.items.map((thread) => (
+        {threads.data && threadItems.length === 0 && <p className="muted">这个版本还没有批注。</p>}
+        {threadItems.map((thread) => (
           <ThreadCard
             key={thread.id}
             thread={thread}
@@ -385,6 +400,21 @@ function CommentsPanel({
             active={active === thread.id}
           />
         ))}
+        {threads.data && threads.data.total > threadItems.length && (
+          <div className="row small" data-testid="comments-truncated">
+            <span className="muted">
+              已显示 {threadItems.length} / {threads.data.total} 条批注。
+            </span>
+            <button
+              type="button"
+              data-testid="comments-load-more"
+              disabled={threads.loading}
+              onClick={() => setPageOffset(threadItems.length)}
+            >
+              {threads.loading ? "加载中…" : "加载更多"}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

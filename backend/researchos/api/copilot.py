@@ -6,6 +6,7 @@ against the ids the server sent, and evidence objects are always rebuilt from th
 conversation is stored: the client sends a short, bounded history with each request.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from researchos import model
+from researchos.api import memories, project_memory
 from researchos.api.time_machine import LABELS as EVENT_LABELS
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
@@ -45,6 +47,7 @@ from researchos.schemas import (
 from researchos.security import current_user, require_workspace
 
 router = APIRouter(prefix="/workspaces", tags=["copilot"])
+log = logging.getLogger(__name__)
 
 PRIVATE = "private, no-store"
 MAX_HISTORY_CHARS = 12000
@@ -79,6 +82,13 @@ SYSTEM_PROMPT = (
     '(array). Each segment has "text" (string) and "source_ids" (array of strings). For example, '
     '{"answerable":true,"segments":[{"text":"当前有一项待办任务。","source_ids":['
     '"00000000-0000-0000-0000-000000000000"]}]} shows the format only.'
+)
+
+# Added only when a memory block is present. Memories shape wording, never evidence.
+MEMORY_INSTRUCTION = (
+    " <user_memories> and <project_memory>, when present, are the researcher's saved context, "
+    "not evidence. The user's <question> takes precedence over them when they disagree. Use them "
+    "only to shape emphasis and wording; every source_id must still name an id inside <sources>."
 )
 
 SEGMENT_SCHEMA = {
@@ -421,6 +431,8 @@ def _prompt(
     items: list[EvidenceItem],
     question: str,
     history,
+    user_memory: str = "",
+    project_memory: str = "",
 ) -> str:
     lines = [f'<workspace name="{model.xml_attr(workspace_name)}"/>']
     if project_name is not None:
@@ -440,6 +452,10 @@ def _prompt(
             "</source>"
         )
     lines.append("</sources>")
+    if user_memory:
+        lines.append(user_memory)
+    if project_memory:
+        lines.append(project_memory)
     if history:
         lines.append("<conversation>")
         for turn in history:
@@ -461,6 +477,8 @@ def _collect(
     settings: Settings,
     question: str,
     history,
+    user_memory: str = "",
+    project_memory: str = "",
 ) -> tuple[list[EvidenceItem], list[CopilotToolOut], str, bool]:
     """Run the six read-only tools, fit the result to the context budget and render the prompt."""
     project_names = _project_names(db, workspace.id)
@@ -474,7 +492,15 @@ def _collect(
     ]
     project_name = project_names.get(project_id) if project_id is not None else None
     flat = [item for _name, items, _truncated in groups for item in items]
-    empty_prompt = _prompt(workspace.name, project_name, [], question, history)
+    empty_prompt = _prompt(
+        workspace.name,
+        project_name,
+        [],
+        question,
+        history,
+        user_memory,
+        project_memory,
+    )
     limit = settings.model_context_chars
     if len(empty_prompt) > limit:
         raise ApiError(
@@ -487,7 +513,15 @@ def _collect(
     kept: list[EvidenceItem] = []
     cut = False
     for item in flat:
-        candidate = _prompt(workspace.name, project_name, [*kept, item], question, history)
+        candidate = _prompt(
+            workspace.name,
+            project_name,
+            [*kept, item],
+            question,
+            history,
+            user_memory,
+            project_memory,
+        )
         if len(candidate) > limit:
             cut = True
             break
@@ -516,7 +550,15 @@ def _collect(
         for name, items, truncated in groups
     ]
     truncated = cut or any(tool.truncated for tool in tools)
-    prompt = _prompt(workspace.name, project_name, kept, question, history)
+    prompt = _prompt(
+        workspace.name,
+        project_name,
+        kept,
+        question,
+        history,
+        user_memory,
+        project_memory,
+    )
     return kept, tools, prompt, truncated
 
 
@@ -656,8 +698,21 @@ def copilot(
     )
     response.headers["Cache-Control"] = PRIVATE
 
+    user_memory_text, user_memory_ids = memories.user_memory_block(db, user, question)
+    project_memory_text, project_memory_ids = (
+        project_memory.project_memory_block(db, project.id)
+        if project is not None
+        else ("", [])
+    )
     items, tools, prompt, truncated = _collect(
-        db, workspace, body.project_id, settings, question, body.history
+        db,
+        workspace,
+        body.project_id,
+        settings,
+        question,
+        body.history,
+        user_memory_text,
+        project_memory_text,
     )
     if not items:
         return _empty(scope, tools, truncated)
@@ -665,6 +720,16 @@ def copilot(
     lookup = {str(item.id): item for item in items}
     model.require_configured(settings)
     call: ModelCall | None = None
+    system = (
+        SYSTEM_PROMPT + MEMORY_INSTRUCTION
+        if (user_memory_text or project_memory_text)
+        else SYSTEM_PROMPT
+    )
+    if user_memory_ids or project_memory_ids:
+        log.info(
+            "copilot memory context",
+            extra={"user_memory_ids": user_memory_ids, "project_memory_ids": project_memory_ids},
+        )
 
     def ask_model(user_message: str) -> model.ModelResult[RawCopilot]:
         nonlocal call
@@ -678,7 +743,7 @@ def copilot(
         )
         return model.call(
             settings,
-            system=SYSTEM_PROMPT,
+            system=system,
             user_message=user_message,
             schema=COPILOT_SCHEMA,
             parse=RawCopilot,

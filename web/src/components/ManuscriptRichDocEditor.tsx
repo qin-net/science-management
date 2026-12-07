@@ -39,7 +39,12 @@ type RichDoc = { schema_version: 1; blocks: RichBlock[] };
 
 type RichDocVersion = { manuscript_id: string; version_no: number; rich_doc: RichDoc | null };
 type SavedManuscript = { version_no: number };
-type RunSummary = { id: string; title: string; outcome: "completed" | "failed"; created_at: string };
+type RunSummary = {
+  id: string;
+  title: string;
+  outcome: "pending" | "completed" | "failed";
+  created_at: string;
+};
 type RunPage = { items: RunSummary[]; has_more: boolean };
 type Artifact = { id: string; filename: string; size_bytes: number; sha256: string; created_at: string };
 

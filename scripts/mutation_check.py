@@ -50,6 +50,7 @@ def main() -> int:
                 capture_output=True,
                 text=True,
                 timeout=240,
+                check=False,
             )
         finally:
             path.write_text(source, encoding="utf-8")

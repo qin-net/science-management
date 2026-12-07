@@ -49,3 +49,9 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# Local acceptance logs and patches
+.acceptance/
+
+# Claude Code agent worktrees
+.claude/worktrees/

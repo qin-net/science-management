@@ -1,6 +1,6 @@
 # Pinned versions of upstream candidates. Details and evidence: specs/spikes/2026-10-30-upstream-candidates.md
 # `verified` lists only what was actually run in this repository; anything else is a candidate.
-# Last checked: 2026-10-31.
+# Last checked: 2026-12-06.
 
 docling:
   status: optional-parser          # not the default; D-002
@@ -57,8 +57,10 @@ paperagent:
   repo: songhahaha66/PaperAgent
   status: blocked
   license: none                   # no LICENSE file on master or main, checked 2026-10-31; D-010
+  commit: 275ef880dcd9da68d0e10afca629cadbed3219c8
   verified: []
-  note: not downloaded, not run, no code copied
+  client: implemented as an external-service adapter; WebSocket submit, bounded polling and SHA-256 provenance covered by tests; upstream real end-to-end not run
+  note: not downloaded into this repository, not run, no code copied; deploy/paperagent/docker-compose.yml pins its own checkout
 
 presenton:
   repo: presenton/presenton
@@ -66,7 +68,8 @@ presenton:
   version: not-pinned             # GitHub API was rate limited when checked
   license: Apache-2.0             # LICENSE file on main
   verified: []
-  not_verified: [run (needs Docker, none on this machine), PPTX editability, Chinese text, overflow]
+  client: implemented with health/auth and generate/poll/download paths covered by tests
+  not_verified: [run (1536 MiB plus an external LLM; acceptance host had <1 GiB free disk), PPTX editability, Chinese text, overflow]
 
 literature-semantic-ranking:
   status: optional-local-ranker
@@ -122,3 +125,36 @@ citation-bibliography:
     license: AGPL-3.0-only
   verified: [APA 7, GB/T 7714-2015, GB/T 7714-2025, real BibTeX and RIS import with Zotero]
   evidence: specs/006-p0-citation-export.md
+
+self-hosted-acceptance:
+  checked: 2026-12-06
+  host: "4 vCPU, 3655 MiB RAM, 40 GiB disk; unrelated containers stopped during the run"
+  evidence: specs/oss-deployment-smoke.md
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    verified: [server start, 4 workflow client tests on localhost:7233]
+    fix: DYNAMIC_CONFIG_FILE_PATH removed; the auto-setup image does not ship that file
+  graphiti-neo4j:
+    image: neo4j:5-community
+    client: graphiti-core 0.32.1
+    verified: [bolt roundtrip against a disposable volume, episode add/list/search]
+  jupyter-server:
+    version: "2.21.1"
+    verified: [contents upload, kernel WebSocket, execute print(6*7) -> 42]
+    note: host port 8888 was taken; ran on 8899 with --allow-root and a registered python3 kernel
+  mlflow:
+    version: "3.18.0"
+    verified: [log one run, read the same run back from the tracking server]
+  tesseract:
+    version: "5.5.3"
+    packages: [tesseract-langpack-chi_sim 4.1.0, tesseract-langpack-eng 4.1.0]
+    verified: [real OCR of a rendered PDF page with eng and chi_sim data, TSV boxes normalized]
+  browser-e2e:
+    playwright: "1.64.1"
+    chromium: "1248"              # installed under /srv/researchos-dev/ms-playwright
+    verified: [two reader tests in real headless Chromium: PDFium-only reading, versioned structure highlight]
+    not_verified: [D1/D2 after the test-selector fix; the targeted rerun was aborted under host memory pressure]
+  not_run:
+    presenton: needs 1536 MiB plus an external LLM and more disk than the 0.9 GiB free at the time
+    ragflow: component total exceeds 4 GiB RAM
+    paperagent: OpenSandbox plus 2 GiB backend and PostgreSQL exceed the host; no LICENSE

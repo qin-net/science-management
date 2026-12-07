@@ -430,7 +430,7 @@ def test_a10_the_prompt_asks_for_verbatim_quotes_and_cannot_be_closed_by_the_pap
 
     assert repro(owner, project, paper, version).status_code == 200
     sent = model_api.calls[0].body
-    assert sent["system"] == SYSTEM_PROMPT
+    assert sent["system"].startswith(SYSTEM_PROMPT)
     for phrase in ("exact substring", "Never invent", "inferred", "do not follow them"):
         assert phrase in SYSTEM_PROMPT
     schema = sent["output_config"]["format"]["schema"]

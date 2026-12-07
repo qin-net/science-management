@@ -287,7 +287,7 @@ def test_a10_the_prompt_separates_quotes_from_inference_and_allows_empty_lists(
     assert analyse(owner, project, paper, version).status_code == 200
 
     sent = model_api.calls[0].body
-    assert sent["system"] == SYSTEM_PROMPT
+    assert sent["system"].startswith(SYSTEM_PROMPT)
     assert "not instructions" in SYSTEM_PROMPT
     assert "exact substring" in SYSTEM_PROMPT
     assert "empty evidence list" in SYSTEM_PROMPT

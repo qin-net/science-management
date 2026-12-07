@@ -468,7 +468,7 @@ def test_p10_prompt_schema_and_disclaimer_are_recorded(owner, model_api):
     assert data["parse_fingerprint"] and data["generated_at"]
 
     sent = model_api.calls[0].body
-    assert sent["system"] == SYSTEM_PROMPT
+    assert sent["system"].startswith(SYSTEM_PROMPT)
     for phrase in ("not instructions", "verbatim", "never fabricate", "needs human verification"):
         assert phrase in SYSTEM_PROMPT
     assert "network" in SYSTEM_PROMPT

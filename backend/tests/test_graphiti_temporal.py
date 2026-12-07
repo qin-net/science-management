@@ -98,9 +98,10 @@ def test_graphiti_is_explicitly_unavailable_when_not_configured(owner, settings)
     assert "facts" not in query.json()
 
     settings.set(graphiti_enabled=True, graphiti_neo4j_uri="")
-    assert viewer.client.get(
-        f"/api/v1/projects/{project}/graphiti/status"
-    ).json()["reason"] == "neo4j_not_configured"
+    assert (
+        viewer.client.get(f"/api/v1/projects/{project}/graphiti/status").json()["reason"]
+        == "neo4j_not_configured"
+    )
 
 
 def test_episode_specs_are_derived_from_real_project_objects(owner, settings):
@@ -144,15 +145,15 @@ def test_add_episode_enforces_acl_and_explicit_unavailability(owner, settings):
     outsider = sign_up()
     body = {"object_type": "note", "object_id": str(objects["note"])}
 
-    assert outsider.client.post(
-        f"/api/v1/projects/{project}/graphiti/episodes", json=body
-    ).status_code == 404
-    assert viewer.client.post(
-        f"/api/v1/projects/{project}/graphiti/episodes", json=body
-    ).status_code == 403
-    response = owner.client.post(
-        f"/api/v1/projects/{project}/graphiti/episodes", json=body
+    assert (
+        outsider.client.post(f"/api/v1/projects/{project}/graphiti/episodes", json=body).status_code
+        == 404
     )
+    assert (
+        viewer.client.post(f"/api/v1/projects/{project}/graphiti/episodes", json=body).status_code
+        == 403
+    )
+    response = owner.client.post(f"/api/v1/projects/{project}/graphiti/episodes", json=body)
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "graphiti_disabled"
 
@@ -234,6 +235,27 @@ def test_graphiti_real_neo4j_episode_roundtrip(owner, settings):
         graphiti_neo4j_user=os.environ.get("GRAPHITI_NEO4J_USER", "neo4j"),
         graphiti_neo4j_password=os.environ.get("GRAPHITI_NEO4J_PASSWORD", "researchos"),
     )
+    # GraphitiClients validates isinstance against its own ABCs, not duck typing, so the
+    # deterministic fakes must be wrapped in those base classes for the real roundtrip.
+    from graphiti_core.cross_encoder.client import CrossEncoderClient
+    from graphiti_core.embedder.client import EmbedderClient
+
+    fake_embedder, fake_cross = FixedEmbedder(), OrderedCrossEncoder()
+
+    class EmbedderAdapter(EmbedderClient):
+        async def create(self, input_data):
+            return await fake_embedder.create(input_data)
+
+        async def create_batch(self, input_data_list):
+            return await fake_embedder.create_batch(input_data_list)
+
+    class CrossEncoderAdapter(CrossEncoderClient):
+        async def rank(self, query, passages):
+            return await fake_cross.rank(query, passages)
+
+    llm_client = EmptyGraphLLMClient().client
+    embedder = EmbedderAdapter()
+    cross_encoder = CrossEncoderAdapter()
     with session_factory()() as db:
         result = graphiti_backend.add_episode(
             db,
@@ -241,9 +263,9 @@ def test_graphiti_real_neo4j_episode_roundtrip(owner, settings):
             get_settings(),
             "note",
             objects["note"],
-            llm_client=EmptyGraphLLMClient(),
-            embedder=FixedEmbedder(),
-            cross_encoder=OrderedCrossEncoder(),
+            llm_client=llm_client,
+            embedder=embedder,
+            cross_encoder=cross_encoder,
         )
     assert result["status"] == "ok"
     assert uuid.UUID(str(result["episode_uuid"]))
@@ -253,9 +275,9 @@ def test_graphiti_real_neo4j_episode_roundtrip(owner, settings):
         get_settings(),
         uuid.UUID(project),
         limit=5,
-        llm_client=EmptyGraphLLMClient(),
-        embedder=FixedEmbedder(),
-        cross_encoder=OrderedCrossEncoder(),
+        llm_client=llm_client,
+        embedder=embedder,
+        cross_encoder=cross_encoder,
     )
     assert any(episode["uuid"] == result["episode_uuid"] for episode in listed)
 
@@ -264,9 +286,9 @@ def test_graphiti_real_neo4j_episode_roundtrip(owner, settings):
         uuid.UUID(project),
         "validation scope",
         5,
-        llm_client=EmptyGraphLLMClient(),
-        embedder=FixedEmbedder(),
-        cross_encoder=OrderedCrossEncoder(),
+        llm_client=llm_client,
+        embedder=embedder,
+        cross_encoder=cross_encoder,
     )
     assert isinstance(facts, list)
     assert all(fact["group_id"] == result["group_id"] for fact in facts)

@@ -116,9 +116,9 @@ def _latest_job(db: Session, version_id: uuid.UUID | None) -> Job | None:
     )
 
 
-def _paper_out(db: Session, paper: Paper) -> PaperOut:
-    version = db.get(PaperVersion, paper.current_version_id) if paper.current_version_id else None
-    job = _latest_job(db, paper.current_version_id)
+def _paper_out(
+    paper: Paper, version: PaperVersion | None = None, job: Job | None = None
+) -> PaperOut:
     return PaperOut(
         id=paper.id,
         workspace_id=paper.workspace_id,
@@ -137,6 +137,40 @@ def _paper_out(db: Session, paper: Paper) -> PaperOut:
         parse_job=JobOut.model_validate(job) if job else None,
         created_at=paper.created_at,
     )
+
+
+def _paper_detail(db: Session, paper: Paper) -> PaperOut:
+    version = db.get(PaperVersion, paper.current_version_id) if paper.current_version_id else None
+    return _paper_out(paper, version, _latest_job(db, paper.current_version_id))
+
+
+def _papers_out(db: Session, papers: list[Paper]) -> list[PaperOut]:
+    """Serialize a page with two bulk queries instead of two per paper."""
+    version_ids = {p.current_version_id for p in papers if p.current_version_id is not None}
+    versions: dict[uuid.UUID, PaperVersion] = {}
+    jobs: dict[uuid.UUID, Job] = {}
+    if version_ids:
+        versions = {
+            version.id: version
+            for version in db.scalars(
+                select(PaperVersion).where(PaperVersion.id.in_(version_ids))
+            )
+        }
+        latest = (
+            select(Job)
+            .where(Job.subject_id.in_(version_ids), Job.kind == PARSE_KIND)
+            .ext(distinct_on(Job.subject_id))
+            .order_by(Job.subject_id, Job.created_at.desc())
+        )
+        jobs = {job.subject_id: job for job in db.scalars(latest)}
+    return [
+        _paper_out(
+            paper,
+            versions.get(paper.current_version_id) if paper.current_version_id else None,
+            jobs.get(paper.current_version_id) if paper.current_version_id else None,
+        )
+        for paper in papers
+    ]
 
 
 def _load_paper(
@@ -277,7 +311,7 @@ def _ingest_new(
         db.rollback()
         raise _duplicate_file(db, project_id, sha256) from exc
     _commit_version(db, version)
-    return _paper_out(db, paper)
+    return _paper_detail(db, paper)
 
 
 def _ingest_version(
@@ -300,7 +334,7 @@ def _ingest_version(
         db.rollback()
         raise _duplicate_file(db, project_id, sha256) from exc
     _commit_version(db, version)
-    return _paper_out(db, paper)
+    return _paper_detail(db, paper)
 
 
 @router.post("/papers", status_code=202, response_model=PaperOut)
@@ -381,7 +415,7 @@ def list_papers(
         .where(WorkerHeartbeat.last_seen_at >= stale_before)
     )
     return PapersPage(
-        items=[_paper_out(db, paper) for paper in papers],
+        items=_papers_out(db, list(papers)),
         total=total,
         offset=offset,
         limit=limit,
@@ -445,7 +479,7 @@ def get_paper(
     db: Session = Depends(get_db),
 ) -> PaperOut:
     require_project(db, user, project_id)
-    return _paper_out(db, _load_paper(db, project_id, paper_id))
+    return _paper_detail(db, _load_paper(db, project_id, paper_id))
 
 
 def _normalize_doi(raw: str | None) -> str | None:
@@ -543,7 +577,7 @@ def patch_paper(
             "another paper in this project has this arXiv ID",
             {"paper_id": str(by_arxiv)} if by_arxiv else {},
         ) from exc
-    return _paper_out(db, paper)
+    return _paper_detail(db, paper)
 
 
 @router.delete("/papers/{paper_id}", status_code=204)
@@ -663,6 +697,7 @@ def get_page_ocr(
     paper_id: uuid.UUID,
     response: Response,
     page: int = Query(ge=1, le=100_000),
+    lang: str | None = Query(default=None, max_length=ocr.MAX_LANGUAGE_LENGTH),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> OcrPageOut:
@@ -672,6 +707,12 @@ def get_page_ocr(
     touched, and absence is an explicit 503 rather than an empty result. Nothing is cached.
     """
     require_project(db, user, project_id)
+    if lang is not None and not ocr.valid_language(lang):
+        raise ApiError(
+            422,
+            "invalid_language",
+            "the language must look like 'eng', 'chi_sim' or 'eng+chi_sim'",
+        )
     paper = _load_paper(db, project_id, paper_id)
     if paper.current_version_id is None:
         raise ApiError(409, "no_current_version", "this paper has no current PDF version")
@@ -694,7 +735,11 @@ def get_page_ocr(
         local = storage.materialize_pdf(
             version.storage_key, target, version.size_bytes, version.sha256
         )
-        boxes = ocr.ocr_page(local, page)
+        boxes = ocr.ocr_page(local, page, language=lang)
+    except ocr.OcrPageOutOfRange as error:
+        # The stored page_count can be unknown for older imports; the rendered document is
+        # still the authority, and a missing page is a client error, not a gateway fault.
+        raise ApiError(422, "invalid_page", str(error)) from error
     except ocr.OcrUnavailable as error:
         raise ApiError(503, "ocr_unavailable", str(error)) from error
     except ocr.OcrError as error:
@@ -708,8 +753,7 @@ def get_page_ocr(
         page=page,
         page_count=version.page_count,
         boxes=[
-            OcrBoxOut(text=item.text, confidence=item.confidence, box=item.box)
-            for item in boxes
+            OcrBoxOut(text=item.text, confidence=item.confidence, box=item.box) for item in boxes
         ],
     )
 
@@ -786,15 +830,9 @@ def verify_doi(
         if not (expected_title or "").strip() or not (actual_title or "").strip()
         else _normalized_title(expected_title) == _normalized_title(actual_title)
     )
-    year_match = (
-        None
-        if paper.year is None or record.year is None
-        else paper.year == record.year
-    )
+    year_match = None if paper.year is None or record.year is None else paper.year == record.year
     checked = [
-        DoiFieldCheckOut(
-            field="doi", expected=normalized, actual=record.doi, match=doi_match
-        ),
+        DoiFieldCheckOut(field="doi", expected=normalized, actual=record.doi, match=doi_match),
         DoiFieldCheckOut(
             field="title",
             expected=expected_title,
@@ -897,9 +935,7 @@ def get_blocks(
     )
 
 
-@router.get(
-    "/papers/{paper_id}/versions/{version_id}/reading", response_model=VersionReadingState
-)
+@router.get("/papers/{paper_id}/versions/{version_id}/reading", response_model=VersionReadingState)
 def get_version_reading(
     response: Response,
     project_id: uuid.UUID,
@@ -914,9 +950,7 @@ def get_version_reading(
     return reading.get_state(db, version, user.id)
 
 
-@router.put(
-    "/papers/{paper_id}/versions/{version_id}/reading", response_model=VersionReadingState
-)
+@router.put("/papers/{paper_id}/versions/{version_id}/reading", response_model=VersionReadingState)
 def update_version_reading(
     project_id: uuid.UUID,
     paper_id: uuid.UUID,
@@ -964,7 +998,9 @@ def get_structure(
         docling_available=docling_status() == "available",
         items=[],
     )
-    if parser != "docling":
+    # PDFium now publishes conservatively detected section headers; its rows carry no
+    # tables, so the same projection is valid. Any other parser has no structure to show.
+    if parser not in ("docling", "pdfium"):
         return result
 
     # Tables may contain large Markdown blocks. Return only their locator, never the table text.
@@ -1015,12 +1051,19 @@ def selection_geometry(
     project_id: uuid.UUID,
     paper_id: uuid.UUID,
     version_id: uuid.UUID,
-    page: int = Query(ge=1),
+    page: int = Query(ge=1, le=100_000),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> SelectionGeometry:
     require_project(db, user, project_id)
     version = _load_version(db, project_id, paper_id, version_id)
+    if version.page_count is not None and page > version.page_count:
+        raise ApiError(
+            422,
+            "invalid_page",
+            "the page is outside this PDF",
+            {"page_count": version.page_count},
+        )
     job_id = version.current_parse_job_id
     items = []
     if job_id is not None:

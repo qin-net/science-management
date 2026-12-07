@@ -11,7 +11,7 @@ from datetime import UTC
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from researchos import events
@@ -353,6 +353,7 @@ def list_outcomes(
     query = select(ProjectOutcome).where(ProjectOutcome.project_id == project.id)
     if stage is not None:
         query = query.where(ProjectOutcome.stage == stage)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = list(
         db.scalars(
             query.order_by(
@@ -362,7 +363,11 @@ def list_outcomes(
             ).limit(LIST_LIMIT)
         )
     )
-    return ProjectOutcomesPage(items=_render(db, project, role, rows), total=len(rows))
+    return ProjectOutcomesPage(
+        items=_render(db, project, role, rows),
+        total=total,
+        truncated=total > len(rows),
+    )
 
 
 @router.get("/manuscript-options", response_model=ManuscriptVersionOptions)

@@ -8,10 +8,11 @@ from fpdf import FPDF
 from sqlalchemy import text
 
 from researchos.db import get_engine
-from researchos.models import Note
+from researchos.models import Note, PaperBlock
+from researchos.pdf_geometry import range_box
 from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
-from tests.pdf_samples import text_pdf
+from tests.pdf_samples import text_pdf, transformed_pdf, unicode_annotation_pdf
 
 
 def api(project_id: str, tail: str = "") -> str:
@@ -859,6 +860,8 @@ def test_r3_range_geometry_permissions_and_old_parse_fallback(owner: Account, se
     assert len(glyph) == len(block["text"])
     assert sign_up().client.get(geometry_path, params={"page": 1}).status_code == 404
     assert viewer.client.get(geometry_path, params={"page": 0}).status_code == 422
+    outside = viewer.client.get(geometry_path, params={"page": 3})
+    assert outside.status_code == 422 and outside.json()["error"]["code"] == "invalid_page"
 
     response = owner.client.post(
         api(project, "/notes"),
@@ -923,3 +926,136 @@ def test_r4_duplicate_line_does_not_take_over_an_anchor(owner: Account):
         conn.execute(text("DELETE FROM paper_blocks WHERE id = :id"), {"id": second["id"]})
     after = owner.client.get(api(project, "/notes")).json()["items"][0]["anchor"]
     assert after["status"] == "stale" and after["range_bbox"] is None
+
+
+# --- G4 / READ-08: character-box geometry edge cases ---------------------------------------
+
+
+def _glyph_block(text: str, boxes: list[list[float] | None]) -> PaperBlock:
+    return PaperBlock(text=text, char_boxes=boxes)
+
+
+def test_range_box_rejects_missing_mismatched_and_out_of_range_spans():
+    a, b = [0.1, 0.1, 0.2, 0.2], [0.3, 0.1, 0.4, 0.2]
+    assert range_box(_glyph_block("ab", None), (0, 1)) is None
+    assert range_box(_glyph_block("ab", [a]), (0, 1)) is None, "one box for two code points"
+    block = _glyph_block("abcd", [a, b, a, b])
+    assert range_box(block, None) is None
+    for span in ((1, 1), (2, 1), (-1, 2), (0, 5), (4, 5)):
+        assert range_box(block, span) is None, span
+
+
+def test_range_box_allows_none_only_for_whitespace_and_ignores_it_in_the_union():
+    a, b = [0.1, 0.1, 0.2, 0.2], [0.3, 0.1, 0.4, 0.2]
+    spaced = _glyph_block("a b", [a, None, b])
+    assert range_box(spaced, (0, 3)) == [0.1, 0.1, 0.4, 0.2]
+    assert range_box(spaced, (1, 2)) is None, "a selection of only whitespace has no ink"
+    missing = _glyph_block("ab", [a, None])
+    assert range_box(missing, (0, 2)) is None, "a non-space glyph without a box is not guessed"
+    assert range_box(missing, (0, 1)) == a
+
+
+def test_range_box_uses_unicode_code_points_for_cjk_and_supplementary_characters():
+    first, second, third = (
+        [0.1, 0.1, 0.2, 0.2],
+        [0.2, 0.1, 0.3, 0.2],
+        [0.3, 0.1, 0.4, 0.2],
+    )
+    text = "A\U0001d465叶"  # A, a supplementary math italic character, CJK
+    block = _glyph_block(text, [first, second, third])
+    assert len(text) == 3, "Python len counts code points, matching the stored offset contract"
+    assert range_box(block, (2, 3)) == third
+    assert range_box(block, (0, 3)) == [0.1, 0.1, 0.4, 0.2]
+
+
+def test_g4_cross_version_block_ids_are_rejected_even_for_the_same_paper(owner: Account):
+    project = owner.new_project()["id"]
+    paper, version, blocks = parsed_paper(owner, project)
+    upload = owner.client.post(
+        api(project, f"/papers/{paper}/versions"),
+        params={"filename": "second.pdf"},
+        content=text_pdf("Second edition"),
+        headers={"Content-Type": "application/pdf"},
+    )
+    assert upload.status_code == 202, upload.text
+    assert Worker().run_once() is True
+    second_version = owner.client.get(api(project, f"/papers/{paper}")).json()["current_version"][
+        "id"
+    ]
+    second_blocks = owner.client.get(
+        api(project, f"/papers/{paper}/versions/{second_version}/blocks")
+    ).json()["items"]
+    for anchor_version, anchor_block in (
+        (version, second_blocks[0]["id"]),
+        (second_version, blocks[0]["id"]),
+    ):
+        response = annotate(owner, project, paper, anchor_version, anchor_block)
+        assert response.status_code == 422, response.text
+        assert response.json()["error"]["code"] == "invalid_anchor"
+    cross_version_end = owner.client.post(
+        api(project, "/notes"),
+        json={
+            "body": "x",
+            "paper_id": paper,
+            "anchor": {
+                "version_id": version,
+                "block_id": blocks[0]["id"],
+                "start": 1,
+                "end_block_id": second_blocks[0]["id"],
+                "end": 1,
+            },
+        },
+    )
+    assert cross_version_end.status_code == 422
+    assert cross_version_end.json()["error"]["code"] == "invalid_anchor"
+    assert count_notes() == 0
+
+
+def test_g4_rotated_page_range_geometry_stays_on_the_rendered_page(owner: Account):
+    project = owner.new_project()["id"]
+    created = owner.upload(project, transformed_pdf(90))
+    assert created.status_code == 202, created.text
+    assert Worker().run_once() is True
+    paper = created.json()["id"]
+    detail = owner.client.get(api(project, f"/papers/{paper}")).json()
+    version = detail["current_version"]["id"]
+    blocks = owner.client.get(api(project, f"/papers/{paper}/versions/{version}/blocks")).json()[
+        "items"
+    ]
+    block = next(item for item in blocks if item["text"] == "Marker text")
+    assert block["bbox"] is not None
+    response = ranged(owner, project, paper, version, block, 0, 6)
+    assert response.status_code == 201, response.text
+    anchor = response.json()["anchor"]
+    box = anchor["range_bbox"]
+    assert anchor["quote"] == "Marker" and box is not None
+    assert all(0.0 <= value <= 1.0 for value in box)
+    assert block["bbox"][0] <= box[0] < box[2] <= block["bbox"][2]
+    assert block["bbox"][1] <= box[1] < box[3] <= block["bbox"][3]
+    geometry = owner.client.get(
+        api(project, f"/papers/{paper}/versions/{version}/selection-geometry"),
+        params={"page": 1},
+    ).json()
+    glyphs = next(item["boxes"] for item in geometry["items"] if item["block_id"] == block["id"])
+    assert len(glyphs) == len(block["text"])
+
+
+def test_g4_cjk_character_offsets_round_trip_through_an_anchor(owner: Account):
+    project = owner.new_project()["id"]
+    created = owner.upload(project, unicode_annotation_pdf())
+    assert created.status_code == 202, created.text
+    assert Worker().run_once() is True
+    paper = created.json()["id"]
+    detail = owner.client.get(api(project, f"/papers/{paper}")).json()
+    version = detail["current_version"]["id"]
+    blocks = owner.client.get(api(project, f"/papers/{paper}/versions/{version}/blocks")).json()[
+        "items"
+    ]
+    block = next(item for item in blocks if len(item["text"]) == 4)
+    cjk = block["text"][2]
+    assert ord(cjk) > 0x2FFF
+    response = ranged(owner, project, paper, version, block, 2, 3)
+    assert response.status_code == 201, response.text
+    anchor = response.json()["anchor"]
+    assert anchor["quote"] == cjk and anchor["range"] == [2, 3]
+    assert anchor["range_bbox"] is not None

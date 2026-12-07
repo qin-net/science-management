@@ -67,23 +67,38 @@ async def start_notification_workflow(
     return handle, None
 
 
-def main() -> None:
-    from researchos.logs import configure_logging
-
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Start the ResearchOS notification workflow")
-    parser.add_argument("--max-cycles", type=int, default=1)
+    parser.add_argument(
+        "--max-cycles",
+        type=int,
+        default=None,
+        help="stop after N cycles; the default (no flag) is the durable instance",
+    )
+    parser.add_argument(
+        "--once", action="store_true", help="one scan/deliver cycle (same as --max-cycles 1)"
+    )
     parser.add_argument("--interval", type=float, default=None, help="seconds between cycles")
     parser.add_argument("--no-scan", action="store_true", help="deliver only, do not scan")
     parser.add_argument("--workflow-id", default=None)
     parser.add_argument("--wait", action="store_true", help="wait for the workflow result")
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    from researchos.logs import configure_logging
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.once and args.max_cycles is not None:
+        parser.error("--once cannot be combined with --max-cycles")
 
     settings = get_settings()
     configure_logging(settings.log_level)
     handle, result = asyncio.run(
         start_notification_workflow(
             settings,
-            max_cycles=args.max_cycles,
+            max_cycles=1 if args.once else args.max_cycles,
             interval_seconds=args.interval,
             scan=not args.no_scan,
             workflow_id=args.workflow_id,

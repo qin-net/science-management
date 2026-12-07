@@ -18,6 +18,67 @@ from researchos.config import Settings
 
 OutcomeStatus = Literal["running", "succeeded", "failed"]
 MAX_RESPONSE_BYTES = 64 * 1024
+MAX_OUTPUT_CHARS = 20_000
+MAX_ERROR_CODE_CHARS = 64
+MAX_ERROR_MESSAGE_CHARS = 500
+# Appended to a truncated output so the caller can tell the text is incomplete instead of
+# silently receiving a shorter (but apparently complete) result.
+TRUNCATION_MARKER = "\n...[output truncated]"
+
+
+def sanitize_text(value: str) -> str:
+    """Return text that is safe to store and encode as UTF-8.
+
+    Jupyter messages and bridge JSON are decoded into ``str`` but may still contain lone
+    surrogates or NUL characters. Encoding with ``errors="replace"`` removes surrogates and
+    decoding again yields plain UTF-8; NUL is dropped because PostgreSQL text and the API
+    cannot represent it reliably.
+    """
+
+    if not isinstance(value, str):
+        return ""
+    try:
+        cleaned = value.encode("utf-8", "replace").decode("utf-8")
+    except (UnicodeError, ValueError):
+        return ""
+    return cleaned.replace("\x00", "")
+
+
+def bound_output(
+    value: str | None,
+    limit: int = MAX_OUTPUT_CHARS,
+    *,
+    truncated: bool = False,
+) -> str | None:
+    """Bound output to ``limit`` characters and mark an explicit truncation.
+
+    ``truncated`` forces the marker even when the retained text is already short, which is
+    how the Jupyter adapter reports that it stopped accumulating a stream early.
+    """
+
+    if not isinstance(value, str) or limit <= 0:
+        return None
+    text = sanitize_text(value)
+    if truncated or len(text) > limit:
+        if limit <= len(TRUNCATION_MARKER):
+            # Degenerate tiny bounds still carry a visible marker, never silent data loss.
+            return TRUNCATION_MARKER[:limit]
+        text = text[: limit - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
+    return text or None
+
+
+def bound_error_code(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = sanitize_text(value).strip()
+    return cleaned[:MAX_ERROR_CODE_CHARS] or None
+
+
+def bound_error_message(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = sanitize_text(value).strip()
+    return cleaned[:MAX_ERROR_MESSAGE_CHARS] or None
 
 
 class RunnerError(Exception):
@@ -101,12 +162,19 @@ class HttpRunnerAdapter:
                 "limits": {"timeout_seconds": job.timeout_seconds},
             },
         )
-        job_id = payload.get("job_id")
-        if not isinstance(job_id, str) or not job_id.strip() or len(job_id) > 200:
+        raw_job_id = payload.get("job_id")
+        if not isinstance(raw_job_id, str):
+            raise RunnerError("runner did not return a usable job id")
+        job_id = sanitize_text(raw_job_id).strip()
+        if not job_id or len(job_id) > 200:
             raise RunnerError("runner did not return a usable job id")
         return job_id
 
     def poll(self, job_id: str) -> RunnerOutcome:
+        if not isinstance(job_id, str) or not job_id.strip() or len(job_id) > 200:
+            raise RunnerError("runner job id is not usable")
+        # Polling is a read of immutable upstream state; repeating it is intentional and
+        # returns the same terminal outcome. A terminal status is never downgraded here.
         payload = self._request("GET", f"/jobs/{quote(job_id, safe='')}")
         status = payload.get("status")
         if status not in {"running", "succeeded", "failed"}:
@@ -117,11 +185,13 @@ class HttpRunnerAdapter:
         duration_ms = payload.get("duration_ms")
         return RunnerOutcome(
             status=status,
-            output=output[:20000] if isinstance(output, str) else None,
-            error_code=error_code[:64] if isinstance(error_code, str) else None,
-            error_message=error_message[:500] if isinstance(error_message, str) else None,
+            output=bound_output(output),
+            error_code=bound_error_code(error_code),
+            error_message=bound_error_message(error_message),
             duration_ms=duration_ms
-            if isinstance(duration_ms, int) and not isinstance(duration_ms, bool)
+            if isinstance(duration_ms, int)
+            and not isinstance(duration_ms, bool)
+            and duration_ms >= 0
             else None,
         )
 

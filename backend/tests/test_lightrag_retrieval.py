@@ -6,6 +6,7 @@ injected through LightRAG's own ``embedding_func`` / ``llm_model_func`` seams, s
 proves a real LightRAG insert and query without a network model call.
 """
 
+import importlib.util
 import uuid
 
 import numpy as np
@@ -90,6 +91,14 @@ def lightrag_settings(settings, tmp_path, monkeypatch):
     return settings
 
 
+# The real-insert tests need the optional lightrag-hku extra; without it the backend is
+# explicitly unavailable, which is covered by the third test.
+requires_lightrag = pytest.mark.skipif(
+    importlib.util.find_spec("lightrag") is None, reason="lightrag-hku is not installed"
+)
+
+
+@requires_lightrag
 def test_real_lightrag_insert_and_query_returns_seeded_block(owner, lightrag_settings):
     project = owner.new_project()["id"]
     parse(owner, project)
@@ -139,6 +148,7 @@ def test_real_lightrag_insert_and_query_returns_seeded_block(owner, lightrag_set
     assert again.skipped == result.total_blocks
 
 
+@requires_lightrag
 def test_lightrag_endpoints_map_hits_and_enforce_acl(owner, lightrag_settings):
     project = owner.new_project()["id"]
     parse(owner, project)
@@ -158,9 +168,10 @@ def test_lightrag_endpoints_map_hits_and_enforce_acl(owner, lightrag_settings):
     assert status.status_code == 200, status.text
     assert status.json()["available"] is True
     assert status.json()["indexed_documents"] >= 1
-    assert outsider.client.get(
-        f"/api/v1/projects/{project}/knowledge/lightrag/status"
-    ).status_code == 404
+    assert (
+        outsider.client.get(f"/api/v1/projects/{project}/knowledge/lightrag/status").status_code
+        == 404
+    )
 
     query = viewer.client.post(
         f"/api/v1/projects/{project}/knowledge/lightrag/query",
@@ -175,24 +186,22 @@ def test_lightrag_endpoints_map_hits_and_enforce_acl(owner, lightrag_settings):
     assert query.json()["mode"] == "naive"
 
     # Adding/rebuilding an index spends the embedding allowance, so a viewer cannot.
-    assert viewer.client.post(
-        f"/api/v1/projects/{project}/knowledge/lightrag/index"
-    ).status_code == 403
-    indexed = owner.client.post(
-        f"/api/v1/projects/{project}/knowledge/lightrag/index"
+    assert (
+        viewer.client.post(f"/api/v1/projects/{project}/knowledge/lightrag/index").status_code
+        == 403
     )
+    indexed = owner.client.post(f"/api/v1/projects/{project}/knowledge/lightrag/index")
     assert indexed.status_code == 200, indexed.text
     assert indexed.json()["inserted"] == 0
 
 
-def test_disabled_lightrag_is_explicit_and_keeps_the_old_path(
-    owner, lightrag_settings, model_api
-):
+def test_disabled_lightrag_is_explicit_and_keeps_the_old_path(owner, lightrag_settings, model_api):
     project = owner.new_project()["id"]
     parse(owner, project)
     block, _paper_id = fact_block(project)
-    settings = get_settings()
-    settings.lightrag_enabled = False
+    # Every change goes through the fixture's monkeypatch: a direct assignment would outlive
+    # this test and change later tests in the same process (the full suite runs in one).
+    lightrag_settings.set(lightrag_enabled=False)
 
     status = owner.client.get(f"/api/v1/projects/{project}/knowledge/lightrag/status")
     assert status.status_code == 200
@@ -206,10 +215,12 @@ def test_disabled_lightrag_is_explicit_and_keeps_the_old_path(
     assert refused.json()["error"]["code"] == "lightrag_disabled"
 
     # With LightRAG off and an empty index, ask falls back to the existing pgvector path.
-    settings.lightrag_enabled = True
-    settings.lightrag_working_dir = str(settings.lightrag_working_dir) + "-empty"
-    settings.private_embedding_model_dir = "test-model"
-    settings.model_context_chars = 95
+    lightrag_settings.set(
+        lightrag_enabled=True,
+        lightrag_working_dir=str(get_settings().lightrag_working_dir) + "-empty",
+        private_embedding_model_dir="test-model",
+        model_context_chars=95,
+    )
 
     def old_retrieve(db, project_id, versions, model_dir, question, limit):
         fresh = db.get(PaperBlock, block.id)

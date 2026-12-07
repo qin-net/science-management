@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { NoteBody, NoteBodyEditor } from "@/components/NoteBody";
 import { ErrorNotice, formatTime, Loading } from "@/components/ui";
@@ -242,11 +242,26 @@ export function Notes({
   /** Changes when something outside (a deleted paper) may have removed notes. */
   refresh?: number;
 }) {
-  const query = paperId ? `?paper_id=${paperId}&limit=200` : "?limit=200";
+  const PAGE = 200;
+  const [offset, setOffset] = useState(0);
+  const [items, setItems] = useState<Note[]>([]);
+  const scope = paperId ? `paper_id=${paperId}&` : "";
   const notes = useResource(
-    () => api<NotesPage>(`/projects/${projectId}/notes${query}`),
-    `${projectId}:${paperId ?? "all"}:${refresh}`,
+    () => api<NotesPage>(`/projects/${projectId}/notes?${scope}limit=${PAGE}&offset=${offset}`),
+    `${projectId}:${paperId ?? "all"}:${refresh}:${offset}`,
   );
+  // The server caps one page at 200. Accumulate pages instead of silently hiding older notes.
+  useEffect(() => {
+    if (!notes.data) return;
+    setItems((previous) => {
+      if (offset === 0) return notes.data!.items;
+      const seen = new Set(previous.map((note) => note.id));
+      return [...previous, ...notes.data!.items.filter((note) => !seen.has(note.id))];
+    });
+  }, [notes.data, offset]);
+  useEffect(() => {
+    setOffset(0);
+  }, [projectId, paperId, refresh]);
   const [body, setBody] = useState("");
   const [bodyFormat, setBodyFormat] = useState<NoteBodyFormat>("plain");
   const [error, setError] = useState<ApiFailure | null>(null);
@@ -274,7 +289,9 @@ export function Notes({
       await sendJson(`/projects/${projectId}/notes`, "POST", payload);
       setBody("");
       setBodyFormat("plain");
-      await notes.reload();
+      // A new note belongs to page one; jump back there so it is visible immediately.
+      if (offset === 0) await notes.reload();
+      else setOffset(0);
       onNotesChanged?.();
       if (anchored === "selection") {
         onAnnotated?.();
@@ -333,13 +350,13 @@ export function Notes({
       {error && <ErrorNotice error={error} />}
       {notes.loading && <Loading />}
       {notes.error && <ErrorNotice error={notes.error} onRetry={notes.reload} />}
-      {notes.data?.items.length === 0 && (
+      {notes.data && items.length === 0 && (
         <div className="empty" data-testid="notes-empty">
           还没有笔记。
         </div>
       )}
       <ul className="list">
-        {notes.data?.items.map((note) => (
+        {items.map((note) => (
           <NoteItem
             key={note.id}
             note={note}
@@ -348,12 +365,28 @@ export function Notes({
             currentVersionNo={currentVersionNo}
             onJump={onJump}
             onChanged={async () => {
-              await notes.reload();
+              if (offset === 0) await notes.reload();
+              else setOffset(0);
               onNotesChanged?.();
             }}
           />
         ))}
       </ul>
+      {notes.data && notes.data.total > items.length && (
+        <div className="row small" data-testid="notes-truncated">
+          <span className="muted">
+            已显示 {items.length} / {notes.data.total} 条。
+          </span>
+          <button
+            type="button"
+            data-testid="notes-load-more"
+            disabled={notes.loading}
+            onClick={() => setOffset(items.length)}
+          >
+            {notes.loading ? "加载中…" : "加载更多"}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

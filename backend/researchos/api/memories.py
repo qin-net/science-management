@@ -1,5 +1,6 @@
 """A researcher's own directions and preferences, private to them (specs/017)."""
 
+import re
 import uuid
 from datetime import timedelta
 from typing import Literal
@@ -33,6 +34,36 @@ MAX_INFERRED = 5
 PROJECTS_SENT = 30
 
 KIND_ORDER = {"direction": 0, "preference": 1}
+
+# Prompt-side bounds (BRAIN-06/07). A formatter never raises when there is nothing to render.
+MEMORY_BLOCK_CHARS = 2000
+TRUNCATED_MARK = "（已截断）"
+ORIGIN_LABELS = {"stated": "我说的", "inferred": "AI 推断"}
+_WORD = re.compile(r"[0-9a-zA-Z一-鿿]+")
+
+
+def bounded_prompt_lines(lines: list[str], cap: int) -> tuple[list[str], bool]:
+    """Keep whole lines in order until ``cap`` characters would be exceeded.
+
+    Returns ``(kept, truncated)``. A line is never split: callers that want a marker can
+    append it themselves, so the formatter stays deterministic and line-oriented.
+    """
+    kept: list[str] = []
+    used = 0
+    for line in lines:
+        cost = len(line) + (1 if kept else 0)
+        if used + cost > cap:
+            return kept, True
+        kept.append(line)
+        used += cost
+    return kept, False
+
+
+def _overlap(request: str, text: str) -> int:
+    """How many request words appear in a memory, a cheap relevance signal for ordering."""
+    needle = text.casefold()
+    words = {word for word in _WORD.findall(request.casefold()) if len(word) >= 2}
+    return sum(1 for word in words if word in needle)
 
 SYSTEM_PROMPT = (
     "You help a researcher keep a short memory of their research directions and preferences. "
@@ -128,6 +159,40 @@ def memory_prompt(db: Session, user: User) -> str:
         f'<entry kind="{r.kind}" origin="{r.origin}">{model.xml_text(r.text)}</entry>' for r in rows
     )
     return f"<user_memory>\n{lines}\n</user_memory>"
+
+
+def user_memory_block(
+    db: Session, user: User, request: str = "", *, cap: int = MEMORY_BLOCK_CHARS
+) -> tuple[str, list[str]]:
+    """A bounded ``<user_memories>`` block for Q&A, summaries and copilot (BRAIN-06).
+
+    Only the asking user's rows are read. Direction/keyword overlap with the request is
+    preferred, then the stored order (directions, then preferences) and recency. Returns the
+    block and the ids that actually fit, so callers can log them. Empty means "send nothing".
+    """
+    rows = _mine(db, user)
+    if not rows:
+        return "", []
+    ranked = sorted(
+        rows,
+        key=lambda r: (
+            -_overlap(request, r.text),
+            KIND_ORDER.get(r.kind, 9),
+            -r.created_at.timestamp(),
+            str(r.id),
+        ),
+    )
+    lines = [
+        f"[memory:{r.id}] {ORIGIN_LABELS[r.origin]}: {model.xml_text(r.text)}" for r in ranked
+    ]
+    kept, truncated = bounded_prompt_lines(lines, cap)
+    used = [str(r.id) for r in ranked[: len(kept)]]
+    if truncated:
+        kept = [*kept, TRUNCATED_MARK]
+    if not kept:
+        return "", used
+    body = "\n".join(kept)
+    return f"<user_memories>\n{body}\n</user_memories>", used
 
 
 @router.get("", response_model=MemoriesPage)

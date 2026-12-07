@@ -10,11 +10,13 @@ import tempfile
 import uuid
 from datetime import UTC
 from pathlib import Path
+from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 from starlette.requests import ClientDisconnect
 
 from researchos import events, media, meeting_recording, model
@@ -77,6 +79,7 @@ router = APIRouter(
 PRIVATE = "private, no-store"
 SESSION_LIST_LIMIT = 20
 TRANSCRIPT_READ_LIMIT = 500
+TRANSCRIPT_READ_MAX = 2000
 MINUTES_READ_LIMIT = 50
 ADVISOR_READ_LIMIT = 50
 MAX_ADVISOR_CITATIONS = 10
@@ -89,6 +92,44 @@ ALLOWED_AUDIO_TYPES = {
     "audio/mpeg",
     "audio/aac",
 }
+
+
+class TranscriptPageOut(TranscriptOut):
+    """Transcript plus additive offset/cursor paging metadata.
+
+    ``items`` stays the same shape as before, so existing clients keep working; the new
+    fields let callers walk every segment instead of silently stopping at the first page.
+    """
+
+    offset: int = 0
+    limit: int = TRANSCRIPT_READ_LIMIT
+    has_more: bool = False
+    next_offset: int | None = None
+    next_cursor: str | None = None
+
+
+class TranscriptSummarySegmentOut(BaseModel):
+    """Lightweight projection for minute/advisor indexes: location, not the text body."""
+
+    id: uuid.UUID
+    sequence: int
+    start_ms: int
+    end_ms: int
+    speaker_id: str | None
+    speaker_name: str | None
+    source: str
+
+
+class TranscriptSummaryOut(BaseModel):
+    items: list[TranscriptSummarySegmentOut]
+    speakers: list[TranscriptSpeakerOut]
+    total: int
+    offset: int
+    limit: int
+    has_more: bool
+    next_offset: int | None = None
+    next_cursor: str | None = None
+    view: str = "summary"
 
 
 def _event(db: Session, kind: str, project: Project, meeting: Meeting, user: User, payload=None):
@@ -565,20 +606,72 @@ def _speaker_names(db: Session, meeting_id: uuid.UUID) -> dict[str, str]:
     )
 
 
-def _transcript(db: Session, meeting: Meeting, limit: int) -> TranscriptOut:
+def _transcript(
+    db: Session,
+    meeting: Meeting,
+    limit: int,
+    offset: int = 0,
+    cursor: int | None = None,
+    *,
+    view: str = "full",
+) -> TranscriptPageOut | TranscriptSummaryOut:
+    """One stable page of a meeting transcript.
+
+    ``total`` always covers the whole meeting. Pages are ordered by ``(sequence, id)`` so a
+    client can walk them without duplicates or gaps; ``has_more``/``next_offset`` expose the
+    remainder instead of silently truncating at ``limit``. ``cursor`` is the last sequence of
+    the previous page and is an alternative to ``offset``. ``view="summary"`` omits segment
+    text for minute/advisor index reads that only need segment locations.
+    """
+
     total = db.scalar(
         select(func.count())
         .select_from(MeetingTranscriptSegment)
         .where(MeetingTranscriptSegment.meeting_id == meeting.id)
     ) or 0
-    rows = list(
-        db.scalars(
-            select(MeetingTranscriptSegment)
-            .where(MeetingTranscriptSegment.meeting_id == meeting.id)
-            .order_by(MeetingTranscriptSegment.sequence)
+    filters = [MeetingTranscriptSegment.meeting_id == meeting.id]
+    page_offset = offset
+    if cursor is not None:
+        filters.append(MeetingTranscriptSegment.sequence > cursor)
+        # Do not combine offset with a cursor: the cursor already determines the start.
+        page_offset = 0
+        # Report the effective offset so offset- and cursor-based clients agree on has_more.
+        offset = db.scalar(
+            select(func.count())
+            .select_from(MeetingTranscriptSegment)
+            .where(
+                MeetingTranscriptSegment.meeting_id == meeting.id,
+                MeetingTranscriptSegment.sequence <= cursor,
+            )
+        ) or 0
+
+    order = (MeetingTranscriptSegment.sequence, MeetingTranscriptSegment.id)
+    if view == "summary":
+        rows = db.execute(
+            select(
+                MeetingTranscriptSegment.id,
+                MeetingTranscriptSegment.sequence,
+                MeetingTranscriptSegment.start_ms,
+                MeetingTranscriptSegment.end_ms,
+                MeetingTranscriptSegment.speaker_id,
+                MeetingTranscriptSegment.source,
+            )
+            .where(*filters)
+            .order_by(*order)
+            .offset(page_offset)
             .limit(limit)
+        ).all()
+    else:
+        rows = list(
+            db.scalars(
+                select(MeetingTranscriptSegment)
+                .where(*filters)
+                .order_by(*order)
+                .offset(page_offset)
+                .limit(limit)
+            )
         )
-    )
+
     labels = _speaker_names(db, meeting.id)
     counts = dict(
         db.execute(
@@ -592,7 +685,8 @@ def _transcript(db: Session, meeting: Meeting, limit: int) -> TranscriptOut:
         ).all()
     )
     # Rows without a speaker (ASR without diarization) are listed as items with
-    # speaker_id=null; they are not turned into a synthetic speaker.
+    # speaker_id=null; they are not turned into a synthetic speaker. Counts always cover the
+    # whole meeting so paging never changes them.
     speakers = [
         TranscriptSpeakerOut(
             speaker_id=speaker_id,
@@ -602,7 +696,34 @@ def _transcript(db: Session, meeting: Meeting, limit: int) -> TranscriptOut:
         for speaker_id, count in counts.items()
         if speaker_id is not None
     ]
-    return TranscriptOut(
+    has_more = offset + len(rows) < total
+    next_offset = offset + len(rows) if has_more else None
+    next_cursor = str(rows[-1].sequence) if has_more and rows else None
+
+    if view == "summary":
+        return TranscriptSummaryOut(
+            items=[
+                TranscriptSummarySegmentOut(
+                    id=row.id,
+                    sequence=row.sequence,
+                    start_ms=row.start_ms,
+                    end_ms=row.end_ms,
+                    speaker_id=row.speaker_id,
+                    speaker_name=labels.get(row.speaker_id) if row.speaker_id else None,
+                    source=row.source,
+                )
+                for row in rows
+            ],
+            speakers=speakers,
+            total=total,
+            offset=offset,
+            limit=limit,
+            has_more=has_more,
+            next_offset=next_offset,
+            next_cursor=next_cursor,
+        )
+
+    return TranscriptPageOut(
         items=[
             TranscriptSegmentOut(
                 id=row.id,
@@ -619,6 +740,11 @@ def _transcript(db: Session, meeting: Meeting, limit: int) -> TranscriptOut:
         ],
         speakers=speakers,
         total=total,
+        offset=offset,
+        limit=limit,
+        has_more=has_more,
+        next_offset=next_offset,
+        next_cursor=next_cursor,
     )
 
 
@@ -674,22 +800,31 @@ def append_transcript(
         )
     db.commit()
     response.headers["Cache-Control"] = PRIVATE
-    return _transcript(db, meeting, TRANSCRIPT_READ_LIMIT)
+    return cast(TranscriptOut, _transcript(db, meeting, TRANSCRIPT_READ_LIMIT))
 
 
-@router.get("/transcript", response_model=TranscriptOut)
+@router.get("/transcript", response_model=TranscriptPageOut | TranscriptSummaryOut)
 def get_transcript(
     project_id: uuid.UUID,
     meeting_id: uuid.UUID,
     response: Response,
-    limit: int = Query(default=TRANSCRIPT_READ_LIMIT, ge=1, le=2000),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=TRANSCRIPT_READ_LIMIT, ge=1, le=TRANSCRIPT_READ_MAX),
+    cursor: int | None = Query(default=None, ge=0),
+    view: str = Query(default="full", pattern=r"^(full|summary)$"),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-) -> TranscriptOut:
+) -> TranscriptPageOut | TranscriptSummaryOut:
     require_project(db, user, project_id, "viewer")
     meeting = _meeting(db, project_id, meeting_id)
+    if cursor is not None and offset:
+        raise ApiError(
+            422,
+            "ambiguous_paging",
+            "provide either offset or cursor, not both",
+        )
     response.headers["Cache-Control"] = PRIVATE
-    return _transcript(db, meeting, limit)
+    return _transcript(db, meeting, limit, offset, cursor, view=view)
 
 
 @router.put("/speakers/{speaker_id}", response_model=SpeakerLabelOut)
@@ -777,8 +912,17 @@ def _minutes_items(
         segment: MeetingTranscriptSegment | None = None
         at_ms: int
         if item.segment_id is not None:
+            # Minute items only need the segment location, so load no text or audit columns.
             segment = db.scalar(
-                select(MeetingTranscriptSegment).where(
+                select(MeetingTranscriptSegment)
+                .options(
+                    load_only(
+                        MeetingTranscriptSegment.id,
+                        MeetingTranscriptSegment.start_ms,
+                        MeetingTranscriptSegment.end_ms,
+                    )
+                )
+                .where(
                     MeetingTranscriptSegment.id == item.segment_id,
                     MeetingTranscriptSegment.meeting_id == meeting.id,
                 )
@@ -804,12 +948,19 @@ def _minutes_items(
             at_ms = raw_at_ms
             segment = db.scalar(
                 select(MeetingTranscriptSegment)
+                .options(
+                    load_only(
+                        MeetingTranscriptSegment.id,
+                        MeetingTranscriptSegment.start_ms,
+                        MeetingTranscriptSegment.end_ms,
+                    )
+                )
                 .where(
                     MeetingTranscriptSegment.meeting_id == meeting.id,
                     MeetingTranscriptSegment.start_ms <= at_ms,
                     MeetingTranscriptSegment.end_ms >= at_ms,
                 )
-                .order_by(MeetingTranscriptSegment.sequence)
+                .order_by(MeetingTranscriptSegment.sequence, MeetingTranscriptSegment.id)
                 .limit(1)
             )
             if segment is None:
@@ -1151,11 +1302,22 @@ def ask_advisor(
     if count >= MAX_ADVISOR_TURNS:
         raise ApiError(409, "advisor_turn_limit", "this meeting has reached its question limit")
 
+    # The advisor only reads text, timing and speaker; skip unrelated audit columns.
     segments = list(
         db.scalars(
             select(MeetingTranscriptSegment)
+            .options(
+                load_only(
+                    MeetingTranscriptSegment.id,
+                    MeetingTranscriptSegment.sequence,
+                    MeetingTranscriptSegment.start_ms,
+                    MeetingTranscriptSegment.end_ms,
+                    MeetingTranscriptSegment.text,
+                    MeetingTranscriptSegment.speaker_id,
+                )
+            )
             .where(MeetingTranscriptSegment.meeting_id == meeting.id)
-            .order_by(MeetingTranscriptSegment.sequence)
+            .order_by(MeetingTranscriptSegment.sequence, MeetingTranscriptSegment.id)
         )
     )
     if not segments:
@@ -1395,7 +1557,7 @@ def transcribe_session(
         language=result.language,
         diarized=bool(result.diarized),
         persisted=persisted,
-        transcript=_transcript(db, meeting, TRANSCRIPT_READ_LIMIT),
+        transcript=cast(TranscriptOut, _transcript(db, meeting, TRANSCRIPT_READ_LIMIT)),
     )
 
 

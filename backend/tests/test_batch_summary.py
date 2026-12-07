@@ -4,6 +4,9 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+from sqlalchemy import text
+
+from researchos.db import get_engine
 from researchos.worker import Worker
 from tests.conftest import Account, add_member
 from tests.fake_model import ModelReply, answer, message_reply
@@ -168,4 +171,37 @@ def test_batch_returns_no_prior_results_if_access_is_revoked_midway(owner, model
         response = pending.result(timeout=10)
     assert response.status_code == 404, response.text
     assert "items" not in response.json() and "Cached contribution" not in response.text
+    assert len(model_api.calls) == 2
+
+
+def test_batch_is_isolated_per_paper_when_a_quote_is_fabricated(owner, model_api):
+    project = owner.new_project()["id"]
+    bad, _ = parsed_paper(owner, project, "paper with a bad quote", title="Bad")
+    good, good_blocks = parsed_paper(owner, project, "paper with a good quote", title="Good")
+    good_quote = good_blocks[0]["text"].strip()[:12].rstrip()
+    reply_with(
+        model_api, [{"text": "Bad contribution.", "block_numbers": [1], "quote": "fabricated"}]
+    )
+    reply_with(
+        model_api,
+        [{"text": "Good contribution.", "block_numbers": [1], "quote": good_quote}],
+    )
+
+    response = batch(owner, project, [bad, good])
+    assert response.status_code == 200, response.text
+    bad_item, good_item = response.json()["items"]
+    assert bad_item["status"] == good_item["status"] == "completed"
+    assert bad_item["answer"]["dropped_quotes"] == 1
+    assert bad_item["answer"]["segments"][0]["quote"] is None
+    assert good_item["answer"]["dropped_quotes"] == 0
+    assert good_item["answer"]["segments"][0]["quote"] == good_quote
+
+    with get_engine().begin() as db:
+        payloads = list(db.scalars(text("SELECT answer::text FROM paper_summary_cache")))
+    assert len(payloads) == 1
+    assert "Good contribution." in payloads[0] and "fabricated" not in payloads[0]
+    assert "Bad contribution." not in payloads[0]
+
+    # The verified paper is reused from cache; the rejected one is not.
+    assert summarize(owner, project, good).headers["X-Summary-Cache"] == "hit"
     assert len(model_api.calls) == 2

@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from researchos import citations, events
-from researchos.api.papers import _load_paper, _paper_out
+from researchos.api.papers import _load_paper, _paper_detail
 from researchos.config import get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError
@@ -218,7 +218,7 @@ def import_paper(
         db.rollback()
         existing = service.existing_paper(db, project_id, paper.doi, paper.arxiv_id)
         raise _duplicate(existing) from exc
-    return _paper_out(db, paper)
+    return _paper_detail(db, paper)
 
 
 def _duplicate(paper_id: uuid.UUID | None) -> ApiError:

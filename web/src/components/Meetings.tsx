@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { MeetingRecordingPanel } from "@/components/MeetingRecordingPanel";
 import { MeetingPptImport } from "@/components/MeetingPptImport";
@@ -320,11 +320,25 @@ function MeetingRow({
 }
 
 export function Meetings({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
+  const PAGE = 100;
+  const [offset, setOffset] = useState(0);
+  const [loaded, setLoaded] = useState<Meeting[]>([]);
   // canWrite is part of the key: archiving the project on this page changes every row's editable flag.
   const page = useResource(
-    () => api<MeetingsPage>(`/projects/${projectId}/meetings`),
-    `${projectId}:${canWrite}`,
+    () => api<MeetingsPage>(`/projects/${projectId}/meetings?limit=${PAGE}&offset=${offset}`),
+    `${projectId}:${canWrite}:${offset}`,
   );
+  useEffect(() => {
+    if (!page.data) return;
+    setLoaded((previous) => {
+      if (offset === 0) return page.data!.items;
+      const seen = new Set(previous.map((meeting) => meeting.id));
+      return [...previous, ...page.data!.items.filter((meeting) => !seen.has(meeting.id))];
+    });
+  }, [page.data, offset]);
+  useEffect(() => {
+    setOffset(0);
+  }, [projectId]);
   const [draft, setDraft] = useState<Fields>(EMPTY);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
@@ -336,7 +350,8 @@ export function Meetings({ projectId, canWrite }: { projectId: string; canWrite:
     try {
       await sendJson(`/projects/${projectId}/meetings`, "POST", body(draft));
       setDraft(EMPTY);
-      await page.reload();
+      if (offset === 0) await page.reload();
+      else setOffset(0);
     } catch (failure) {
       setError(failure as ApiFailure);
     } finally {
@@ -345,7 +360,7 @@ export function Meetings({ projectId, canWrite }: { projectId: string; canWrite:
   }
 
   // Upcoming first, soonest on top; finished ones after, newest on top.
-  const items = page.data?.items ?? [];
+  const items = loaded;
   const starts = (meeting: Meeting) => Date.parse(meeting.occurrences[0]?.starts_at ?? meeting.starts_at);
   const upcoming = items.filter((meeting) => !meeting.past && !meeting.cancelled_at).sort((a, b) => starts(a) - starts(b));
   const finished = items.filter((meeting) => meeting.past || meeting.cancelled_at).sort((a, b) => starts(b) - starts(a));
@@ -389,9 +404,32 @@ export function Meetings({ projectId, canWrite }: { projectId: string; canWrite:
       {page.data && items.length > 0 && (
         <ul className="list">
           {[...upcoming, ...finished].map((meeting) => (
-            <MeetingRow key={meeting.id} meeting={meeting} projectId={projectId} onChanged={page.reload} />
+            <MeetingRow
+              key={meeting.id}
+              meeting={meeting}
+              projectId={projectId}
+              onChanged={async () => {
+                if (offset === 0) await page.reload();
+                else setOffset(0);
+              }}
+            />
           ))}
         </ul>
+      )}
+      {page.data && page.data.total > items.length && (
+        <div className="row small" data-testid="meetings-truncated">
+          <span className="muted">
+            已显示 {items.length} / {page.data.total} 场组会。
+          </span>
+          <button
+            type="button"
+            data-testid="meetings-load-more"
+            disabled={page.loading}
+            onClick={() => setOffset(items.length)}
+          >
+            {page.loading ? "加载中…" : "加载更多"}
+          </button>
+        </div>
       )}
     </section>
     <MeetingPptImport projectId={projectId} canWrite={canWrite} meetings={items} />

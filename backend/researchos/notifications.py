@@ -56,10 +56,19 @@ class NotificationError(ValueError):
     """A caller built an event that cannot be stored safely."""
 
 
+def has_control_char(value: str) -> bool:
+    """True for C0 controls and DEL, the characters N10 rejects everywhere.
+
+    Newlines and tabs are control characters too: notification text is one line by contract,
+    and keeping the rule uniform avoids a second, weaker check for the dedupe key.
+    """
+    return any(ord(char) < 0x20 or ord(char) == 0x7F for char in value)
+
+
 def clean_text(value: str, limit: int, *, required: bool = False) -> str:
-    """Reject NUL and cap length so no unbounded or binary text reaches the outbox."""
+    """Reject control characters and cap length so no binary text reaches the outbox."""
     value = value.strip()
-    if "\x00" in value or "\r" in value:
+    if has_control_char(value):
         raise NotificationError("notification text contains a forbidden control character")
     if required and not value:
         raise NotificationError("notification title is empty")
@@ -68,8 +77,20 @@ def clean_text(value: str, limit: int, *, required: bool = False) -> str:
     return value
 
 
+def flatten(value: str) -> str:
+    """One line without control characters.
+
+    Producers interpolate user text (task and meeting titles) into notification copy; that
+    text must not make ``notify`` raise or reach the outbox with embedded controls (N10).
+    """
+    cleaned = "".join(
+        " " if ord(char) < 0x20 or ord(char) == 0x7F else char for char in value
+    )
+    return " ".join(cleaned.split())
+
+
 def clip(value: str, limit: int) -> str:
-    value = value.strip()
+    value = flatten(value)
     return value if len(value) <= limit else value[: limit - 1] + "…"
 
 
@@ -329,7 +350,7 @@ def notify(
     if object_version < 0:
         raise NotificationError("object_version cannot be negative")
     key = dedupe_key.strip()
-    if not key or "\x00" in key or len(key) > MAX_KEY:
+    if not key or has_control_char(key) or len(key) > MAX_KEY:
         raise NotificationError(f"dedupe_key must be 1..{MAX_KEY} characters")
     title = clean_text(title, MAX_TITLE, required=True)
     body = clean_text(body, MAX_BODY)

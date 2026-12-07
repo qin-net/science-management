@@ -119,7 +119,7 @@ RESULT_SCHEMA = {
         "block_number": {"type": "integer"},
         "quote": {"type": "string"},
     },
-    "required": ["value", "source", "block_number", "quote"],
+    "required": ["value", "block_number", "quote"],
     "additionalProperties": False,
 }
 

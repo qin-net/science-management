@@ -243,7 +243,9 @@ function Papers({
           </label>
         )}
       </div>
-      {papers.data && <ExportCitations projectId={project.id} paperCount={papers.data.total} />}
+      {papers.data && (
+        <ExportCitations projectId={project.id} papers={papers.data.items} />
+      )}
       {uploading && <p className="muted">正在上传 {uploading}…</p>}
       {results
         .filter((result) => result.error)

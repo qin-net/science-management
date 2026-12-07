@@ -241,6 +241,7 @@ class Settings(BaseSettings):
     agent_eval_trace_adapter: str = ""
     agent_eval_trace_url: str = ""
     agent_eval_trace_token: SecretStr = SecretStr("")
+    agent_eval_trace_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
     # Optional MLflow tracking (specs/mlflow-tracking.md). Disabled by default so core
     # evaluation and experiment APIs keep working without the extra; enable it and point at
@@ -281,6 +282,14 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_base_url: str = "https://api.anthropic.com"
     model_name: str = "claude-sonnet-5-5"
+    # Provider extension: native Anthropic enforces the JSON Schema here. Compatible relays
+    # sometimes accept the field but emit null placeholders, so operators can disable it and
+    # rely on the schema restated in the system prompt (see model.json_contract).
+    model_send_output_config: bool = True
+    # Every attempt is billable, so the default is one. Relays that intermittently return an
+    # unusable body can set 2; refusals and request rejections are never retried.
+    model_max_attempts: int = Field(default=1, ge=1, le=5)
+    model_retry_base_seconds: float = Field(default=0.5, ge=0, le=30)
     model_max_output_tokens: int = Field(default=4096, gt=0)
     model_timeout_seconds: float = Field(default=120.0, gt=0)
     model_context_chars: int = Field(default=120_000, gt=0)

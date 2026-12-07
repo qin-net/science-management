@@ -14,6 +14,8 @@
 
 以 `/projects/{project_id}/research-questions/{question_id}/manuscript` 为前缀：GET 返回当前稿件及分页版本号（10 条默认、最大 30）；PUT 带 `expected_version` 追加（首次 0）；GET `/versions/{number}` 读指定版本。GET `/compare?before=1&after=2` 返回大纲和草稿逐行差异；需两个不同版本，过长差异只显示前 500 行并明确提示。写入以问题行锁串行化，读请求禁止共享缓存。界面从研究问题进入写作，用户可从 PDF 页选块并指定引用键，也可查看版本及对比。
 
+章节结构不落库：每次读取用 `section_structure` 从该版本已保存的大纲和草稿确定性解析 ATX 标题（忽略围栏代码块），逐项返回 `source/level/title/line/offset`，不合并、不推断缺失章节。写作页在“草稿”之后展示“章节结构”，按层级缩进并标明来源与行号；没有标题时显式提示。
+
 ## 4. 验收方向
 
 从含真实 PDF 来源的方案新建稿件、保存两版、比较且读回历史；无效或跨项目引用拒绝，不把 DOI/书目信息存在当作原文支持；修改或删除原 PDF 后原稿件和引用快照不变，只显式更新可用状态；viewer 不可写。

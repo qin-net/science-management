@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { ErrorNotice, formatTime, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
@@ -19,6 +19,9 @@ type Fields = {
 const EMPTY: Fields = {
   venue: "", deadline: "", timezone: "", date_source: "", verified: "",
 };
+
+// One server page; older plans are reachable with "load more" rather than being hidden.
+const PAGE = 50;
 
 const ZONES = [
   "Asia/Shanghai", "Asia/Tokyo", "Europe/London", "Europe/Berlin", "America/New_York",
@@ -248,11 +251,27 @@ function SubmissionRow({
 }
 
 export function Submissions({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
+  const [offset, setOffset] = useState(0);
+  const [items, setItems] = useState<SubmissionDeadline[]>([]);
   // canWrite is part of the key: archiving on this page changes every row's editable flag.
   const page = useResource(
-    () => api<SubmissionDeadlinesPage>(`/projects/${projectId}/submissions`),
-    `${projectId}:${canWrite}`,
+    () =>
+      api<SubmissionDeadlinesPage>(
+        `/projects/${projectId}/submissions?limit=${PAGE}&offset=${offset}`,
+      ),
+    `${projectId}:${canWrite}:${offset}`,
   );
+  useEffect(() => {
+    if (!page.data) return;
+    setItems((previous) => {
+      if (offset === 0) return page.data!.items;
+      const seen = new Set(previous.map((item) => item.id));
+      return [...previous, ...page.data!.items.filter((item) => !seen.has(item.id))];
+    });
+  }, [page.data, offset]);
+  useEffect(() => {
+    setOffset(0);
+  }, [projectId]);
   const [draft, setDraft] = useState<Fields>(EMPTY);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
@@ -264,15 +283,15 @@ export function Submissions({ projectId, canWrite }: { projectId: string; canWri
     try {
       await sendJson(`/projects/${projectId}/submissions`, "POST", body(draft));
       setDraft(EMPTY);
-      await page.reload();
+      // A new plan may sort anywhere; go back to the first page so it is visible.
+      if (offset === 0) await page.reload();
+      else setOffset(0);
     } catch (failure) {
       setError(failure as ApiFailure);
     } finally {
       setBusy(false);
     }
   }
-
-  const items = page.data?.items ?? [];
 
   return (
     <section className="panel" id="project-submissions" data-testid="submissions-panel">
@@ -309,10 +328,30 @@ export function Submissions({ projectId, canWrite }: { projectId: string; canWri
               key={item.id}
               item={item}
               projectId={projectId}
-              onChanged={page.reload}
+              onChanged={async () => {
+                if (offset === 0) await page.reload();
+                else setOffset(0);
+              }}
             />
           ))}
         </ul>
+      )}
+      {page.data && items.length > 0 && (
+        <p className="muted small" data-testid="submissions-count">
+          已显示 {items.length} / {page.data.total} 条。
+        </p>
+      )}
+      {page.data && page.data.total > items.length && (
+        <div className="row small" data-testid="submissions-truncated">
+          <button
+            type="button"
+            data-testid="submissions-load-more"
+            disabled={page.loading}
+            onClick={() => setOffset(items.length)}
+          >
+            {page.loading ? "加载中…" : "加载更多"}
+          </button>
+        </div>
       )}
     </section>
   );

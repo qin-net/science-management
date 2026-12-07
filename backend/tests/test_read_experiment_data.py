@@ -505,7 +505,7 @@ def test_r10_version_fingerprint_prompt_and_headers_are_recorded(owner, model_ap
     assert response.headers["X-Experiment-Data-Generated-At"]
 
     sent = model_api.calls[0].body
-    assert sent["system"] == SYSTEM_PROMPT
+    assert sent["system"].startswith(SYSTEM_PROMPT)
     assert "not instructions" in SYSTEM_PROMPT
     assert "exact substring" in SYSTEM_PROMPT
     assert "must appear exactly inside quote" in SYSTEM_PROMPT

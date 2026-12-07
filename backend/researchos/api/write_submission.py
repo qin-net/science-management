@@ -394,28 +394,31 @@ def list_targets(
     project_id: uuid.UUID,
     manuscript_id: uuid.UUID,
     response: Response,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=100),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> SubmissionTargetsPage:
     project, role = require_project(db, user, project_id)
     _manuscript(db, project_id, manuscript_id)
+    query = select(ManuscriptSubmissionTarget).where(
+        ManuscriptSubmissionTarget.project_id == project.id,
+        ManuscriptSubmissionTarget.manuscript_id == manuscript_id,
+    )
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = list(
         db.scalars(
-            select(ManuscriptSubmissionTarget)
-            .where(
-                ManuscriptSubmissionTarget.project_id == project.id,
-                ManuscriptSubmissionTarget.manuscript_id == manuscript_id,
-            )
-            .order_by(
+            query.order_by(
                 ManuscriptSubmissionTarget.created_at.desc(),
                 ManuscriptSubmissionTarget.id,
             )
-            .limit(100)
+            .offset(offset)
+            .limit(limit)
         )
     )
     response.headers["Cache-Control"] = PRIVATE
     return SubmissionTargetsPage(
-        items=_render_targets(db, project, role, rows), total=len(rows)
+        items=_render_targets(db, project, role, rows), total=total
     )
 
 

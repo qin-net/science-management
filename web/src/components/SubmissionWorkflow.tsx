@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure, fetchFile, sendJson } from "@/lib/api";
@@ -844,7 +844,24 @@ export function SubmissionWorkflow({
   canWrite: boolean;
 }) {
   const base = targetsUrl(projectId, manuscriptId);
-  const targets = useResource(() => api<SubmissionTargetsPage>(base), base);
+  const PAGE = 100;
+  const [offset, setOffset] = useState(0);
+  const [targetItems, setTargetItems] = useState<SubmissionTarget[]>([]);
+  const targets = useResource(
+    () => api<SubmissionTargetsPage>(`${base}?limit=${PAGE}&offset=${offset}`),
+    `${base}:${offset}`,
+  );
+  useEffect(() => {
+    if (!targets.data) return;
+    setTargetItems((previous) => {
+      if (offset === 0) return targets.data!.items;
+      const seen = new Set(previous.map((item) => item.id));
+      return [...previous, ...targets.data!.items.filter((item) => !seen.has(item.id))];
+    });
+  }, [targets.data, offset]);
+  useEffect(() => {
+    setOffset(0);
+  }, [base]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -853,14 +870,14 @@ export function SubmissionWorkflow({
   const [busy, setBusy] = useState(false);
 
   const selected: SubmissionTarget | null =
-    targets.data?.items.find((item) => item.id === selectedId) ??
-    targets.data?.items[0] ??
-    null;
+    targetItems.find((item) => item.id === selectedId) ?? targetItems[0] ?? null;
   const targetId = selected?.id ?? "";
 
   async function changed() {
     setRefresh((value) => value + 1);
-    await targets.reload();
+    // A new or edited target may sort onto the first page.
+    if (offset === 0) await targets.reload();
+    else setOffset(0);
   }
 
   function editRequirements(target: SubmissionTarget) {
@@ -906,12 +923,12 @@ export function SubmissionWorkflow({
       <h4>投稿与审稿回复</h4>
       {targets.loading && <Loading label="加载投稿目标…" />}
       {targets.error && <ErrorNotice error={targets.error} onRetry={targets.reload} />}
-      {targets.data && targets.data.items.length === 0 && (
+      {targets.data && targetItems.length === 0 && (
         <p className="muted" data-testid="submission-target-empty">
           还没有投稿目标。要求由人工录入，系统不会抓取会议网站或猜测未知要求。
         </p>
       )}
-      {targets.data && targets.data.items.length > 0 && (
+      {targets.data && targetItems.length > 0 && (
         <div className="row">
           <label>
             打开投稿目标
@@ -922,7 +939,7 @@ export function SubmissionWorkflow({
                 setEditing(false);
               }}
             >
-              {targets.data.items.map((item) => (
+              {targetItems.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.venue}
                 </option>
@@ -1020,6 +1037,21 @@ export function SubmissionWorkflow({
             canWrite={canWrite}
             refreshKey={refresh}
           />
+        </div>
+      )}
+      {targets.data && targets.data.total > targetItems.length && (
+        <div className="row small" data-testid="submission-targets-truncated">
+          <span className="muted">
+            已显示 {targetItems.length} / {targets.data.total} 个投稿目标。
+          </span>
+          <button
+            type="button"
+            data-testid="submission-targets-load-more"
+            disabled={targets.loading}
+            onClick={() => setOffset(targetItems.length)}
+          >
+            {targets.loading ? "加载中…" : "加载更多"}
+          </button>
         </div>
       )}
       {error && <ErrorNotice error={error} />}

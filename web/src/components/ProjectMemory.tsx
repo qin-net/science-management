@@ -20,6 +20,10 @@ const KIND_LABELS: Record<ProjectMemoryKind, string> = {
 
 const KINDS = Object.keys(KIND_LABELS) as ProjectMemoryKind[];
 
+// The list endpoint accepts offset/limit; the server also caps limit at 500.
+const PAGE_SIZE = 100;
+const MAX_LIMIT = 500;
+
 type Fields = { kind: ProjectMemoryKind; title: string; body: string };
 
 const EMPTY: Fields = { kind: "fact", title: "", body: "" };
@@ -218,9 +222,12 @@ export function ProjectMemoryPanel({
   canWrite: boolean;
 }) {
   // canWrite is part of the key: archiving changes every row's editable flag.
+  // Load more grows the limit from the first page; the server keeps the sort order, so the
+  // previously visible rows stay first and mutations reload the same window.
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const page = useResource(
-    () => api<ProjectMemoriesPage>(`/projects/${projectId}/memories`),
-    `${projectId}:${canWrite}`,
+    () => api<ProjectMemoriesPage>(`/projects/${projectId}/memories?offset=0&limit=${limit}`),
+    `${projectId}:${canWrite}:${limit}`,
   );
   const [draft, setDraft] = useState<Fields>(EMPTY);
   const [error, setError] = useState<ApiFailure | null>(null);
@@ -286,6 +293,27 @@ export function ProjectMemoryPanel({
             />
           ))}
         </ul>
+      )}
+      {page.data && items.length < page.data.total && (
+        <div className="row" data-testid="project-memory-pagination">
+          <span className="muted small" data-testid="project-memory-count">
+            已显示 {items.length} / {page.data.total} 条
+          </span>
+          {limit < MAX_LIMIT ? (
+            <button
+              type="button"
+              data-testid="project-memory-load-more"
+              disabled={page.loading}
+              onClick={() => setLimit((value) => Math.min(MAX_LIMIT, value + PAGE_SIZE))}
+            >
+              加载更多
+            </button>
+          ) : (
+            <span className="muted small" data-testid="project-memory-truncated">
+              单次最多显示 {MAX_LIMIT} 条，其余记忆未显示。
+            </span>
+          )}
+        </div>
       )}
     </section>
   );

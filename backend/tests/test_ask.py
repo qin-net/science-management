@@ -10,6 +10,7 @@ import defusedxml.ElementTree as ET
 import pytest
 from sqlalchemy import text
 
+from researchos import model
 from researchos.db import get_engine
 from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
@@ -64,6 +65,32 @@ def sent_blocks(model_api, index: int = 0) -> list[Element]:
 
 def reply_with(model_api, segments: list[dict], answerable: bool = True, **kw) -> None:
     model_api.queue_reply(message_reply(text=answer(answerable, segments), **kw))
+
+
+def sent_prompt(model_api, index: int = 0) -> str:
+    return model_api.calls[index].body["messages"][0]["content"]
+
+
+def add_user_memory(account: Account, text: str, kind: str = "direction") -> dict:
+    response = account.client.post("/api/v1/memories", json={"kind": kind, "text": text})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def add_project_memory(
+    account: Account, project_id: str, title: str, *, kind: str = "fact", body: str = "body"
+) -> dict:
+    response = account.client.post(
+        f"/api/v1/projects/{project_id}/memories",
+        json={"kind": kind, "title": title, "body": body},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def memory_block_lines(content: str, tag: str) -> list[str]:
+    inner = content.split(f"<{tag}>", 1)[1].split(f"</{tag}>", 1)[0]
+    return inner.strip("\n").split("\n")
 
 
 def calls_in_db() -> list[dict]:
@@ -229,6 +256,48 @@ def test_q7_evidence_text_comes_from_the_database_not_from_the_model(owner: Acco
     assert first["paper_title"] == "Seq Paper" and first["page_no"] == blocks[0]["page_no"]
     assert data["usage"] == {"input_tokens": 321, "output_tokens": 45}
     assert "made up" not in str(segment["evidence"])
+
+
+def test_q7_a_fabricated_quote_is_dropped_and_counted_but_database_text_stays(
+    owner: Account, model_api
+):
+    project = owner.new_project()["id"]
+    _paper, blocks = parsed_paper(owner, project, "the actual source text")
+    reply_with(
+        model_api,
+        [
+            {
+                "text": "A claim with an invented quotation.",
+                "quote": "this sentence is not in any source block",
+                "block_numbers": [1, 1],
+            }
+        ],
+    )
+    data = ask(owner, project).json()
+    segment = data["segments"][0]
+    assert data["answerable"] is True
+    assert segment["quote"] is None  # the fabricated quote is never echoed
+    assert data["dropped_quotes"] == 1
+    assert data["dropped_duplicates"] == 1
+    assert data["dropped_citations"] == 0
+    assert segment["supported"] is True
+    # Evidence still comes from the database, not from the model's quote.
+    assert [item["text"] for item in segment["evidence"]] == [blocks[0]["text"]]
+
+
+def test_q7_a_verbatim_quote_is_returned_and_still_matches_the_database(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    _paper, blocks = parsed_paper(owner, project, "the actual source text")
+    quote = blocks[0]["text"].strip()
+    reply_with(
+        model_api,
+        [{"text": "A grounded claim.", "quote": quote, "block_numbers": [1]}],
+    )
+    data = ask(owner, project).json()
+    segment = data["segments"][0]
+    assert segment["quote"] == quote
+    assert data["dropped_quotes"] == 0
+    assert segment["evidence"][0]["text"] == blocks[0]["text"]
 
 
 def test_q8_numbers_the_model_was_never_given_are_dropped(owner: Account, model_api):
@@ -619,3 +688,105 @@ def test_u2_history_counts_against_context_budget(owner, model_api, settings):
     error = response.json()["error"]
     assert error["code"] == "context_too_large" and error["details"]["characters"] == 5
     assert model_api.calls == [] and calls_in_db() == []
+
+
+# --- BRAIN-06/07: saved memories become bounded, subordinate prompt context --------------------
+
+
+def test_brain06_ask_carries_user_and_project_memory_and_keeps_the_request_in_charge(
+    owner, model_api
+):
+    project = owner.new_project()["id"]
+    _paper, blocks = parsed_paper(owner, project, "alpha")
+    memory = add_user_memory(owner, "Lightweight vision models", "direction")
+    project_memory = add_project_memory(
+        owner, project, "Keep the model small", kind="constraint", body="phones only"
+    )
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+
+    assert ask(owner, project, "Which lightweight vision models are used?").status_code == 200
+    content = sent_prompt(model_api)
+    root = ET.fromstring(f"<root>{content}</root>")
+    user_block = root.find("user_memories")
+    project_block = root.find("project_memory")
+    assert user_block is not None and project_block is not None
+    user_text = "".join(user_block.itertext())
+    project_text = "".join(project_block.itertext())
+    assert f"[memory:{memory['id']}]" in user_text and "我说的" in user_text
+    assert "Lightweight vision models" in user_text
+    assert f"[project-memory:{project_memory['id']}] constraint" in project_text
+    assert "Keep the model small" in project_text and "phones only" in project_text
+    assert [e.tag for e in root] == ["documents", "user_memories", "project_memory", "question"]
+    assert root.findtext("question") == "Which lightweight vision models are used?"
+    # The system instruction makes the request and the paper win over the memories.
+    system = model_api.calls[0].body["system"]
+    for phrase in ("not evidence", "take precedence", "inside the current <documents>"):
+        assert phrase in system
+    assert blocks
+
+
+def test_brain06_ask_without_memories_is_unchanged(owner, model_api):
+    project = owner.new_project()["id"]
+    parsed_paper(owner, project, "alpha")
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+
+    assert ask(owner, project).status_code == 200
+    content = sent_prompt(model_api)
+    root = ET.fromstring(f"<root>{content}</root>")
+    assert [e.tag for e in root] == ["documents", "question"]
+    assert "<user_memories>" not in content and "<project_memory>" not in content
+    # The gateway appends a machine-readable contract, so compare the stable prefix instead.
+    system = model_api.calls[0].body["system"]
+    assert system.startswith(model.SYSTEM_PROMPT)
+    assert "saved context, not evidence" not in system
+
+
+def test_brain06_relevant_user_memory_is_ranked_first(owner, model_api):
+    project = owner.new_project()["id"]
+    parsed_paper(owner, project, "alpha")
+    relevant = add_user_memory(owner, "lightweight vision models")
+    for index in range(3):
+        add_user_memory(owner, f"unrelated topic {index}")
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+
+    assert ask(owner, project, "What lightweight vision models do we use?").status_code == 200
+    lines = memory_block_lines(sent_prompt(model_api), "user_memories")
+    assert lines[0].startswith(f"[memory:{relevant['id']}]")
+
+
+def test_brain06_long_user_memory_list_truncates_on_line_boundaries(owner, model_api):
+    project = owner.new_project()["id"]
+    parsed_paper(owner, project, "alpha")
+    added = [add_user_memory(owner, f"topic-{index:02d}-" + "x" * 240) for index in range(10)]
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+
+    assert ask(owner, project).status_code == 200
+    lines = memory_block_lines(sent_prompt(model_api), "user_memories")
+    assert lines[-1] == "（已截断）"
+    expected = {f"[memory:{item['id']}] 我说的: {item['text']}" for item in added}
+    kept = lines[:-1]
+    assert 0 < len(kept) < len(added)
+    assert set(kept) <= expected  # every kept line is whole, never cut mid-line
+    assert sum(len(line) for line in kept) + len(kept) - 1 <= 2000
+
+
+def test_brain06_user_memory_never_crosses_users(owner, model_api):
+    project = owner.new_project()["id"]
+    parsed_paper(owner, project, "alpha")
+    owner_memory = add_user_memory(owner, "owner-secret-direction")
+    member = add_member(owner, "member")
+    member_memory = add_user_memory(member, "member-secret-preference", "preference")
+
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+    assert ask(owner, project).status_code == 200
+    owner_prompt = sent_prompt(model_api, 0)
+    assert f"[memory:{owner_memory['id']}]" in owner_prompt
+    assert "owner-secret-direction" in owner_prompt
+    assert "member-secret-preference" not in owner_prompt
+
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+    assert ask(member, project).status_code == 200
+    member_prompt = sent_prompt(model_api, 1)
+    assert f"[memory:{member_memory['id']}]" in member_prompt
+    assert "member-secret-preference" in member_prompt
+    assert "owner-secret-direction" not in member_prompt

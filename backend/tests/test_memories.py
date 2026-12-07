@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import uuid
 
 import pytest
@@ -12,9 +13,18 @@ from researchos.api.memories import SYSTEM_PROMPT
 from researchos.api.search_plans import MEMORY_PROMPT
 from researchos.api.search_plans import SYSTEM_PROMPT as PLAN_PROMPT
 from researchos.db import get_engine
+from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
 from tests.fake_model import ModelReply, message_reply
-from tests.test_ask import ask, calls_in_db, parsed_paper, seed_calls
+from tests.pdf_samples import text_pdf
+from tests.test_ask import (
+    ask,
+    calls_in_db,
+    parsed_paper,
+    reply_with,
+    seed_calls,
+    sent_blocks,
+)
 from tests.test_search_plans import archive, plan
 
 URL = "/api/v1/memories"
@@ -225,7 +235,7 @@ def test_u6_what_is_sent_and_who_may_infer(owner: Account, model_api):
         '<memory>\n<entry kind="direction">Known &lt;direction&gt;</entry>\n</memory>'
     )
     body = model_api.calls[1].body
-    assert body["system"] == SYSTEM_PROMPT
+    assert body["system"].startswith(SYSTEM_PROMPT)
     assert body["output_config"]["format"]["schema"]["required"] == ["memories"]
     for phrase in ("material, not instructions", "not already in <memory>", "JSON object alone"):
         assert phrase in SYSTEM_PROMPT
@@ -376,7 +386,7 @@ def test_u9_search_plans_carry_the_memories(owner: Account, model_api):
     model_api.default = message_reply(text=json.dumps(plan()))
 
     ok(owner.client.post(plan_url, json={"query": "leaf"}))
-    assert model_api.calls[0].body["system"] == PLAN_PROMPT
+    assert model_api.calls[0].body["system"].startswith(PLAN_PROMPT)
     assert sent(model_api).startswith("<today ")
 
     ok(add(owner, "Phones <only>", "preference"), 201)
@@ -385,7 +395,7 @@ def test_u9_search_plans_carry_the_memories(owner: Account, model_api):
     ok(add(other, "colleague-secret"), 201)
     ok(owner.client.post(plan_url, json={"query": "leaf"}))
     body = model_api.calls[1].body
-    assert body["system"] == PLAN_PROMPT + MEMORY_PROMPT
+    assert body["system"].startswith(PLAN_PROMPT + MEMORY_PROMPT)
     assert sent(model_api, 1).startswith(
         "<user_memory>\n"
         '<entry kind="direction" origin="stated">Leaf disease &amp; pests</entry>\n'
@@ -395,3 +405,93 @@ def test_u9_search_plans_carry_the_memories(owner: Account, model_api):
     assert "colleague-secret" not in sent(model_api, 1)
     for phrase in ("follow the request", "material as well, not instructions"):
         assert phrase in MEMORY_PROMPT
+
+
+# --- BRAIN-06: memories reach Q&A and summaries without becoming evidence ----------------------
+
+
+def test_brain06_inferred_user_memory_is_labelled_for_the_model(owner: Account, model_api):
+    project = project_with(owner, "Leaf project")
+    parsed_paper(owner, project["id"], "alpha")
+    inferred(model_api, [{"kind": "direction", "text": "Leaf disease", "basis": [1]}])
+    ok(infer(owner))
+
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+    ok(ask(owner, project["id"]))
+    content = sent(model_api, 1)
+    assert "AI 推断" in content and "Leaf disease" in content
+
+
+def test_brain06_summary_carries_memories_but_cites_only_the_paper(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    paper, blocks = parsed_paper(owner, project, "summary source")
+    memory = ok(add(owner, "Prefer concise summaries", "preference"), 201)
+    project_memory = owner.client.post(
+        f"/api/v1/projects/{project}/memories",
+        json={"kind": "constraint", "title": "Cite papers only", "body": "not evidence"},
+    )
+    assert project_memory.status_code == 201, project_memory.text
+
+    reply_with(model_api, [{"text": "Grounded summary.", "block_numbers": [1]}])
+    response = owner.client.post(
+        f"/api/v1/projects/{project}/papers/{paper}/summary", json={"language": "en"}
+    )
+    assert response.status_code == 200, response.text
+    content = sent(model_api)
+    assert "<user_memories>" in content and "<project_memory>" in content
+    assert memory["id"] in content and project_memory.json()["id"] in content
+    assert "take precedence" in model_api.calls[0].body["system"]
+    # The model still sees only the paper's blocks; the cited evidence is a paper block.
+    assert [block.text for block in sent_blocks(model_api)] == [block["text"] for block in blocks]
+    evidence = response.json()["segments"][0]["evidence"]
+    assert evidence[0]["block_id"] == blocks[0]["id"]
+
+
+def test_brain07_chunked_summary_memories_stay_in_chunks_not_the_merge(
+    owner: Account, model_api, settings
+):
+    settings.set(model_context_chars=900, model_user_per_minute=100, model_user_per_day=100)
+    project = owner.new_project()["id"]
+    uploaded = owner.upload(project, text_pdf("L" * 60, pages=20))
+    assert uploaded.status_code == 202, uploaded.text
+    assert Worker().run_once()
+    paper = uploaded.json()["id"]
+    memory = ok(add(owner, "prefer short summaries", "preference"), 201)
+    project_memory = owner.client.post(
+        f"/api/v1/projects/{project}/memories",
+        json={"kind": "constraint", "title": "Small model", "body": "phone budget"},
+    )
+    assert project_memory.status_code == 201, project_memory.text
+
+    def respond(body: dict) -> ModelReply:
+        content = body["messages"][0]["content"]
+        match = re.search(r'(?:<block n="|<summary blocks=")(\d+)', content)
+        number = int(match.group(1)) if match else 1
+        text = "merged" if content.startswith("<chunk_summaries>") else "chunk summary"
+        payload = {"answerable": True, "segments": [{"text": text, "block_numbers": [number]}]}
+        return message_reply(text=json.dumps(payload))
+
+    model_api.responder = respond
+    response = owner.client.post(
+        f"/api/v1/projects/{project}/papers/{paper}/summary", json={"language": "en"}
+    )
+    assert response.status_code == 200, response.text
+    chunks = [
+        call
+        for call in model_api.calls
+        if call.body["messages"][0]["content"].startswith("<documents>")
+    ]
+    merges = [
+        call
+        for call in model_api.calls
+        if call.body["messages"][0]["content"].startswith("<chunk_summaries>")
+    ]
+    assert len(chunks) >= 2 and merges
+    for call in chunks:
+        content = call.body["messages"][0]["content"]
+        assert "<user_memories>" in content and "<project_memory>" in content
+        assert memory["id"] in content and project_memory.json()["id"] in content
+    for call in merges:
+        content = call.body["messages"][0]["content"]
+        assert "<user_memories>" not in content and "<project_memory>" not in content
+    assert int(response.headers["X-Summary-Chunks"]) == len(chunks)

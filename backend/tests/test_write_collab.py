@@ -447,3 +447,36 @@ def test_c9_websocket_exchange_bounds_and_room_isolation(owner: Account):
                 "type": "error",
                 "code": "update_too_large",
             }
+
+
+def test_thread_listing_pages_with_a_true_total(owner: Account):
+    project, item, _ = manuscript(owner)
+    for index in range(3):
+        assert add_thread(owner, project, item, "方法部分", body=f"note {index}").status_code == 201
+
+    everything = ok(
+        owner.client.get(
+            thread_url(project, item["manuscript_id"]),
+            params={"version_no": item["version_no"], "limit": 100},
+        )
+    )
+    assert everything["total"] == 3
+    expected = {thread["id"] for thread in everything["items"]}
+
+    seen: set[str] = set()
+    for offset in range(3):
+        page = ok(
+            owner.client.get(
+                thread_url(project, item["manuscript_id"]),
+                params={"version_no": item["version_no"], "limit": 1, "offset": offset},
+            )
+        )
+        # The total describes the whole version, not just the one-row page.
+        assert page["total"] == 3 and len(page["items"]) == 1
+        seen.add(page["items"][0]["id"])
+    assert seen == expected
+
+    invalid = owner.client.get(
+        thread_url(project, item["manuscript_id"]), params={"offset": -1}
+    )
+    assert invalid.status_code == 422

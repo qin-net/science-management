@@ -49,6 +49,47 @@ router = APIRouter(prefix="/workspaces", tags=["overview"])
 
 LIST_LIMIT = 20
 ACTIVITY_DAYS = 14
+# The home page is a summary: cap project cards and the papers tokenized per project instead of
+# scaling with workspace size. Both caps are explicit in the response.
+PROJECT_CARD_LIMIT = 50
+TOPIC_PAPERS_PER_PROJECT = 100
+
+
+class OverviewProjectCard(OverviewProject):
+    """A project card plus the exact window its reading topics were computed over."""
+
+    papers_scanned: int
+    papers_truncated: bool
+
+
+class OverviewResponse(Overview):
+    """Additive home-page envelope. ``truncated`` refers to the capped project cards."""
+
+    # Narrower element type than the base schema; every card still has all base fields.
+    projects: list[OverviewProjectCard]  # type: ignore[assignment]
+    truncated: bool
+
+
+def _utc(value: datetime) -> datetime:
+    """Serialize every instant as UTC.
+
+    Rows normally come back timezone-aware from PostgreSQL, but treating a naive value as UTC
+    (instead of letting ``astimezone`` apply the machine's local zone) keeps the home page
+    contract stable across drivers and deployments.
+    """
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _project_name(
+    db: Session, names: dict[uuid.UUID, str], project_id: uuid.UUID
+) -> str:
+    """Resolve a project name that may fall outside the capped card rows."""
+    name = names.get(project_id)
+    if name is None:
+        name = db.scalar(select(Project.name).where(Project.id == project_id))
+    return name or ""
+
+
 # Event type prefix -> the column it is counted under.
 ACTIVITY_KINDS = {
     "paper": "papers",
@@ -59,26 +100,47 @@ ACTIVITY_KINDS = {
 }
 
 
-@router.get("/{workspace_id}/overview", response_model=Overview)
+@router.get("/{workspace_id}/overview", response_model=OverviewResponse)
 def overview(
     workspace_id: uuid.UUID,
     response: Response,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-) -> Overview:
+) -> OverviewResponse:
     require_workspace(db, user, workspace_id)
     response.headers["Cache-Control"] = "private, no-store"
     task_progress_at = datetime.now(UTC)
     today = task_progress_at.date()
-    projects = list(
+    # Totals describe the whole workspace even when only the newest cards are returned. The
+    # active ids stay complete because task, milestone and meeting scoping must remain exact.
+    status_counts: dict[str, int] = dict(
+        db.execute(
+            select(Project.status, func.count())
+            .where(Project.workspace_id == workspace_id)
+            .group_by(Project.status)
+        ).all()
+    )
+    project_total = sum(status_counts.values())
+    active_count = status_counts.get("active", 0)
+    active = set(
+        db.scalars(
+            select(Project.id).where(
+                Project.workspace_id == workspace_id, Project.status == "active"
+            )
+        )
+    )
+    card_rows = list(
         db.scalars(
             select(Project)
             .where(Project.workspace_id == workspace_id)
-            .order_by(Project.created_at.desc())
+            # ``id`` breaks created_at ties deterministically, so the cap keeps a stable set.
+            .order_by(Project.created_at.desc(), Project.id)
+            .limit(PROJECT_CARD_LIMIT + 1)
         )
     )
+    projects_truncated = len(card_rows) > PROJECT_CARD_LIMIT
+    projects = card_rows[:PROJECT_CARD_LIMIT]
     names = {p.id: p.name for p in projects}
-    active = {p.id for p in projects if p.status == "active"}
 
     # One grouped query per kind of count, not one query per project.
     papers: dict[uuid.UUID, int] = dict(
@@ -107,11 +169,39 @@ def overview(
     )
     reading_coverage = reading.coverage_by_project(db, workspace_id, user.id)
     read_versions = reading.read_versions(db, workspace_id, user.id)
-    topic_rows = db.execute(
-        select(Paper.project_id, Paper.title, Paper.abstract, Paper.current_version_id).where(
-            Paper.workspace_id == workspace_id
+    card_project_ids = [project.id for project in projects]
+    if card_project_ids:
+        # Rank inside PostgreSQL so only the newest TOPIC_PAPERS_PER_PROJECT rows per project
+        # carry title/abstract into Python. Older rows never reach the tokenizer.
+        ranked_papers = (
+            select(
+                Paper.project_id.label("project_id"),
+                Paper.title.label("title"),
+                Paper.abstract.label("abstract"),
+                Paper.current_version_id.label("current_version_id"),
+                func.row_number()
+                .over(
+                    partition_by=Paper.project_id,
+                    order_by=(Paper.created_at.desc(), Paper.id),
+                )
+                .label("position"),
+            )
+            .where(
+                Paper.workspace_id == workspace_id,
+                Paper.project_id.in_(card_project_ids),
+            )
+            .subquery()
         )
-    ).all()
+        topic_rows = db.execute(
+            select(
+                ranked_papers.c.project_id,
+                ranked_papers.c.title,
+                ranked_papers.c.abstract,
+                ranked_papers.c.current_version_id,
+            ).where(ranked_papers.c.position <= TOPIC_PAPERS_PER_PROJECT)
+        ).all()
+    else:
+        topic_rows = []
     reading_topics = _reading_topics(topic_rows, read_versions)
     no_current_pdf = ReadingCoverage(current_versions=0, read_versions=0)
     writing = writing_progress.by_project(db, workspace_id)
@@ -170,6 +260,10 @@ def overview(
         if project_id is not None
     }
 
+    scanned_by_project: dict[uuid.UUID, int] = defaultdict(int)
+    for project_id, _title, _abstract, _version_id in topic_rows:
+        scanned_by_project[project_id] += 1
+
     cards = []
     for project in projects:
         counts = {s: by_status.get((project.id, s), 0) for s in TASK_STATUSES}
@@ -192,8 +286,9 @@ def overview(
                 ),
                 milestones=milestone_counts.get(project.id, no_milestones),
             )
+        scanned = scanned_by_project.get(project.id, 0)
         cards.append(
-            OverviewProject(
+            OverviewProjectCard(
                 id=project.id,
                 name=project.name,
                 status=project.status,
@@ -205,14 +300,16 @@ def overview(
                 reading_coverage=reading_coverage.get(project.id, no_current_pdf),
                 reading_topics=reading_topics.get(project.id, []),
                 writing_progress=writing.get(project.id, no_manuscripts),
-                last_activity_at=last_seen.get(project.id),
+                last_activity_at=(_utc(last_seen[project.id]) if project.id in last_seen else None),
+                papers_scanned=scanned,
+                papers_truncated=papers.get(project.id, 0) > scanned,
             )
         )
 
     # Archived projects are read-only history: their tasks are not work to do.
     totals = OverviewTotals(
-        active_projects=len(active),
-        archived_projects=len(projects) - len(active),
+        active_projects=active_count,
+        archived_projects=project_total - active_count,
         papers=sum(papers.values()),
         open_tasks=sum(by_status.get((pid, s), 0) for pid in active for s in OPEN_TASK_STATUSES),
         overdue_tasks=sum(late.get(pid, 0) for pid in active),
@@ -236,6 +333,18 @@ def overview(
         .limit(LIST_LIMIT)
     ).all()
     dependencies = task_dependencies.references(db, my_rows)
+    # My tasks are bounded, but they may point at active projects beyond the card cap.
+    missing_task_projects = {task.project_id for task in my_rows} - names.keys()
+    if missing_task_projects:
+        names.update(
+            dict(
+                db.execute(
+                    select(Project.id, Project.name).where(
+                        Project.id.in_(missing_task_projects)
+                    )
+                ).all()
+            )
+        )
     my_items = [
         OverviewTask(
             id=t.id,
@@ -251,9 +360,15 @@ def overview(
         for t in my_rows
     ]
 
+    event_project = aliased(Project)
     event_rows = db.execute(
-        select(ResearchEvent, User.display_name)
+        select(ResearchEvent, User.display_name, event_project.name)
         .outerjoin(User, User.id == ResearchEvent.actor_id)
+        .outerjoin(
+            event_project,
+            (event_project.id == ResearchEvent.project_id)
+            & (event_project.workspace_id == workspace_id),
+        )
         .where(ResearchEvent.workspace_id == workspace_id, ResearchEvent.project_id.is_not(None))
         .order_by(ResearchEvent.created_at.desc(), ResearchEvent.id)
         .limit(LIST_LIMIT)
@@ -263,17 +378,17 @@ def overview(
             id=event.id,
             event_type=event.event_type,
             project_id=event.project_id,
-            project_name=names.get(event.project_id) if event.project_id else None,
+            project_name=project_name if event.project_id else None,
             actor_name=actor_name,
-            created_at=event.created_at,
+            created_at=_utc(event.created_at),
             milestone_id=event.object_id if event.object_type == "milestone" else None,
             milestone_version=(
                 event.payload.get("version") if event.object_type == "milestone" else None
             ),
         )
-        for event, actor_name in event_rows
+        for event, actor_name, project_name in event_rows
     ]
-    return Overview(
+    return OverviewResponse(
         today=today,
         task_progress_at=task_progress_at,
         reading_coverage=ReadingCoverage(
@@ -287,6 +402,7 @@ def overview(
         next_submission=_next_submission(db, workspace_id, active, names),
         totals=totals,
         projects=cards,
+        truncated=projects_truncated,
         my_tasks=OverviewMyTasks(total=my_total, items=my_items),
         recent_events=recent,
     )
@@ -309,7 +425,8 @@ def _reading_topics(
         text = f"{title or ''} {abstract or ''}".strip()
         if not text:
             continue
-        for term in set(collaboration.terms(text, limit=TOPIC_TERMS_PER_PAPER)):
+        # Sorted input keeps the intermediate dictionary insertion order deterministic too.
+        for term in sorted(set(collaboration.terms(text, limit=TOPIC_TERMS_PER_PAPER))):
             item = counts[project_id].setdefault(term, [0, 0])
             item[0] += 1
             if version_id is not None and version_id in read_versions:
@@ -385,13 +502,14 @@ def _next_meeting(
     if row is None:
         return None
     meeting, starts_at, occurrence_id = row
+    starts_at = _utc(starts_at)
     return OverviewMeeting(
         id=meeting.id,
         title=meeting.title,
-        starts_at=starts_at.astimezone(UTC),
+        starts_at=starts_at,
         location=meeting.location,
         project_id=meeting.project_id,
-        project_name=names[meeting.project_id],
+        project_name=_project_name(db, names, meeting.project_id),
         seconds_until=max(0, int((starts_at - now).total_seconds())),
         timezone=meeting.timezone,
         occurrence_id=occurrence_id,
@@ -421,14 +539,15 @@ def _next_submission(
     )
     if item is None:
         return None
+    deadline_at = _utc(item.deadline_at)
     return OverviewSubmission(
         id=item.id,
         venue=item.venue,
-        deadline_at=item.deadline_at.astimezone(UTC),
+        deadline_at=deadline_at,
         project_id=item.project_id,
-        project_name=names[item.project_id],
-        seconds_until=max(0, int((item.deadline_at - now).total_seconds())),
+        project_name=_project_name(db, names, item.project_id),
+        seconds_until=max(0, int((deadline_at - now).total_seconds())),
         timezone=item.timezone,
         date_source=item.date_source,
-        verified_at=item.verified_at.astimezone(UTC) if item.verified_at else None,
+        verified_at=_utc(item.verified_at) if item.verified_at else None,
     )

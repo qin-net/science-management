@@ -261,9 +261,11 @@ export function NotificationBell() {
   const [preferences, setPreferences] = useState<NotificationPreferences | null>(null);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [limit, setLimit] = useState(20);
+  const [actionError, setActionError] = useState<string | null>(null);
   const inbox = useResource(
-    () => api<NotificationsPage>("/notifications?limit=20"),
-    "notifications",
+    () => api<NotificationsPage>(`/notifications?limit=${limit}`),
+    `notifications:${limit}`,
   );
 
   useEffect(() => {
@@ -278,11 +280,18 @@ export function NotificationBell() {
       return;
     }
     setBusy(true);
+    setActionError(null);
     try {
       await sendJson(`/notifications/${item.id}/read`, "POST");
       await inbox.reload();
-    } catch {
-      // Opening the object is still useful; the next reload will show the real state.
+    } catch (failure) {
+      // Opening the object is still useful, but the user must know the unread state did
+      // not change instead of silently seeing it later.
+      setActionError(
+        failure instanceof ApiFailure
+          ? describeCode(failure.code, failure.message)
+          : "标记已读失败，请稍后重试。",
+      );
     } finally {
       setBusy(false);
     }
@@ -299,9 +308,16 @@ export function NotificationBell() {
 
   async function markAll() {
     setBusy(true);
+    setActionError(null);
     try {
       await sendJson("/notifications/read-all", "POST");
       await inbox.reload();
+    } catch (failure) {
+      setActionError(
+        failure instanceof ApiFailure
+          ? describeCode(failure.code, failure.message)
+          : "全部标为已读失败，请稍后重试。",
+      );
     } finally {
       setBusy(false);
     }
@@ -374,6 +390,11 @@ export function NotificationBell() {
             </div>
           </div>
 
+          {actionError && (
+            <div className="notice error small" role="alert" data-testid="notification-action-error">
+              {actionError}
+            </div>
+          )}
           {inbox.loading && <p className="muted">加载中…</p>}
           {inbox.error && (
             <div className="notice error" role="alert">
@@ -434,6 +455,17 @@ export function NotificationBell() {
                 );
               })}
             </ul>
+          )}
+          {inbox.data?.has_more && (
+            <div className="row small" data-testid="notification-more">
+              {limit < 100 ? (
+                <button type="button" disabled={busy} onClick={() => setLimit(100)}>
+                  加载更多（最多 100 条）
+                </button>
+              ) : (
+                <span className="muted">仅显示最近 100 条通知。</span>
+              )}
+            </div>
           )}
 
           {showPreferences && (

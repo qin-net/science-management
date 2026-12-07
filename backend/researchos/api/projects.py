@@ -6,7 +6,7 @@ from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from researchos import events, project_update
@@ -395,27 +395,50 @@ def list_update_proposals(
         default=None,
         pattern="^(pending_confirmation|confirmed|rejected|expired)$",
     ),
+    offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> ProjectUpdateProposalsOut:
     project, _ = require_project(db, user, project_id, "viewer")
     at = project_update.now_utc()
+    query = select(ProjectUpdateProposal).where(
+        ProjectUpdateProposal.project_id == project.id
+    )
+    # A stored pending row past expires_at is rendered as expired. Filter in SQL so a page of
+    # older pending rows can never starve the status filter or make total lie.
+    if status == "pending_confirmation":
+        query = query.where(
+            ProjectUpdateProposal.status == "pending_confirmation",
+            ProjectUpdateProposal.expires_at > at,
+        )
+    elif status == "expired":
+        query = query.where(
+            or_(
+                ProjectUpdateProposal.status == "expired",
+                and_(
+                    ProjectUpdateProposal.status == "pending_confirmation",
+                    ProjectUpdateProposal.expires_at <= at,
+                ),
+            )
+        )
+    elif status is not None:
+        query = query.where(ProjectUpdateProposal.status == status)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     proposals = list(
         db.scalars(
-            select(ProjectUpdateProposal)
-            .where(ProjectUpdateProposal.project_id == project.id)
-            .order_by(ProjectUpdateProposal.created_at.desc())
+            query.order_by(
+                ProjectUpdateProposal.created_at.desc(), ProjectUpdateProposal.id
+            )
+            .offset(offset)
             .limit(limit)
         )
     )
     names = _update_names(db, proposals)
     items = [project_update.render_proposal(item, at, names) for item in proposals]
-    if status is not None:
-        items = [item for item in items if item["status"] == status]
     response.headers["Cache-Control"] = "private, no-store"
     return ProjectUpdateProposalsOut(
-        items=cast(list[ProjectUpdateProposalOut], items), total=len(items), now=at
+        items=cast(list[ProjectUpdateProposalOut], items), total=total, now=at
     )
 
 

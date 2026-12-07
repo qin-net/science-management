@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ErrorNotice, Loading } from "@/components/ui";
 import { api, ApiFailure } from "@/lib/api";
@@ -259,12 +259,27 @@ function Machine({ workspaceId }: { workspaceId: string }) {
     `${workspaceId}:${query}:${rangeValid}`,
   );
 
-  // A new query starts a new cursor chain; appended pages belong to the old one.
+  // A new query starts a new cursor chain; appended pages belong to the old one. Bump the
+  // sequence so a page already in flight is dropped instead of appended to the new chain.
+  const loadSeq = useRef(0);
+  const snapshotSeq = useRef(0);
+  const queryRef = useRef(query);
+  queryRef.current = query;
   useEffect(() => {
+    loadSeq.current += 1;
     setExtra([]);
     setMoreError(null);
+    setMoreLoading(false);
     setCursor(first.data?.next_cursor ?? null);
   }, [first.data]);
+
+  useEffect(
+    () => () => {
+      loadSeq.current += 1;
+      snapshotSeq.current += 1;
+    },
+    [],
+  );
 
   useEffect(() => {
     setSelectedDay((current) => Math.min(current, Math.max(0, days - 1)));
@@ -289,41 +304,51 @@ function Machine({ workspaceId }: { workspaceId: string }) {
     if (!cursor) {
       return;
     }
+    const seq = loadSeq.current + 1;
+    loadSeq.current = seq;
+    const requestedQuery = query;
+    const requestedCursor = cursor;
     setMoreLoading(true);
     setMoreError(null);
+    const isCurrent = () => seq === loadSeq.current && requestedQuery === queryRef.current;
     try {
       const page = await api<TimeMachinePage>(
-        `/workspaces/${workspaceId}/time-machine?${query}&cursor=${encodeURIComponent(cursor)}`,
+        `/workspaces/${workspaceId}/time-machine?${requestedQuery}&cursor=${encodeURIComponent(requestedCursor)}`,
       );
+      if (!isCurrent()) return;
       setExtra((previous) => [...previous, ...page.items]);
       setCursor(page.next_cursor);
     } catch (failure) {
+      if (!isCurrent()) return;
       if (failure instanceof ApiFailure && failure.status === 401) {
         router.replace("/login");
         return;
       }
       setMoreError(failure as ApiFailure);
     } finally {
-      setMoreLoading(false);
+      if (isCurrent()) setMoreLoading(false);
     }
   }, [cursor, query, router, workspaceId]);
 
   const showSnapshot = useCallback(
     async (event: TimeMachineEvent) => {
+      const seq = snapshotSeq.current + 1;
+      snapshotSeq.current = seq;
       setSnapshotFor(event.id);
       setSnapshot(null);
       setSnapshotError(null);
       setSnapshotLoading(true);
       try {
-        setSnapshot(
-          await api<TimeMachineSnapshot>(
-            `/workspaces/${workspaceId}/time-machine/snapshot?event_id=${event.id}`,
-          ),
+        const next = await api<TimeMachineSnapshot>(
+          `/workspaces/${workspaceId}/time-machine/snapshot?event_id=${event.id}`,
         );
+        if (seq !== snapshotSeq.current) return;
+        setSnapshot(next);
       } catch (failure) {
+        if (seq !== snapshotSeq.current) return;
         setSnapshotError(failure as ApiFailure);
       } finally {
-        setSnapshotLoading(false);
+        if (seq === snapshotSeq.current) setSnapshotLoading(false);
       }
     },
     [workspaceId],

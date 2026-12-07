@@ -931,3 +931,29 @@ def test_t6_7_other_workspaces_do_not_create_overlap(owner: Account, outsider: A
         for evidence in side
     }
     assert foreign_project not in evidence_projects
+
+
+def test_t6_8_term_scan_budget_is_deterministic_and_visible():
+    from researchos import collaboration
+
+    short, truncated = collaboration.scan_terms("graph neural networks")
+    assert truncated is False and "graph" in short
+    assert "the" not in collaboration.terms("the graph")
+
+    # A fixed prefix, not a sample: the budget cuts the same text every time, and the
+    # caller can see that the scan did not cover the whole input.
+    huge = "知识图谱" * (collaboration.MAX_TEXT_CHARS // 2)
+    first, cut = collaboration.scan_terms(huge)
+    second, cut_again = collaboration.scan_terms(huge)
+    assert cut is True and cut_again is True
+    assert first == second == collaboration.terms(huge)
+    # Repeating the phrase joins the runs, so the boundary bigram 谱知 exists too.
+    assert set(first) == {"图谱", "知识", "识图", "谱知"}
+
+    # The budget applies to the normalized text before CJK bigrams are generated.
+    assert collaboration.scan_terms("知识图谱", max_chars=4) == (
+        ("图谱", "知识", "识图"),
+        False,
+    )
+    # The budget really did cut the four-character input, and that is reported.
+    assert collaboration.scan_terms("知识图谱", max_chars=2) == (("知识",), True)

@@ -660,9 +660,108 @@ def test_graph_relations_endpoint_returns_stored_evidence(owner, outsider):
     assert "text" in hit["reason"]
     assert 0 <= hit["start"] < hit["end"] <= len(hit["text"])
     assert body["counts"]["papers"] == 1
+    # A small project is complete, but the per-source caps are still reported so a caller
+    # can tell the difference between "no more evidence" and "bounded away".
+    assert body["candidates"]["truncated"] is False
+    assert body["candidates"]["omitted"] == {}
+    assert body["candidates"]["caps"]["blocks"] == graph_retrieval.MAX_CANDIDATE_BLOCKS
+    assert body["candidates"]["caps"]["papers"] == brain_graph.RELATION_PAPER_CAP
     assert outsider.client.get(
         RELATIONS_PATH.format(project_id=project_id), params={"q": "evidence"}
     ).status_code == 404
     assert viewer.client.get(
         RELATIONS_PATH.format(project_id=project_id), params={"q": "   "}
     ).status_code == 422
+
+
+def test_graph_retrieval_caps_signal_sources_and_reports_omitted(owner, monkeypatch):
+    project_id = owner.new_project()["id"]
+    first, _first_blocks = parsed_paper(owner, project_id, "baseline alpha")
+    second, _second_blocks = parsed_paper(owner, project_id, "baseline beta")
+    for paper in (first, second):
+        cell = owner.client.put(
+            f"/api/v1/projects/{project_id}/literature-matrix/{paper}/method",
+            json={"text": "Shared baseline approach", "expected_version": 0},
+        )
+        assert cell.status_code == 200, cell.text
+    for suffix in ("one", "two"):
+        question = owner.client.post(
+            f"/api/v1/projects/{project_id}/research-questions",
+            json={"question": f"Treatment question {suffix}"},
+        ).json()
+        saved = save_manuscript(
+            owner, project_id, question["id"], draft=f"Treatment draft {suffix}"
+        )
+        assert saved.status_code == 200, saved.text
+
+    with session_factory()() as db:
+        usable = list(
+            db.execute(
+                select(Paper, PaperVersion)
+                .join(PaperVersion, PaperVersion.id == Paper.current_version_id)
+                .where(
+                    Paper.project_id == uuid.UUID(project_id),
+                    PaperVersion.current_parse_job_id.is_not(None),
+                )
+                .order_by(Paper.created_at, Paper.id)
+            ).all()
+        )
+        monkeypatch.setattr(graph_retrieval, "MAX_SIGNAL_METHOD_CELLS", 1)
+        monkeypatch.setattr(graph_retrieval, "MAX_SIGNAL_MANUSCRIPTS", 1)
+        diagnostics = graph_retrieval.RetrievalDiagnostics()
+        graph_retrieval.rank_blocks(
+            db,
+            uuid.UUID(project_id),
+            usable,
+            "treatment baseline",
+            budget=10000,
+            diagnostics=diagnostics,
+        )
+
+    assert diagnostics.truncated is True
+    assert diagnostics.caps["method_cells"] == 1
+    assert diagnostics.caps["manuscripts"] == 1
+    assert diagnostics.omitted["method_cells"] == 1
+    assert diagnostics.omitted["manuscripts"] == 1
+    assert "questions" not in diagnostics.omitted
+    assert "notes" not in diagnostics.omitted
+
+
+def test_brain_graph_caps_source_reads_and_reports_omitted(owner, monkeypatch):
+    project_id = owner.new_project()["id"]
+    first, _first_blocks = parsed_paper(owner, project_id, "first cap paper")
+    second, _second_blocks = parsed_paper(owner, project_id, "second cap paper")
+    assert first != second
+    for index in range(2):
+        note = owner.client.post(
+            f"/api/v1/projects/{project_id}/notes",
+            json={"body": f"Cap note {index}", "paper_id": first},
+        )
+        assert note.status_code == 201, note.text
+        question = owner.client.post(
+            f"/api/v1/projects/{project_id}/research-questions",
+            json={"question": f"Cap question {index}"},
+        ).json()
+        saved = save_manuscript(owner, project_id, question["id"])
+        assert saved.status_code == 200, saved.text
+
+    monkeypatch.setattr(brain_graph, "PAPER_CAP", 1)
+    monkeypatch.setattr(brain_graph, "NOTE_CAP", 1)
+    monkeypatch.setattr(brain_graph, "MANUSCRIPT_CAP", 1)
+    body = graph(owner, project_id).json()
+    coverage = body["coverage"]
+
+    assert coverage["truncated"] is True
+    assert coverage["source_caps"]["papers"] == 1
+    assert coverage["source_caps"]["notes"] == 1
+    assert coverage["source_caps"]["manuscripts"] == 1
+    assert coverage["omitted_by_source"] == {
+        "papers": 1,
+        "notes": 1,
+        "manuscripts": 1,
+    }
+    assert coverage["source_objects"]["papers"] == 1
+    assert coverage["source_objects"]["notes"] == 1
+    assert coverage["source_objects"]["manuscripts"] == 1
+    # Only the capped manuscript contributes a draft node; no row was invented.
+    assert sum(node["type"] == "draft" for node in body["nodes"]) == 1

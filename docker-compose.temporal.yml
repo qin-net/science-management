@@ -38,9 +38,10 @@ services:
       - POSTGRES_USER=temporal
       - POSTGRES_PWD=temporal
       - POSTGRES_SEEDS=temporal-postgres
-      # Low-memory local mode: one history shard and the bundled development config.
+      # Low-memory local mode: one history shard. The auto-setup image does not ship the
+      # development dynamic-config file, so pointing at it makes the server exit at startup;
+      # Temporal's built-in defaults are what this local stack wants anyway.
       - NUM_HISTORY_SHARDS=1
-      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
       - SERVICES=frontend:history:matching:worker
     ports:
       - "7233:7233"

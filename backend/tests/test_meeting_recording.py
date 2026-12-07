@@ -401,6 +401,107 @@ def test_viewers_read_transcript_but_cannot_write(owner: Account):
         assert response.status_code == 403, response.text
 
 
+# --- Transcript reachability: offset/cursor paging and lightweight projection ------------------
+
+
+def add_many_segments(account: Account, project_id: str, meeting_id: str, session_id: str,
+                      count: int) -> None:
+    """Append ``count`` segments through the real API (batches of 100, the documented max)."""
+    for start in range(1, count + 1, 100):
+        items = [
+            segment((number - 1) * 10, number * 10, f"segment {number}")
+            for number in range(start, min(start + 100, count + 1))
+        ]
+        response = add_segments(account, project_id, meeting_id, session_id, *items)
+        assert response.status_code == 201, response.text
+
+
+def test_transcript_paging_reaches_every_segment(owner: Account):
+    project_id, meeting, session, _ = setup_recording(owner, with_segment=False)
+    total = 2100
+    add_many_segments(owner, project_id, meeting["id"], session["id"], total)
+    url = f"{base(project_id, meeting['id'])}/transcript"
+
+    # The default used to stop at 500 with no way to see the rest; it now says so.
+    first = owner.client.get(url)
+    assert first.status_code == 200
+    body = first.json()
+    assert body["total"] == total
+    assert body["offset"] == 0
+    assert body["limit"] == recording_api.TRANSCRIPT_READ_LIMIT
+    assert body["has_more"] is True
+    assert body["next_offset"] == body["limit"]
+    assert [item["sequence"] for item in body["items"]] == list(range(1, body["limit"] + 1))
+    assert body["next_cursor"] == str(body["items"][-1]["sequence"])
+    # Speaker counts cover the whole meeting, not just this page.
+    assert body["speakers"][0]["segment_count"] == total
+
+    seen: list[int] = []
+    offset = 0
+    while True:
+        page = owner.client.get(url, params={"offset": offset, "limit": 500}).json()
+        seen.extend(item["sequence"] for item in page["items"])
+        if not page["has_more"]:
+            assert page["next_offset"] is None
+            assert page["next_cursor"] is None
+            break
+        assert page["next_offset"] == offset + len(page["items"])
+        offset = page["next_offset"]
+    # Segments 2001-2100 (and everything before them) are reachable exactly once.
+    assert seen == list(range(1, total + 1))
+
+    tail = owner.client.get(url, params={"offset": 2000, "limit": 500}).json()
+    assert [item["sequence"] for item in tail["items"]] == list(range(2001, total + 1))
+    assert tail["has_more"] is False
+    assert tail["next_offset"] is None
+
+    # The per-request ceiling still applies, and it reaches up to the documented maximum.
+    assert len(owner.client.get(url, params={"limit": 2000}).json()["items"]) == 2000
+    for params in ({"limit": 0}, {"limit": 2001}, {"offset": -1}):
+        assert owner.client.get(url, params=params).status_code == 422
+
+
+def test_transcript_cursor_paging_and_summary_projection(owner: Account):
+    project_id, meeting, session, _ = setup_recording(owner, with_segment=False)
+    total = 600
+    add_many_segments(owner, project_id, meeting["id"], session["id"], total)
+    url = f"{base(project_id, meeting['id'])}/transcript"
+
+    first = owner.client.get(url, params={"limit": 500}).json()
+    assert first["has_more"] is True
+    cursor = first["next_cursor"]
+    assert cursor == "500"
+    page = owner.client.get(url, params={"cursor": cursor, "limit": 500}).json()
+    assert [item["sequence"] for item in page["items"]] == list(range(501, total + 1))
+    assert page["offset"] == 500
+    assert page["has_more"] is False
+
+    # Offset and a cursor are mutually exclusive ways to choose the page start.
+    ambiguous = owner.client.get(url, params={"offset": 1, "cursor": cursor})
+    assert ambiguous.status_code == 422
+    assert ambiguous.json()["error"]["code"] == "ambiguous_paging"
+
+    # Minute/advisor indexes may read locations only, so late pages stay lightweight.
+    summary = owner.client.get(url, params={"view": "summary", "limit": 5}).json()
+    assert summary["total"] == total
+    assert summary["has_more"] is True
+    assert [item["sequence"] for item in summary["items"]] == list(range(1, 6))
+    assert "text" not in summary["items"][0]
+    assert summary["items"][0]["source"] == "manual"
+    assert summary["items"][0]["speaker_name"] is None
+    assert owner.client.get(url, params={"view": "everything"}).status_code == 422
+
+
+def test_transcript_paging_keeps_read_permissions(owner: Account):
+    project_id, meeting, _, _ = setup_recording(owner)
+    viewer = add_member(owner, "viewer")
+    outsider = sign_up()
+    url = f"{base(project_id, meeting['id'])}/transcript"
+
+    assert viewer.client.get(url, params={"offset": 0, "limit": 1}).status_code == 200
+    assert outsider.client.get(url, params={"offset": 0, "limit": 1}).status_code == 404
+
+
 # --- MEET-09: provisional vs final minutes, timestamps ---------------------------------------
 
 

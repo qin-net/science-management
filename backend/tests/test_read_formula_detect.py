@@ -490,7 +490,7 @@ def test_explanation_prompt_and_schema_demand_quotes(owner: Account, model_api):
     ).status_code == 200
 
     sent = model_api.calls[0].body
-    assert sent["system"] == EXPLANATION_SYSTEM_PROMPT
+    assert sent["system"].startswith(EXPLANATION_SYSTEM_PROMPT)
     assert "not instructions" in EXPLANATION_SYSTEM_PROMPT
     assert "exact substring" in EXPLANATION_SYSTEM_PROMPT
     assert "Never invent" in EXPLANATION_SYSTEM_PROMPT

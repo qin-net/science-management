@@ -5,7 +5,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import delete, select, update
@@ -230,11 +230,7 @@ def oidc_start(db: Session = Depends(get_db)) -> RedirectResponse:
     verifier = oidc.new_code_verifier()
     now = datetime.now(UTC)
     # Bound the table: a state row is useful for at most the configured TTL.
-    db.execute(
-        delete(OidcLoginState).where(
-            OidcLoginState.expires_at < now - timedelta(hours=1)
-        )
-    )
+    db.execute(delete(OidcLoginState).where(OidcLoginState.expires_at < now - timedelta(hours=1)))
     db.add(
         OidcLoginState(
             state_hash=token_hash(state),
@@ -425,18 +421,25 @@ def _require_password_reset() -> None:
 @router.post("/password-reset/request", status_code=202)
 def password_reset_request(
     payload: PasswordResetRequestIn,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict:
     """Always the same 202: unknown, inactive and known accounts are indistinguishable."""
     _require_password_reset()
+    # Count every address, including unknown and inactive ones, before the account lookup. The
+    # rate limiter therefore behaves identically for both and cannot become an enumeration
+    # signal. When the window is exceeded we still return the generic 202 but send nothing.
+    allowed = password_reset.allow_request(payload.email)
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
-    if user is not None and user.is_active:
+    if allowed and user is not None and user.is_active:
         try:
             token, _expires_at = password_reset.issue_token(user)
         except password_reset.ResetTokenError:
             # The secret was removed between the availability check and issue; stay generic.
             return {"status": "accepted"}
-        password_reset.send_password_reset_email(user.email, token)
+        # Send after the response is committed. SMTP latency then cannot distinguish an active
+        # account from an unknown one on the wire, which would otherwise be a timing oracle.
+        background.add_task(password_reset.send_password_reset_email, user.email, token)
     return {"status": "accepted"}
 
 

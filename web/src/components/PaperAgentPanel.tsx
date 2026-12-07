@@ -206,8 +206,22 @@ export function PaperAgentPanel({
     }
   }
 
-  // A not-configured service is hidden rather than shown as a broken feature.
-  if (config.loading || config.error || !config.data?.enabled) return null;
+  // A not-configured service is hidden rather than shown as a broken feature, but a failed
+  // status check must not look like "not deployed": it would silently remove the panel.
+  if (config.loading) return null;
+  if (config.error) {
+    return (
+      <section className="panel" data-testid="paperagent-panel-error" aria-label="PaperAgent 状态">
+        <h2>PaperAgent 自主研究</h2>
+        <ErrorNotice error={config.error} />
+        <p className="muted small">无法读取 PaperAgent 状态；这不代表服务未部署。</p>
+        <button type="button" onClick={() => void config.reload()}>
+          重试
+        </button>
+      </section>
+    );
+  }
+  if (!config.data?.enabled) return null;
 
   const runsData = runs.data?.items ?? [];
   const selected = selectedRun ? outputs[selectedRun] : undefined;

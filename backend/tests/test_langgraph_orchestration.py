@@ -22,6 +22,8 @@ from researchos.models import (
     ResearchEvidence,
     User,
 )
+from tests.fake_model import ModelReply
+from tests.fake_upstream import Reply
 from tests.test_literature_analysis import advance, project_base, reply, start
 
 NODE_EVENTS = {
@@ -140,3 +142,39 @@ def test_compiled_graph_invokes_directly_and_grounds_evidence(owner, model_api):
         assert evidence.block_id is not None
         assert artifact.artifact_id
         assert str(evidence.id) in artifact.content.decode()
+
+
+def test_graph_model_failure_finalizes_without_artifact_and_is_idempotent(owner, model_api):
+    _, base = project_base(owner)
+    path = start(owner, base)
+    model_api.queue_reply(ModelReply(drop=True))
+
+    failed = advance(owner, path, 0)
+    assert failed["execution"]["status"] == "failed"
+    assert failed["analysis"]["reason"] == "model_unavailable"
+    assert _node_path(failed["analysis"]["events"]) == [("model_reserved", "decide")]
+    detail = owner.client.get(path).json()
+    assert detail["evidence"] == detail["artifacts"] == []
+
+    assert advance(owner, path, 1)["execution"]["status"] == "failed"
+    assert len(model_api.calls) == 1
+
+
+def test_graph_public_failure_degrades_to_local_report_once(owner, model_api, upstream):
+    _, base = project_base(owner)
+    upstream.handlers["crossref"] = lambda _: Reply(status=503)
+    model_api.queue_reply(reply("external_search"))
+    model_api.queue_reply(reply("report", claims=[{"text": "PDF finding.", "sources": [1]}]))
+    path = start(owner, base, public_keywords="graph failure fixture")
+
+    first = advance(owner, path, 0)
+    assert first["analysis"]["external_status"] == "unavailable"
+    nodes = _node_path(first["analysis"]["events"])
+    assert ("external_reserved", "search_public") in nodes
+    assert ("external_finished", "search_public") in nodes
+
+    second = advance(owner, path, 1)
+    assert second["execution"]["status"] == "succeeded"
+    detail = owner.client.get(path).json()
+    assert detail["evidence"] and detail["artifacts"]
+    assert len(upstream.seen["crossref"]) == 1

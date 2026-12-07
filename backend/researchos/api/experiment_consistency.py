@@ -79,7 +79,9 @@ MODEL_FINDING_SCHEMA = {
 }
 MODEL_REPORT_SCHEMA = {
     "type": "object",
-    "properties": {"findings": {"type": "array", "items": MODEL_FINDING_SCHEMA}},
+    "properties": {
+        "findings": {"type": "array", "items": MODEL_FINDING_SCHEMA, "maxItems": MAX_CLAIMS}
+    },
     "required": ["findings"],
     "additionalProperties": False,
 }

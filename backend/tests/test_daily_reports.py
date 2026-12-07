@@ -143,7 +143,7 @@ def test_d4_the_prompt_holds_only_server_events_and_the_date(owner: Account, mod
     data = fetch(owner, events=injected)
     assert data.status_code == 200
     sent = prompt(model_api)
-    assert daily_reports.SYSTEM_PROMPT == model_api.calls[0].body["system"]
+    assert model_api.calls[0].body["system"].startswith(daily_reports.SYSTEM_PROMPT)
     assert "中文" in daily_reports.SYSTEM_PROMPT
     assert "Do not invent" in daily_reports.SYSTEM_PROMPT
     assert "<workspace name=" in sent and "Alpha" in sent

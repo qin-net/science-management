@@ -18,7 +18,7 @@
 - 运行结果只接受调用方**逐用例显式提交**；服务端不生成、不补造观测值，按 case key 幂等。
 - 报告只包含服务端计算的确定性指标、每用例结果和版本信息；没有综合质量分或验收概率。
 - 在同一冻结修订、相同样本数和相同已提交用例集合上比较基线/候选，并按文档门槛给出结论。
-- Langfuse/MLflow 轨迹导出只保留接缝；未配置时报告明确 `unavailable`，本切片不上传。
+- Langfuse/MLflow 轨迹导出有真实适配器；未配置时报告明确 `configured_not_sent`，只有 2xx 成功才标记 `sent`，失败绝不伪造。
 - viewer 只读，member 及以上写入；非成员 404；归档项目只读；所有响应 `private, no-store`。
 
 **非目标**：
@@ -27,7 +27,7 @@
 | --- | --- |
 | 调用模型执行 Agent 或生成结果 | 结果必须由调用方提交；服务端只评分 |
 | 语义评分、综合质量分、验收概率、接受率预测 | §20.4 要求关键项程序校验；单一分数会掩盖不可验证项 |
-| 伪造或模拟轨迹后端、上传任何轨迹 | 没有真实 Langfuse/MLflow 部署时不制造“已导出”状态 |
+| 伪造或模拟轨迹后端、把失败报告为已导出 | 没有真实 Langfuse/MLflow 部署时返回 `configured_not_sent`；只有 2xx 成功才标记 `sent` |
 | 自动决定用例是否完成 | `completed` 是显式提交的布尔值；缺失结果标为不可验证 |
 | 跨修订比较、补齐缺失结果后比较 | 冻结样本必须一致，缺失结果不推断 |
 | 执行实验、训练、检索或浏览器操作 | 属于其他能力；本切片只登记评测 |
@@ -144,10 +144,13 @@
 
 ### 3.6 轨迹导出接缝
 
-`researchos/agent_eval.py: trace_export_state(settings)` 读取 `AGENT_EVAL_TRACE_ADAPTER`（`langfuse`/`mlflow`/空）与 `AGENT_EVAL_TRACE_URL`：
+`researchos/trace_export.py: export(report, artifacts, settings)` 由 `agent_eval.trace_export_state` 调用，读取 `AGENT_EVAL_TRACE_ADAPTER`（`langfuse`/`mlflow`/空）、`AGENT_EVAL_TRACE_URL` 与 `AGENT_EVAL_TRACE_TOKEN`：
 
-- 未选择适配器或未配置地址 → `status="unavailable"`、`uploaded=false`，报告明确说明不上传。
-- 已配置地址 → `status="configured_not_sent"`、`uploaded=false`；本切片不实现上传，也不伪造已发送状态。
+- 未选择适配器、缺少 URL/token、MLflow 未启用或 SDK 不可用 → `configured_not_sent`、`uploaded=false`，并给出 `reason`（如 `adapter_not_configured`、`missing_token`、`mlflow_not_installed`）。
+- Langfuse：一次 POST 到 `<url>/api/public/ingestion`，批量事件为 `trace-create` + `span-create`；仅 HTTP 2xx → `status="sent"`、`uploaded=true`。
+- MLflow：惰性导入 SDK，记录报告/产物 JSON 与数值指标；成功 → `sent`。
+- 4xx/5xx、超时或连接错误 → `status="failed"`、`uploaded=false`，`detail` 只含状态码或异常类型，绝不包含 token、URL 或响应体，不伪造已发送。
+- 载荷按深度/条数/字符/总字节上限截断，敏感键（token、password、authorization 等）与配置的 token 子串会脱敏。
 
 ## 4. 权限、状态与缓存
 
@@ -175,11 +178,11 @@
 | A8 | 实验预算、产物、显式完成布尔与成本汇总 | `test_experiment_repro_budgets_and_artifacts` |
 | A9 | PPT 会议字段、Agent 流程工具错误与优化步骤顺序 | `test_ppt_meeting_and_agent_flow_checks` |
 | A10 | 缺失结果标为不可验证，不推断完成；聚合只统计已提交用例 | `test_missing_results_are_unverifiable_and_never_invented` |
-| A11 | 报告包含修订、样本数、模型/提示词/图/工具/输入版本、轨迹 `unavailable`、无单一分数 | `test_report_versions_sample_count_and_trace_unavailable` |
+| A11 | 报告包含修订、样本数、模型/提示词/图/工具/输入版本、轨迹 `configured_not_sent`、无单一分数 | `test_report_versions_sample_count_and_trace_unavailable` |
 | A12 | 比较四种结论与不可比较拒绝 | `test_comparison_improved_when_quality_holds_and_cost_falls`、`test_comparison_quality_regression_blocks_a_cheaper_candidate`、`test_comparison_no_quality_gain_and_inconclusive` |
 | A13 | 运行/结果/报告/比较的 viewer 与外人权限 | `test_run_and_result_permissions` |
 
-浏览器 `web/e2e/agent-evaluation.spec.ts`：创建检索数据集、创建 model-a 运行、提交无答案结果、查看报告与 `unavailable` 轨迹状态、创建 model-b 运行并比较得到 `no_quality_gain`。
+浏览器 `web/e2e/agent-evaluation.spec.ts`：创建检索数据集、创建 model-a 运行、提交无答案结果、查看报告与 `configured_not_sent` 轨迹状态、创建 model-b 运行并比较得到 `no_quality_gain`。
 
 ## 6. 技术决策与风险
 
@@ -188,7 +191,7 @@
 - **D-3 样本数等于用例数**：每个冻结用例对应一条显式结果；重复采样需要另建数据集/修订，避免同一运行内无法区分样本。
 - **D-4 修订不可变**：只追加修订；比较和报告都按修订 SHA 绑定。旧运行不会因编辑而改变输入。
 - **D-5 幂等以 case key 为准**：相同 payload 的 SHA 一致返回原行；内容不同必须新建运行，避免静默覆盖历史观测。
-- **D-6 轨迹接缝无伪造**：默认 `unavailable`，配置地址也只返回 `configured_not_sent`。部署方实现真实导出前，报告不能声称轨迹已发送。
+- **D-6 轨迹导出无伪造**：未配置返回 `configured_not_sent`；Langfuse/MLflow 适配器只有收到 2xx/成功记录才返回 `sent`，任何失败都明确为 `failed`。
 - **D-7 迁移链**：本分支 `0060 → 0061`；`test_foundation.py::test_models_and_migrations_do_not_drift` 通过，说明模型与迁移一致。
 
 **风险**：人工标注集需要项目自行维护；本切片不提供标注 UI 的批量导入；引用可定位率把“来源存在但 quote 不在原文”计为可定位、仅逐字率下降，报告同时给出两个指标以避免误读；预算检查依赖调用方如实提交延迟/Token/费用。

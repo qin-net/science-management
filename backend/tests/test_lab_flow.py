@@ -484,3 +484,20 @@ def test_twin_reads_the_version_bound_to_the_run_not_the_latest_draft(owner):
     assert not any(node["status"] == "succeeded" for node in twin["nodes"])
     listed = owner.client.get(runs).json()
     assert listed["items"][0]["flow_version"]["id"] == first["id"]
+
+
+def test_flow_history_pages_through_older_versions(owner):
+    pid = owner.new_project()["id"]
+    flows = f"/api/v1/projects/{pid}/lab/flows"
+    for version in range(3):
+        saved = save(owner, pid, expected_version=version, title=f"Flow v{version + 1}")
+        assert saved.status_code == 201, saved.text
+
+    newest = owner.client.get(flows, params={"limit": 2}).json()
+    assert [item["version"] for item in newest] == [3, 2]
+
+    older = owner.client.get(flows, params={"limit": 1, "offset": 2}).json()
+    assert [item["version"] for item in older] == [1]
+
+    for params in ({"limit": 0}, {"limit": 51}, {"offset": -1}):
+        assert owner.client.get(flows, params=params).status_code == 422

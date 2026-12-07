@@ -662,8 +662,10 @@ class MeetingOccurrencePatch(MeetingCancel):
     @model_validator(mode="after")
     def _valid_move(self):
         if self.action == "move":
-            if self.starts_local is None or self.starts_local.tzinfo is not None or not (
-                2000 <= self.starts_local.year <= 2100
+            if (
+                self.starts_local is None
+                or self.starts_local.tzinfo is not None
+                or not (2000 <= self.starts_local.year <= 2100)
             ):
                 raise ValueError("move requires a local date and time without an offset")
         elif self.starts_local is not None:
@@ -910,9 +912,7 @@ class ProjectMemoryPatch(Strict):
 
     @field_validator("source_refs")
     @classmethod
-    def _refs_ok(
-        cls, value: list[MemorySourceRef] | None
-    ) -> list[MemorySourceRef]:
+    def _refs_ok(cls, value: list[MemorySourceRef] | None) -> list[MemorySourceRef]:
         if value is None:
             raise ValueError("send an empty list to clear the sources")
         return value
@@ -1290,9 +1290,7 @@ class CapabilityWindow(BaseModel):
 
     since: datetime | None
     until: datetime
-    basis: Literal[
-        "current_versions", "current_manuscripts", "current_tasks", "last_90_days"
-    ]
+    basis: Literal["current_versions", "current_manuscripts", "current_tasks", "last_90_days"]
 
 
 class CapabilityEvidence(BaseModel):
@@ -1304,9 +1302,7 @@ class CapabilityEvidence(BaseModel):
 class CapabilityDimension(BaseModel):
     """One transparent metric: no score, only values, denominator, window and rule."""
 
-    key: Literal[
-        "reading", "notes", "writing", "tasks", "experiments", "collaboration"
-    ]
+    key: Literal["reading", "notes", "writing", "tasks", "experiments", "collaboration"]
     label: str
     scope: Literal["user", "workspace"]
     status: Literal["ok", "insufficient"]
@@ -1525,6 +1521,11 @@ class AnswerSegmentOut(BaseModel):
     text: str
     supported: bool
     evidence: list[EvidenceOut]
+    # Only a quote the server found verbatim in a cited block; fabricated quotes stay None.
+    quote: str | None = None
+    # The block and half-open offsets of `quote`, computed server-side (never model-trusted).
+    quote_block_id: uuid.UUID | None = None
+    quote_range: tuple[int, int] | None = None
 
 
 class UnavailablePaperOut(BaseModel):
@@ -1543,6 +1544,10 @@ class AskOut(BaseModel):
     segments: list[AnswerSegmentOut]
     unavailable: list[UnavailablePaperOut]
     dropped_citations: int
+    # Every discarded citation remains visible instead of silently disappearing.
+    dropped_duplicates: int = 0
+    truncated_evidence: int = 0
+    dropped_quotes: int = 0
     model: str
     usage: AskUsageOut
     retrieved: bool = False
@@ -1765,9 +1770,7 @@ class RelatedWorkOut(BaseModel):
     draft: RelatedWorkDraftOut | None = None
     # "template" is the deterministic assembly; "model" only when a model draft passed checks.
     mode: Literal["template", "model"] = "template"
-    fallback_reason: Literal[
-        "model_not_configured", "model_error", "invalid_output"
-    ] | None = None
+    fallback_reason: Literal["model_not_configured", "model_error", "invalid_output"] | None = None
     dropped_citations: int = 0
     dropped_claims: int = 0
     truncated: bool = False
@@ -2325,6 +2328,7 @@ class ProtocolTemplateOut(BaseModel):
     definition: str
     result_template: dict
 
+
 # --- Meeting recording, transcript, minutes and virtual advisor (MEET-07/08/09/12) -----------
 
 
@@ -2574,6 +2578,7 @@ class AdvisorTurnsOut(BaseModel):
     items: list[AdvisorTurnOut]
     total: int
 
+
 OutcomeStage = Literal[
     "draft",
     "submitted",
@@ -2821,6 +2826,7 @@ class ProjectOutcomeOut(BaseModel):
 class ProjectOutcomesPage(BaseModel):
     items: list[ProjectOutcomeOut]
     total: int
+    truncated: bool = False
 
 
 class ManuscriptVersionOption(BaseModel):
@@ -3091,9 +3097,7 @@ class DigitalTwinWindow(BaseModel):
 
 
 class DigitalTwinSource(BaseModel):
-    key: Literal[
-        "papers", "notes", "experiments", "tasks", "manuscripts", "meetings"
-    ]
+    key: Literal["papers", "notes", "experiments", "tasks", "manuscripts", "meetings"]
     label: str
     count: int
     percent: int | None
@@ -4050,9 +4054,7 @@ class SubmissionTargetCreate(Strict):
 
     @field_validator("requirements")
     @classmethod
-    def _requirements_ok(
-        cls, value: list[SubmissionRequirement]
-    ) -> list[SubmissionRequirement]:
+    def _requirements_ok(cls, value: list[SubmissionRequirement]) -> list[SubmissionRequirement]:
         return _unique_requirement_keys(value)
 
 
@@ -4250,6 +4252,7 @@ class ReviewCommentPatch(Strict):
         if value is None:
             raise ValueError("the status cannot be cleared")
         return value
+
     mapping: SubmissionMappingInput | None = None
     clear_mapping: bool = False
     mapping_origin: MappingOrigin = "manual"
@@ -4392,10 +4395,7 @@ class NotificationPreferencesIn(Strict):
     def _quiet_pair(self) -> "NotificationPreferencesIn":
         if (self.quiet_start_minute is None) != (self.quiet_end_minute is None):
             raise ValueError("quiet hours need both a start and an end")
-        if (
-            self.quiet_start_minute is not None
-            and self.quiet_start_minute == self.quiet_end_minute
-        ):
+        if self.quiet_start_minute is not None and self.quiet_start_minute == self.quiet_end_minute:
             raise ValueError("quiet hours start and end must differ")
         return self
 
@@ -4409,7 +4409,6 @@ class NotificationPreferencesOut(BaseModel):
     event_opt_outs: list[str]
     unsubscribed: bool
     updated_at: datetime | None
-
 
 
 class BrowserReadRequest(Strict):
@@ -4479,7 +4478,6 @@ class BrowserImportOut(BaseModel):
     paper_id: uuid.UUID
 
 
-
 # --- project.update (AUDIT-07) -------------------------------------------------------------
 
 PROJECT_UPDATE_ACTIONS = (
@@ -4510,9 +4508,7 @@ RESTRICTED_POLICY_ACTIONS = ("goal", "sharing", "paid_experiment", "archive", "d
 class ProjectUpdateTaskIn(Strict):
     """One task the caller asks `project.update` to create, with a retry-stable key."""
 
-    idempotency_key: str = Field(
-        min_length=8, max_length=120, pattern=r"^[A-Za-z0-9._:-]+$"
-    )
+    idempotency_key: str = Field(min_length=8, max_length=120, pattern=r"^[A-Za-z0-9._:-]+$")
     title: str
     description: str = ""
     priority: Literal["low", "normal", "high"] = "normal"
@@ -4595,9 +4591,7 @@ class ProjectUpdateIn(Strict):
                 raise ValueError("update_summary needs summary or description")
             forbid("goal", "tasks", "experiment", "sharing_scope")
         elif self.action == "refresh_statistics":
-            forbid(
-                "summary", "description", "goal", "tasks", "experiment", "sharing_scope"
-            )
+            forbid("summary", "description", "goal", "tasks", "experiment", "sharing_scope")
         elif self.action == "create_tasks":
             if not self.tasks:
                 raise ValueError("create_tasks needs at least one task")
@@ -4617,9 +4611,7 @@ class ProjectUpdateIn(Strict):
                 raise ValueError("widen_sharing needs sharing_scope")
             forbid("summary", "description", "goal", "tasks", "experiment")
         else:
-            forbid(
-                "summary", "description", "goal", "tasks", "experiment", "sharing_scope"
-            )
+            forbid("summary", "description", "goal", "tasks", "experiment", "sharing_scope")
         return self
 
 
@@ -4629,9 +4621,7 @@ class ProjectUpdateConfirm(Strict):
 
     _reason_ok = field_validator("reason")(
         lambda cls, v: (
-            None
-            if v is None
-            else (_plain_text(v, limit=1000, field="the reason") or None)
+            None if v is None else (_plain_text(v, limit=1000, field="the reason") or None)
         )
     )
 
@@ -4641,9 +4631,7 @@ class ProjectUpdateReject(Strict):
 
     _reason_ok = field_validator("reason")(
         lambda cls, v: (
-            None
-            if v is None
-            else (_plain_text(v, limit=1000, field="the reason") or None)
+            None if v is None else (_plain_text(v, limit=1000, field="the reason") or None)
         )
     )
 
@@ -4733,7 +4721,6 @@ class ProjectUpdateOut(BaseModel):
     now: datetime
 
 
-
 class CodeTestCommandOut(BaseModel):
     label: Literal["pytest", "npm_test", "cargo_test", "go_test"]
     command: str
@@ -4814,9 +4801,7 @@ class AgentEvalExpectedEvidence(Strict):
 class AgentEvalExpectedNumber(Strict):
     name: StrictStr = Field(min_length=1, max_length=80)
     value: float = Field(strict=True, allow_inf_nan=False, ge=-1e100, le=1e100)
-    tolerance: float | None = Field(
-        default=None, strict=True, allow_inf_nan=False, ge=0, le=1e100
-    )
+    tolerance: float | None = Field(default=None, strict=True, allow_inf_nan=False, ge=0, le=1e100)
 
 
 class AgentEvalExpectedField(Strict):
@@ -4829,9 +4814,7 @@ class AgentEvalLimits(Strict):
     max_tool_errors: StrictInt | None = Field(default=None, ge=0, le=1000)
     max_latency_ms: StrictInt | None = Field(default=None, ge=0, le=3_600_000)
     max_tokens: StrictInt | None = Field(default=None, ge=0, le=100_000_000)
-    max_cost: float | None = Field(
-        default=None, strict=True, allow_inf_nan=False, ge=0, le=1e9
-    )
+    max_cost: float | None = Field(default=None, strict=True, allow_inf_nan=False, ge=0, le=1e9)
     required_artifacts: list[StrictStr] = Field(default_factory=list, max_length=20)
 
     @field_validator("required_artifacts")
@@ -4846,7 +4829,9 @@ class AgentEvalLimits(Strict):
 
 
 class AgentEvalCaseIn(Strict):
-    case_key: StrictStr = Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
+    # Unicode word characters let CJK case keys stay stable identifiers; punctuation is
+    # still limited to the documented separators.
+    case_key: StrictStr = Field(pattern=r"^[\w.:-]{1,64}$")
     paper_version_id: uuid.UUID | None = None
     manuscript_version_id: uuid.UUID | None = None
     experiment_run_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
@@ -4856,15 +4841,9 @@ class AgentEvalCaseIn(Strict):
     outline: StrictStr | None = Field(default=None, max_length=8000)
     goal: StrictStr | None = Field(default=None, max_length=4000)
     frozen_sources: list[AgentEvalFrozenSource] = Field(default_factory=list, max_length=50)
-    expected_evidence: list[AgentEvalExpectedEvidence] = Field(
-        default_factory=list, max_length=50
-    )
-    expected_numbers: list[AgentEvalExpectedNumber] = Field(
-        default_factory=list, max_length=20
-    )
-    expected_fields: list[AgentEvalExpectedField] = Field(
-        default_factory=list, max_length=20
-    )
+    expected_evidence: list[AgentEvalExpectedEvidence] = Field(default_factory=list, max_length=50)
+    expected_numbers: list[AgentEvalExpectedNumber] = Field(default_factory=list, max_length=20)
+    expected_fields: list[AgentEvalExpectedField] = Field(default_factory=list, max_length=20)
     no_answer: StrictBool = False
     limits: AgentEvalLimits = Field(default_factory=AgentEvalLimits)
 
@@ -4877,9 +4856,7 @@ class AgentEvalCaseIn(Strict):
 
     @field_validator("frozen_sources")
     @classmethod
-    def _unique_sources(
-        cls, values: list[AgentEvalFrozenSource]
-    ) -> list[AgentEvalFrozenSource]:
+    def _unique_sources(cls, values: list[AgentEvalFrozenSource]) -> list[AgentEvalFrozenSource]:
         if len({item.source_id for item in values}) != len(values):
             raise ValueError("frozen source ids must be unique")
         return values
@@ -5116,7 +5093,7 @@ class AgentEvalFieldIn(Strict):
 
 
 class AgentEvalResultIn(Strict):
-    case_key: StrictStr = Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
+    case_key: StrictStr = Field(pattern=r"^[\w.:-]{1,64}$")
     observed_output: StrictStr = Field(default="", max_length=20000)
     citations: list[AgentEvalCitationIn] = Field(default_factory=list, max_length=100)
     numbers: list[AgentEvalNumberIn] = Field(default_factory=list, max_length=50)
@@ -5279,6 +5256,8 @@ class OidcConfigOut(BaseModel):
 
     enabled: bool
     login_url: str
+
+
 LightRAGMode = Literal["local", "global", "hybrid", "naive", "mix", "bypass"]
 
 
@@ -5379,6 +5358,8 @@ class GraphitiEpisodeListOut(BaseModel):
     status: Literal["ok"]
     group_id: str
     episodes: list[dict]
+
+
 # --- PaperAgent external autonomous research (specs/paperagent-integration.md) -------------
 
 

@@ -98,7 +98,7 @@ def test_c1_blocks_carry_page_location_and_content_hash(owner):
     assert paper["parse_job"]["status"] == "succeeded"
     result = paper["parse_job"]["result"]
     assert result["parser"] == "pdfium" and "pdfium" in result["parser_version"]
-    assert any("structure not reconstructed" in warning for warning in result["warnings"])
+    assert any("structure partially reconstructed" in warning for warning in result["warnings"])
 
     url = f"/api/v1/projects/{project['id']}/papers/{paper['id']}/versions/{version['id']}/blocks"
     blocks = owner.client.get(url).json()

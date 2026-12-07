@@ -3,7 +3,7 @@
 import uuid
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from researchos.db import session_factory
 from researchos.main import app
@@ -100,3 +100,36 @@ def test_unknown_user_is_not_found_for_an_admin(owner, monkeypatch):
     missing = str(uuid.uuid4())
     assert disable(owner, missing).status_code == 404
     assert enable(owner, missing).status_code == 404
+
+
+def test_enable_is_admin_only_too(owner, monkeypatch):
+    target = sign_up()
+    monkeypatch.setenv("RESEARCHOS_ADMIN_EMAILS", "someone-else@example.com")
+    assert enable(owner, target.user["id"]).status_code == 403
+    monkeypatch.delenv("RESEARCHOS_ADMIN_EMAILS", raising=False)
+    assert disable(owner, target.user["id"]).status_code == 403
+    assert owner.client.get("/api/v1/auth/admin/config").json() == {"enabled": False}
+
+
+def test_disabled_flag_blocks_a_session_even_without_a_successful_revoke(owner, monkeypatch):
+    admin(monkeypatch, owner)
+    target = sign_up()
+    assert disable(owner, target.user["id"]).status_code == 200
+    # Simulate a missed revocation during a crash/race: the session row is live again, but the
+    # account flag alone must still reject it.
+    with session_factory()() as db:
+        db.execute(
+            update(AuthSession)
+            .where(AuthSession.user_id == uuid.UUID(target.user["id"]))
+            .values(revoked_at=None)
+        )
+        db.commit()
+    assert target.client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_admin_endpoints_require_an_authenticated_user():
+    anonymous = client()
+    assert anonymous.get("/api/v1/auth/admin/config").status_code == 401
+    missing = str(uuid.uuid4())
+    assert anonymous.post(f"/api/v1/auth/admin/users/{missing}/disable").status_code == 401
+    assert anonymous.post(f"/api/v1/auth/admin/users/{missing}/enable").status_code == 401

@@ -111,6 +111,10 @@ os.environ.update(
     PRIVATE_EMBEDDING_MODEL_DIR="",
     PAPERQA_ENABLED=os.environ.get("TEST_PAPERQA", "false"),
     MODEL_NAME="claude-sonnet-5-5",
+    MODEL_SEND_OUTPUT_CONFIG="true",
+    # One attempt: tests assert the exact provider error and the number of calls.
+    MODEL_MAX_ATTEMPTS="1",
+    MODEL_RETRY_BASE_SECONDS="0",
     MODEL_MAX_OUTPUT_TOKENS="4096",
     MODEL_CONTEXT_CHARS="120000",
     MODEL_USER_PER_MINUTE="1000",

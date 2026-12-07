@@ -670,7 +670,7 @@ def test_r9_prompt_and_schema_keep_geometry_and_code_out(owner: Account, model_a
 
     assert post(owner, project, paper, version).status_code == 200
     sent = model_api.calls[0].body
-    assert sent["system"] == SYSTEM_PROMPT
+    assert sent["system"].startswith(SYSTEM_PROMPT)
     for phrase in (
         "exact substring",
         "Never invent",

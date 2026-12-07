@@ -78,7 +78,7 @@ WindowBasis = Literal["current_pdfs", "current_manuscripts", "last_90_days"]
 
 DISCLAIMER = (
     "Research DNA 的七个维度由本工作区真实记录按公开公式归一化为 0–100 的解释性活动指标。"
-    "它不是能力评分、排名或模型判断；没有记录的维度不显示数值，也不参与任何综合分。"
+    "它不是能力判断，也不是能力评分、排名或模型判断；没有记录的维度不显示数值，也不参与任何综合分。"
 )
 
 SUMMARY_RULE = (
@@ -132,9 +132,7 @@ def _bounded_ids(db: Session, statement, column) -> tuple[list[uuid.UUID], bool]
 def _evidence(
     key: str, label: str, count: int, ids: list[uuid.UUID] | None = None, truncated: bool = False
 ) -> DnaEvidence:
-    return DnaEvidence(
-        key=key, label=label, count=count, ids=ids or [], truncated=truncated
-    )
+    return DnaEvidence(key=key, label=label, count=count, ids=ids or [], truncated=truncated)
 
 
 def _dimension(
@@ -288,9 +286,7 @@ def _reading(
     read_count = _count(db, read_q)
     note_count = _count(db, note_q)
     unioned = union(read_q, note_q).subquery()
-    raw = int(
-        db.scalar(select(func.count()).select_from(unioned)) or 0
-    )
+    raw = int(db.scalar(select(func.count()).select_from(unioned)) or 0)
     read_ids, read_truncated = _bounded_ids(db, read_q, Paper.id)
     note_ids, note_truncated = _bounded_ids(db, note_q, Note.paper_id)
     return _dimension(
@@ -406,9 +402,7 @@ def _code(
     )
     experiment_count = _count(db, experiment_q)
     agent_count = _count(db, agent_q)
-    experiment_ids, experiment_truncated = _bounded_ids(
-        db, experiment_q, ExperimentArtifact.id
-    )
+    experiment_ids, experiment_truncated = _bounded_ids(db, experiment_q, ExperimentArtifact.id)
     agent_ids, agent_truncated = _bounded_ids(db, agent_q, ArtifactVersion.id)
     raw = experiment_count + agent_count
     return _dimension(
@@ -420,8 +414,7 @@ def _code(
             "这里只统计可核对的产物线索，不代表代码质量或可运行性。"
         ),
         formula=(
-            "raw = 实验附件数 + Agent 产物版本数；"
-            f"value = min({CAP}, raw × {CAP} ÷ {CODE_TARGET})"
+            f"raw = 实验附件数 + Agent 产物版本数；value = min({CAP}, raw × {CAP} ÷ {CODE_TARGET})"
         ),
         target=CODE_TARGET,
         raw=raw,
@@ -434,9 +427,7 @@ def _code(
                 experiment_ids,
                 experiment_truncated,
             ),
-            _evidence(
-                "agent_artifacts", "Agent 产物", agent_count, agent_ids, agent_truncated
-            ),
+            _evidence("agent_artifacts", "Agent 产物", agent_count, agent_ids, agent_truncated),
         ],
         empty_reason="no_code_or_artifacts",
     )

@@ -33,6 +33,8 @@
 
 /* Node type accents; the same classes are reused by the legend. */
 .paper { border-left: 3px solid #62c9cf; }
+.author { border-left: 3px solid #d49a6a; }
+.direction { border-left: 3px solid #7fbf9a; }
 .method { border-left: 3px solid #b18cf2; }
 .experiment { border-left: 3px solid #e7b874; }
 .dataset { border-left: 3px solid #7fc97f; }

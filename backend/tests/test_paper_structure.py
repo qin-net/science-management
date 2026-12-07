@@ -7,9 +7,18 @@ from pathlib import Path
 import pytest
 
 from researchos.config import get_settings
+from researchos.parsers.pdfium_parser import _heading_indices
 from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
-from tests.pdf_samples import text_pdf
+from tests.pdf_samples import (
+    bold_heading_pdf,
+    heading_pdf,
+    heading_variants_pdf,
+    native_outline_pdf,
+    one_line_cover_pdf,
+    text_pdf,
+    two_column_headings_pdf,
+)
 
 
 @pytest.fixture
@@ -142,3 +151,128 @@ def test_default_parser_falls_back_but_an_explicit_unavailable_request_is_reject
     explicit = owner.client.post(url, params={"parser": "docling"})
     assert explicit.status_code == 409
     assert explicit.json()["error"]["code"] == "parser_unavailable"
+
+
+def test_pdfium_font_size_headings_are_projected_without_docling(
+    owner: Account, monkeypatch: pytest.MonkeyPatch
+):
+    """The default parser can give a conservative outline without installing Docling."""
+    monkeypatch.setattr(get_settings(), "docling_python", "")
+    monkeypatch.setattr(get_settings(), "parser_default", "pdfium")
+    project = owner.new_project()["id"]
+    upload = owner.upload(project, heading_pdf())
+    assert upload.status_code == 202, upload.text
+    paper = upload.json()
+    assert paper["parse_job"]["parser"] == "pdfium"
+    assert Worker().run_once()
+    version_id = paper["current_version"]["id"]
+    data = owner.client.get(
+        f"/api/v1/projects/{project}/papers/{paper['id']}/versions/{version_id}/structure"
+    ).json()
+
+    assert data["parser"] == "pdfium"
+    assert data["docling_available"] is False
+    assert [(item["kind"], item["title"], item["page_no"]) for item in data["items"]] == [
+        ("section_header", "1 Introduction", 1),
+        ("section_header", "2 Methods", 2),
+    ]
+    assert all(item["bbox"] is not None for item in data["items"])
+
+
+def _parse_structure(
+    owner: Account, monkeypatch: pytest.MonkeyPatch, data: bytes
+) -> tuple[dict, dict]:
+    monkeypatch.setattr(get_settings(), "docling_python", "")
+    monkeypatch.setattr(get_settings(), "parser_default", "pdfium")
+    project = owner.new_project()["id"]
+    upload = owner.upload(project, data)
+    assert upload.status_code == 202, upload.text
+    paper = upload.json()
+    assert paper["parse_job"]["parser"] == "pdfium"
+    assert Worker().run_once()
+    base = f"/api/v1/projects/{project}/papers/{paper['id']}"
+    detail = owner.client.get(base).json()
+    structure = owner.client.get(f"{base}/versions/{paper['current_version']['id']}/structure")
+    assert structure.status_code == 200, structure.text
+    return structure.json(), detail
+
+
+def test_pdfium_two_column_headings_need_body_in_their_own_column(
+    owner: Account, monkeypatch: pytest.MonkeyPatch
+):
+    structure, _ = _parse_structure(owner, monkeypatch, two_column_headings_pdf())
+    titles = [item["title"] for item in structure["items"]]
+    assert [(item["kind"], item["title"], item["page_no"]) for item in structure["items"]] == [
+        ("section_header", "1 Introduction", 1),
+        ("section_header", "2 Background", 1),
+    ]
+    # The header repeats on all three pages; the decoy has only other-column body below.
+    assert "RUNNING HEADER" not in titles
+    assert "3 Decoy Title" not in titles
+    assert all(item["bbox"] is not None for item in structure["items"])
+
+
+def test_pdfium_numbered_all_caps_and_readme_headings(
+    owner: Account, monkeypatch: pytest.MonkeyPatch
+):
+    structure, _ = _parse_structure(owner, monkeypatch, heading_variants_pdf())
+    titles = [item["title"] for item in structure["items"]]
+    assert titles == ["2.1 Methods", "3. Results", "INTRODUCTION", "DISCUSSION", "## Overview"]
+    # Larger page numbers, equations and author lists stay text.
+    assert "Page 7" not in titles
+    assert "E = mc^2" not in titles
+    assert "Alice Smith, Bob Jones, Carol Lee" not in titles
+
+
+def test_pdfium_cjk_headings_are_classified_without_a_cjk_font():
+    """fpdf2's core fonts cannot embed CJK, so this checks the located-line classifier."""
+
+    def line(text: str, top: float, bottom: float, size: float, bold: bool = False):
+        return (text, (0.05, 1 - bottom, 0.55, 1 - top), [None] * len(text), size, bold)
+
+    lines = [
+        line("一、引言", 0.06, 0.10, 16, bold=True),
+        line("第一段正文说明研究内容。", 0.14, 0.18, 10),
+        line("第二段正文继续说明。", 0.18, 0.22, 10),
+        line("图 1 标题", 0.30, 0.34, 16, bold=True),
+        line("图注正文第一行。", 0.38, 0.42, 10),
+        line("图注正文第二行。", 0.42, 0.46, 10),
+        line("2 方法", 0.50, 0.54, 11, bold=True),
+        line("方法正文第一行。", 0.58, 0.62, 10),
+        line("方法正文第二行。", 0.62, 0.66, 10),
+    ]
+    assert _heading_indices(lines, 10.0, (0.0, 0.0, 1.0, 1.0), 0) == {0, 6}
+
+
+def test_pdfium_regular_12pt_line_is_not_a_heading_without_bold(
+    owner: Account, monkeypatch: pytest.MonkeyPatch
+):
+    structure, _ = _parse_structure(owner, monkeypatch, bold_heading_pdf())
+    assert [(item["kind"], item["title"], item["page_no"]) for item in structure["items"]] == [
+        ("section_header", "Abstract", 1)
+    ]
+
+
+def test_pdfium_one_line_cover_page_has_no_headings(
+    owner: Account, monkeypatch: pytest.MonkeyPatch
+):
+    structure, _ = _parse_structure(owner, monkeypatch, one_line_cover_pdf())
+    assert structure["items"] == []
+
+
+def test_pdfium_native_outline_supplies_flat_font_size_sections(
+    owner: Account, monkeypatch: pytest.MonkeyPatch
+):
+    structure, detail = _parse_structure(owner, monkeypatch, native_outline_pdf())
+    items = structure["items"]
+    assert [(item["kind"], item["title"], item["page_no"]) for item in items] == [
+        ("section_header", "1 Introduction", 1),
+        ("section_header", "2 Methods", 2),
+        ("section_header", "3 Results", 3),
+        ("section_header", "4 Discussion", 4),
+    ]
+    # The printed heading keeps its font-size cue; outline entries are page-level only.
+    assert items[0]["bbox"] is not None
+    assert all(item["bbox"] is None for item in items[1:])
+    warnings = detail["parse_job"]["result"]["warnings"]
+    assert any("PDF outline" in warning for warning in warnings)

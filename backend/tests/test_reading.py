@@ -25,13 +25,16 @@ def target(owner: Account) -> tuple[str, str, str]:
 
 def event_count(version_id: str, actor_id: str) -> int:
     with get_engine().connect() as conn:
-        return conn.scalar(
-            select(func.count()).where(
-                ResearchEvent.object_id == uuid.UUID(version_id),
-                ResearchEvent.actor_id == uuid.UUID(actor_id),
-                ResearchEvent.event_type.in_((MARKED, CLEARED)),
+        return (
+            conn.scalar(
+                select(func.count()).where(
+                    ResearchEvent.object_id == uuid.UUID(version_id),
+                    ResearchEvent.actor_id == uuid.UUID(actor_id),
+                    ResearchEvent.event_type.in_((MARKED, CLEARED)),
+                )
             )
-        ) or 0
+            or 0
+        )
 
 
 def test_concurrent_reader_marks_are_private_and_idempotent(owner: Account):
@@ -154,6 +157,47 @@ def test_topic_coverage_uses_visible_titles_and_counts_reads(owner: Account):
     # Each paper contributes a term once even when it repeats in title and abstract.
     assert terms["neural"]["papers"] == 2
     assert len(topics) <= 8
+
+
+def rename(account: Account, project_id: str, paper_id: str, title: str) -> None:
+    response = account.client.patch(
+        f"/api/v1/projects/{project_id}/papers/{paper_id}", json={"title": title}
+    )
+    assert response.status_code == 200, response.text
+
+
+def upload_named(account: Account, project_id: str, marker: str, title: str) -> dict:
+    response = account.upload(project_id, text_pdf(marker))
+    assert response.status_code == 202, response.text
+    paper = response.json()
+    rename(account, project_id, paper["id"], title)
+    return paper
+
+
+def test_topic_coverage_is_capped_deterministic_and_handles_cjk_and_blank_titles(owner: Account):
+    project = owner.new_project()["id"]
+    for index in range(10):
+        upload_named(owner, project, f"latin {index}", f"term{index:02d}x")
+    cjk = [upload_named(owner, project, f"cjk {index}", "知识图谱") for index in range(2)]
+    upload_named(owner, project, "punctuation", "!!! ??? ---")
+    upload_named(owner, project, "blank", "   ")
+
+    version = cjk[0]["current_version"]["id"]
+    endpoint = f"/api/v1/projects/{project}/papers/{cjk[0]['id']}/versions/{version}/reading"
+    assert owner.client.put(endpoint, json={"read": True}).status_code == 200
+
+    first = card(overview(owner), project)["reading_topics"]
+    second = card(overview(owner), project)["reading_topics"]
+    assert first == second  # same rows, same order: no set/dict iteration leaks out.
+    assert len(first) == 8  # TOPIC_LIMIT, even though more than eight terms exist.
+    terms = {item["term"]: item for item in first}
+    # CJK runs contribute overlapping two-character chunks and carry the read count.
+    for term in ("知识", "识图", "图谱"):
+        assert terms[term] == {"term": term, "papers": 2, "read_papers": 1}
+    # Punctuation-only and whitespace-only titles contribute no terms at all.
+    assert not any(term in terms for term in ("!!!", "???", "---"))
+    # With equal counts the remaining slots are chosen lexicographically.
+    assert [item["term"] for item in first[3:]] == [f"term{index:02d}x" for index in range(5)]
 
 
 def test_deleted_pdf_version_drops_out_of_reading_coverage(owner: Account):

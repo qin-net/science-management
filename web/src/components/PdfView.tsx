@@ -212,7 +212,7 @@ export function PdfView({
       {ocrError && (
         <p className="notice error" role="alert" data-testid="ocr-error">
           {ocrError.status === 503
-            ? "本机没有安装 tesseract，OCR 不可用。"
+            ? "本机没有安装 tesseract 或缺少所需语言数据，OCR 不可用。"
             : "OCR 识别失败，请稍后重试。"}
         </p>
       )}

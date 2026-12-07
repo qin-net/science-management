@@ -74,11 +74,11 @@ REVIEWER_SCHEMA = {
     "properties": {
         "persona": {"type": "string", "enum": DEFAULT_PERSONAS},
         "summary": {"type": "string"},
-        "strengths": {"type": "array", "items": {"type": "string"}},
-        "weaknesses": {"type": "array", "items": {"type": "string"}},
-        "questions": {"type": "array", "items": {"type": "string"}},
+        "strengths": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+        "weaknesses": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+        "questions": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
         "severity": {"type": "string", "enum": ["blocking", "major", "minor", "none"]},
-        "anchors": {"type": "array", "items": ANCHOR_SCHEMA},
+        "anchors": {"type": "array", "items": ANCHOR_SCHEMA, "maxItems": 12},
     },
     "required": [
         "persona",
@@ -93,7 +93,14 @@ REVIEWER_SCHEMA = {
 }
 COMMITTEE_SCHEMA = {
     "type": "object",
-    "properties": {"reviewers": {"type": "array", "items": REVIEWER_SCHEMA}},
+    "properties": {
+        "reviewers": {
+            "type": "array",
+            "items": REVIEWER_SCHEMA,
+            "minItems": 1,
+            "maxItems": 5,
+        }
+    },
     "required": ["reviewers"],
     "additionalProperties": False,
 }

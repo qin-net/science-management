@@ -546,6 +546,7 @@ def _record_validation(
 def list_flow_versions(
     project_id: uuid.UUID,
     response: Response,
+    offset: int = Query(0, ge=0, le=2_147_483_647),
     limit: int = Query(20, ge=1, le=50),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -557,6 +558,7 @@ def list_flow_versions(
             select(ExperimentFlowVersion)
             .where(ExperimentFlowVersion.project_id == project_id)
             .order_by(ExperimentFlowVersion.version.desc())
+            .offset(offset)
             .limit(limit)
         )
     )

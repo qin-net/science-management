@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from researchos import events
+from researchos import events, model
+from researchos.api.memories import MEMORY_BLOCK_CHARS, TRUNCATED_MARK, bounded_prompt_lines
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
 from researchos.models import (
@@ -161,6 +162,48 @@ def _reminder_conditions(now: datetime, horizon_days: int) -> list:
     ]
 
 
+def project_memory_block(
+    db: Session, project_id: uuid.UUID, *, cap: int = MEMORY_BLOCK_CHARS
+) -> tuple[str, list[str]]:
+    """A bounded ``<project_memory>`` block for Q&A, summaries and copilot (BRAIN-07).
+
+    Reads only the named project's memories and decisions. Newest first, then the id as a
+    deterministic tie-break. Returns the block and the ids that fit; empty means "send nothing".
+    """
+    candidates: list[tuple[datetime, str, uuid.UUID]] = []
+    memories_query = select(ProjectMemory).where(ProjectMemory.project_id == project_id)
+    for item in db.scalars(memories_query):
+        candidates.append(
+            (
+                item.updated_at,
+                f"[project-memory:{item.id}] {item.kind}: "
+                f"{model.xml_text(item.title)} — {model.xml_text(item.body)}",
+                item.id,
+            )
+        )
+    decisions_query = select(Decision).where(Decision.project_id == project_id)
+    for decision in db.scalars(decisions_query):
+        candidates.append(
+            (
+                decision.updated_at,
+                f"[project-memory:{decision.id}] decision: "
+                f"{model.xml_text(decision.title)} — {model.xml_text(decision.decision)}",
+                decision.id,
+            )
+        )
+    if not candidates:
+        return "", []
+    candidates.sort(key=lambda item: (-item[0].timestamp(), str(item[2])))
+    kept, truncated = bounded_prompt_lines([line for _at, line, _id in candidates], cap)
+    used = [str(candidate[2]) for candidate in candidates[: len(kept)]]
+    if truncated:
+        kept = [*kept, TRUNCATED_MARK]
+    if not kept:
+        return "", used
+    body = "\n".join(kept)
+    return f"<project_memory>\n{body}\n</project_memory>", used
+
+
 # --- Project memory ----------------------------------------------------------------------------
 
 
@@ -205,9 +248,10 @@ def memory_context(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> ProjectMemoryContext:
-    """Bounded, ordered entries for a future AI context. Not wired into any prompt yet.
+    """Bounded, ordered entries for an AI context.
 
-    Deletion is hard, so every stored row is active; the only filter is the project scope."""
+    Deletion is hard, so every stored row is active; the only filter is the project scope.
+    Prompt injection itself uses ``project_memory_block`` below."""
     project, role = require_project(db, user, project_id, "viewer")
     total = (
         db.scalar(

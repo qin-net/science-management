@@ -75,7 +75,7 @@ TURN_SCHEMA = {
             "maxItems": MAX_OPEN_QUESTIONS,
         },
     },
-    "required": ["role", "text", "evidence", "uncertainty", "open_questions"],
+    "required": ["role", "text", "evidence", "uncertainty"],
     "additionalProperties": False,
 }
 DEBATE_SCHEMA = {

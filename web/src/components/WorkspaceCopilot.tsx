@@ -114,6 +114,12 @@ export function WorkspaceCopilot({
         提问时，你的问题和这里的项目、文献、任务、笔记、组会与活动摘要会发送给配置的模型服务；
         追问还会发送最近四轮上下文。每个回答都附带服务端核对过的依据，请以依据为准。
       </p>
+      {!project && projects.error && (
+        <div data-testid="copilot-projects-error">
+          <ErrorNotice error={projects.error} />
+          <p className="muted small">项目列表加载失败；本次提问会按整个工作区检索。</p>
+        </div>
+      )}
       {!project && (projects.data?.length ?? 0) > 0 && (
         <label style={{ width: "auto" }}>
           范围（可选）

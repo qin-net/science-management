@@ -608,13 +608,19 @@ def get_execution(
             except runner.RunnerError:
                 outcome = None
             if outcome is not None and outcome.status != "running":
+                # Terminal state is applied at most once: an out-of-order or repeated poll
+                # cannot regress a finished execution back to running. Output is sanitized
+                # to valid UTF-8 and bounded with an explicit truncation marker.
                 row.status = outcome.status
-                row.output = outcome.output[:MAX_EXECUTION_OUTPUT] if outcome.output else None
-                row.error_code = outcome.error_code
-                row.error_message = (
-                    outcome.error_message[:500] if outcome.error_message else None
+                row.output = runner.bound_output(outcome.output, MAX_EXECUTION_OUTPUT)
+                row.error_code = runner.bound_error_code(outcome.error_code)
+                row.error_message = runner.bound_error_message(outcome.error_message)
+                row.duration_ms = (
+                    max(0, outcome.duration_ms)
+                    if isinstance(outcome.duration_ms, int)
+                    and not isinstance(outcome.duration_ms, bool)
+                    else None
                 )
-                row.duration_ms = outcome.duration_ms
                 row.finished_at = utcnow()
                 db.commit()
     response.headers["Cache-Control"] = PRIVATE
@@ -693,16 +699,27 @@ def _allocations(db: Session, resource_id: uuid.UUID) -> list[GpuAllocation]:
     )
 
 
+def _lease_expired(expires_at: datetime | None, now: datetime) -> bool:
+    """A lease is expired at its exact boundary: ``expires_at == now`` is no longer valid.
+
+    SQLAlchemy/psycopg normally return timezone-aware datetimes for ``DateTime(timezone=True)``
+    but a driver returning a naive value would make the comparison raise; treat such a value
+    as UTC instead of skipping expiry forever.
+    """
+
+    if expires_at is None:
+        return False
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return expires_at <= now
+
+
 def _sweep_resource(db: Session, resource: GpuResource, now: datetime) -> None:
     """Expire timed-out grants and promote the FIFO queue into free capacity."""
 
     rows = _allocations(db, resource.id)
     for row in rows:
-        if (
-            row.status == "granted"
-            and row.expires_at is not None
-            and row.expires_at <= now
-        ):
+        if row.status == "granted" and _lease_expired(row.expires_at, now):
             row.status = "expired"
     free = resource.total_count - sum(
         row.gpu_count for row in rows if row.status == "granted"

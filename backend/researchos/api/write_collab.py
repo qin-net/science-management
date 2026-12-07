@@ -264,6 +264,7 @@ def list_threads(
     version_no: int | None = Query(default=None, ge=1, le=2147483647),
     status: Literal["open", "resolved"] | None = Query(default=None),
     field: Literal["title", "outline", "draft"] | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -280,15 +281,18 @@ def list_threads(
         query = query.where(ManuscriptCommentThread.status == status)
     if field is not None:
         query = query.where(ManuscriptCommentThread.field == field)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = list(
         db.scalars(
             query.order_by(
                 ManuscriptCommentThread.created_at.desc(), ManuscriptCommentThread.id.desc()
-            ).limit(limit)
+            )
+            .offset(offset)
+            .limit(limit)
         )
     )
     _private(response)
-    return ManuscriptThreadPage(items=_thread_payload(db, rows), total=len(rows))
+    return ManuscriptThreadPage(items=_thread_payload(db, rows), total=total)
 
 
 @router.post("/comments", response_model=ManuscriptThreadOut, status_code=201)

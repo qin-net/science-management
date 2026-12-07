@@ -1,6 +1,8 @@
 """Project glossary and the translations it touches (specs/014 section 4, G1-G14). Real
 PostgreSQL and parsed PDFs; the language model is the local fake."""
 
+import csv
+import io
 import json
 from datetime import datetime
 
@@ -19,6 +21,18 @@ from tests.test_translations import listed, paper_with_lines, reply, stored, tra
 def terms_url(project_id: str, term_id: str | None = None) -> str:
     base = f"/api/v1/projects/{project_id}/glossary"
     return f"{base}/{term_id}" if term_id else base
+
+
+def export_url(project_id: str) -> str:
+    return f"{terms_url(project_id)}/export"
+
+
+def import_url(project_id: str) -> str:
+    return f"{terms_url(project_id)}/import"
+
+
+def check_url(project_id: str) -> str:
+    return f"{terms_url(project_id)}/check"
 
 
 def add_term(account: Account, project_id: str, source: str, target: str, language: str = "zh"):
@@ -365,3 +379,245 @@ def test_g12_a_concurrent_result_with_the_same_wording_stands(
     expected = "second" if with_term else "first"
     assert by_block(response) == {blocks[0]["id"]: (expected, False)}
     assert [r["text"] for r in stored()] == [expected]
+
+
+# --- READ-14: bulk import, export and an "actually used" check --------------------------------
+
+
+def test_read14_csv_export_round_trips_commas_quotes_newlines_and_cjk(owner: Account):
+    pid = owner.new_project()["id"]
+    source = '叶片, "colour"\n病'
+    target = '叶片，"颜色"\n病'
+    assert add_term(owner, pid, source, target).status_code == 201
+    assert add_term(owner, pid, "rice", "水稻", language="en").status_code == 201
+
+    exported = owner.client.get(export_url(pid), params={"format": "csv"})
+    assert exported.status_code == 200, exported.text
+    assert exported.headers["content-type"].startswith("text/csv")
+    assert exported.headers["content-disposition"] == 'attachment; filename="glossary.csv"'
+    rows = list(csv.reader(io.StringIO(exported.text, newline="")))
+    assert rows[0] == ["language", "source", "target"]
+    assert ["zh", source, target] in rows
+    assert ["en", "rice", "水稻"] in rows
+
+    # The very same bytes import cleanly into another project and export back identically.
+    other = owner.new_project("Other")["id"]
+    imported = owner.client.post(
+        import_url(other), json={"format": "csv", "content": exported.text}
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json() == {"created": 2, "updated": 0, "unchanged": 0, "total": 2}
+    assert owner.client.get(export_url(other), params={"format": "csv"}).text == exported.text
+
+
+def test_read14_json_export_round_trips(owner: Account):
+    pid = owner.new_project()["id"]
+    add_term(owner, pid, "Leaf Blight", "叶枯病")
+    add_term(owner, pid, "rice", "水稻", language="en")
+
+    exported = owner.client.get(export_url(pid), params={"format": "json"})
+    assert exported.status_code == 200, exported.text
+    assert exported.headers["content-type"].startswith("application/json")
+    assert exported.json() == [
+        {"language": "en", "source": "rice", "target": "水稻"},
+        {"language": "zh", "source": "Leaf Blight", "target": "叶枯病"},
+    ]
+
+    other = owner.new_project("Other")["id"]
+    imported = owner.client.post(
+        import_url(other), json={"format": "json", "content": exported.text}
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json() == {"created": 2, "updated": 0, "unchanged": 0, "total": 2}
+    assert owner.client.get(export_url(other), params={"format": "json"}).json() == exported.json()
+
+
+def test_read14_import_rejects_a_bad_header(owner: Account):
+    pid = owner.new_project()["id"]
+    for content in (
+        "language,source\nzh,rice,水稻\n",
+        "language,source,source,extra\nzh,rice,水稻,x\n",
+        "",
+    ):
+        response = owner.client.post(import_url(pid), json={"format": "csv", "content": content})
+        assert response.status_code == 422, response.text
+        assert response.json()["error"]["code"] == "invalid_glossary_file"
+    bad_json = owner.client.post(
+        import_url(pid), json={"format": "json", "content": '{"source": "rice"}'}
+    )
+    assert bad_json.status_code == 422
+    assert bad_json.json()["error"]["code"] == "invalid_glossary_file"
+    assert terms(owner, pid).json()["total"] == 0
+
+
+def test_read14_import_enforces_row_and_byte_limits(owner: Account, monkeypatch):
+    assert glossary_api.IMPORT_MAX_ROWS == 1000
+    assert glossary_api.IMPORT_MAX_BYTES == 1024 * 1024
+    pid = owner.new_project()["id"]
+
+    monkeypatch.setattr(glossary_api, "IMPORT_MAX_ROWS", 2)
+    content = "language,source,target\nzh,a,甲\nzh,b,乙\nzh,c,丙\n"
+    too_many = owner.client.post(import_url(pid), json={"format": "csv", "content": content})
+    assert too_many.status_code == 422
+    assert too_many.json()["error"]["code"] == "glossary_too_many_rows"
+    assert too_many.json()["error"]["details"] == {"limit": 2, "rows": 3}
+    assert terms(owner, pid).json()["total"] == 0
+
+    monkeypatch.setattr(glossary_api, "IMPORT_MAX_ROWS", 1000)
+    monkeypatch.setattr(glossary_api, "IMPORT_MAX_BYTES", 20)
+    oversized = owner.client.post(
+        import_url(pid), json={"format": "csv", "content": "language,source,target\n"}
+    )
+    assert oversized.status_code == 422
+    assert oversized.json()["error"]["code"] == "glossary_file_too_large"
+    assert terms(owner, pid).json()["total"] == 0
+
+
+def test_read14_import_upserts_and_counts(owner: Account):
+    pid = owner.new_project()["id"]
+    add_term(owner, pid, "Leaf Blight", "叶枯病")
+
+    first = owner.client.post(
+        import_url(pid),
+        json={
+            "format": "csv",
+            "content": (
+                "language,source,target\n"
+                "zh,leaf BLIGHT,叶枯病\n"  # same key and target: unchanged
+                "zh,rice,水稻\n"  # new
+                "en,leaf blight,Leaf blight\n"  # new in the other language
+            ),
+        },
+    )
+    assert first.status_code == 200, first.text
+    assert first.json() == {"created": 2, "updated": 0, "unchanged": 1, "total": 3}
+
+    second = owner.client.post(
+        import_url(pid),
+        json={"format": "csv", "content": "language,source,target\nzh,LEAF BLIGHT,叶斑病\n"},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json() == {"created": 0, "updated": 1, "unchanged": 0, "total": 1}
+
+    zh = {t["source"].casefold(): t["target"] for t in terms(owner, pid).json()["items"]}
+    assert zh == {"leaf blight": "叶斑病", "rice": "水稻"}
+    assert terms(owner, pid).json()["total"] == 2
+
+
+def test_read14_duplicate_rows_in_one_file_are_rejected(owner: Account):
+    pid = owner.new_project()["id"]
+    response = owner.client.post(
+        import_url(pid),
+        json={
+            "format": "csv",
+            "content": (
+                "language,source,target\n"
+                "zh,Leaf Blight,甲\n"
+                "zh,leaf BLIGHT,乙\n"  # same key, different case
+            ),
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "duplicate_term_in_file"
+    assert response.json()["error"]["details"] == {"row": 3, "first_row": 2}
+    assert terms(owner, pid).json()["total"] == 0
+
+    as_json = owner.client.post(
+        import_url(pid),
+        json={
+            "format": "json",
+            "content": json.dumps(
+                [
+                    {"language": "zh", "source": "rice", "target": "水稻"},
+                    {"language": "zh", "source": "RICE", "target": "稻"},
+                ]
+            ),
+        },
+    )
+    assert as_json.status_code == 422
+    assert as_json.json()["error"]["code"] == "duplicate_term_in_file"
+    assert terms(owner, pid).json()["total"] == 0
+
+
+def test_read14_check_reports_used_and_missing_case_insensitively(owner: Account):
+    pid = owner.new_project()["id"]
+    add_term(owner, pid, "Leaf Blight", "叶枯病")
+    add_term(owner, pid, "rice", "水稻")
+    add_term(owner, pid, "wheat", "小麦")
+    add_term(owner, pid, "叶枯病", "leaf blight")
+    add_term(owner, pid, "leaf blight", "Leaf blight", language="en")
+
+    zh = owner.client.post(
+        check_url(pid),
+        json={"text": "LEAF BLIGHT and Rice; 叶枯病", "target_language": "zh"},
+    )
+    assert zh.status_code == 200, zh.text
+    assert zh.json() == {
+        "used": ["Leaf Blight", "rice", "叶枯病"],
+        "missing": ["wheat"],
+        "used_total": 3,
+        "missing_total": 1,
+        "truncated": False,
+    }
+
+    en = owner.client.post(
+        check_url(pid),
+        json={"text": "leaf BLIGHT", "target_language": "en"},
+    )
+    assert en.status_code == 200, en.text
+    assert en.json()["used"] == ["leaf blight"]
+    assert en.json()["missing"] == []
+
+    empty = owner.client.post(
+        check_url(pid), json={"text": "nothing here", "target_language": "zh"}
+    )
+    assert empty.json()["used"] == []
+    assert empty.json()["missing"] == ["Leaf Blight", "rice", "wheat", "叶枯病"]
+    assert empty.json()["truncated"] is False
+
+
+def test_read14_export_import_check_respect_project_scope_and_roles(owner: Account):
+    pid = owner.new_project("A")["id"]
+    other = owner.new_project("B")["id"]
+    add_term(owner, pid, "alpha", "阿尔法")
+    viewer = add_member(owner, "viewer")
+    outsider = sign_up()
+
+    assert viewer.client.get(export_url(pid)).status_code == 200
+    assert (
+        viewer.client.post(
+            check_url(pid), json={"text": "alpha", "target_language": "zh"}
+        ).status_code
+        == 200
+    )
+    assert (
+        viewer.client.post(
+            import_url(pid), json={"format": "csv", "content": "language,source,target\nzh,b,乙\n"}
+        ).status_code
+        == 403
+    )
+    assert outsider.client.get(export_url(pid)).status_code == 404
+    assert (
+        outsider.client.post(
+            check_url(pid), json={"text": "alpha", "target_language": "zh"}
+        ).status_code
+        == 404
+    )
+    assert (
+        outsider.client.post(
+            import_url(pid), json={"format": "csv", "content": "language,source,target\n"}
+        ).status_code
+        == 404
+    )
+
+    # Importing into B never touches A, and export only sees the requested project.
+    exported = owner.client.get(export_url(pid)).text
+    assert (
+        owner.client.post(
+            import_url(other), json={"format": "csv", "content": exported}
+        ).status_code
+        == 200
+    )
+    assert [t["source"] for t in terms(owner, pid).json()["items"]] == ["alpha"]
+    assert [t["source"] for t in terms(owner, other).json()["items"]] == ["alpha"]
+    assert terms(owner, owner.new_project("C")["id"]).json()["total"] == 0

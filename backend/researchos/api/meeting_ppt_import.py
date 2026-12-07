@@ -92,7 +92,11 @@ QUESTION_SCHEMA = {
                     "question": {"type": "string"},
                     "rationale": {"type": "string"},
                     "quote": {"type": "string"},
-                    "evidence_numbers": {"type": "array", "items": {"type": "integer"}},
+                    "evidence_numbers": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "maxItems": 20,
+                    },
                 },
                 "required": [
                     "slide_number",
@@ -103,6 +107,7 @@ QUESTION_SCHEMA = {
                 ],
                 "additionalProperties": False,
             },
+            "maxItems": 400,
         }
     },
     "required": ["questions"],
@@ -131,12 +136,17 @@ ANSWER_SCHEMA = {
         "answer": {"type": "string"},
         "citations": {
             "type": "array",
+            "maxItems": 20,
             "items": {
                 "type": "object",
                 "properties": {
                     "slide_number": {"type": "integer"},
                     "quote": {"type": "string"},
-                    "evidence_numbers": {"type": "array", "items": {"type": "integer"}},
+                    "evidence_numbers": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "maxItems": 20,
+                    },
                 },
                 "required": ["slide_number", "quote", "evidence_numbers"],
                 "additionalProperties": False,

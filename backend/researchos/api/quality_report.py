@@ -64,7 +64,9 @@ CLAIM_SCHEMA = {
 }
 REPORT_SCHEMA = {
     "type": "object",
-    "properties": {"claims": {"type": "array", "items": CLAIM_SCHEMA}},
+    "properties": {
+        "claims": {"type": "array", "items": CLAIM_SCHEMA, "maxItems": MAX_MODEL_CLAIMS}
+    },
     "required": ["claims"],
     "additionalProperties": False,
 }

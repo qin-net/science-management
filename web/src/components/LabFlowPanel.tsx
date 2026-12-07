@@ -14,7 +14,7 @@ import {
   type Node,
   type NodeChangeset,
 } from "@xyflow/react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ExperimentTwin } from "@/components/ExperimentTwin";
 import { FLOW_NODE_TYPES, type GraphNodeData } from "@/components/FlowGraphNode";
@@ -96,6 +96,9 @@ function FlowEditorInner({
   onRun,
   running,
   runError,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: {
   projectId: string;
   version: FlowVersionDetail | null;
@@ -107,6 +110,9 @@ function FlowEditorInner({
   onRun: (mode: "manual" | "auto_loop") => Promise<void>;
   running: "manual" | "auto_loop" | null;
   runError: ApiFailure | null;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 }) {
   const { screenToFlowPosition } = useReactFlow();
   const [nodes, setNodes] = useState<Node[]>(() => rfNodes(version?.nodes ?? []));
@@ -398,6 +404,16 @@ function FlowEditorInner({
               </li>
             ))}
           </ul>
+          {hasMore && (
+            <button
+              type="button"
+              data-testid="flow-history-load-more"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+            >
+              {loadingMore ? "加载中…" : "加载更早版本"}
+            </button>
+          )}
         </aside>
 
         <div
@@ -681,12 +697,31 @@ export function LabFlowPanel({
   projectId: string;
   canWrite: boolean;
 }) {
+  const PAGE = 50;
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const [loadedVersions, setLoadedVersions] = useState<FlowVersionSummary[]>([]);
+  const [hasMoreVersions, setHasMoreVersions] = useState(false);
   const versions = useResource(
-    () => api<FlowVersionSummary[]>(`/projects/${projectId}/lab/flows?limit=50`),
-    projectId,
+    () =>
+      api<FlowVersionSummary[]>(
+        `/projects/${projectId}/lab/flows?limit=${PAGE}&offset=${historyOffset}`,
+      ),
+    `${projectId}:${historyOffset}`,
   );
+  useEffect(() => {
+    if (!versions.data) return;
+    setHasMoreVersions(versions.data.length === PAGE);
+    setLoadedVersions((previous) => {
+      if (historyOffset === 0) return versions.data!;
+      const seen = new Set(previous.map((item) => item.id));
+      return [...previous, ...versions.data!.filter((item) => !seen.has(item.id))];
+    });
+  }, [versions.data, historyOffset]);
+  useEffect(() => {
+    setHistoryOffset(0);
+  }, [projectId]);
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
-  const activeId = selectedVersion ?? versions.data?.[0]?.id ?? null;
+  const activeId = selectedVersion ?? loadedVersions[0]?.id ?? null;
   const detail = useResource<FlowVersionDetail | null>(
     () =>
       activeId
@@ -700,7 +735,9 @@ export function LabFlowPanel({
   const [runError, setRunError] = useState<ApiFailure | null>(null);
 
   async function saved(value: FlowVersionDetail) {
-    await versions.reload();
+    // A new version belongs to the newest page; go back there so it is visible.
+    if (historyOffset === 0) await versions.reload();
+    else setHistoryOffset(0);
     setSelectedVersion(value.id);
     setRefresh((current) => current + 1);
   }
@@ -740,7 +777,7 @@ export function LabFlowPanel({
               key={detail.data?.id ?? "new-flow"}
               projectId={projectId}
               version={detail.data}
-              versions={versions.data ?? []}
+              versions={loadedVersions}
               selectedVersionId={activeId}
               canWrite={canWrite}
               onSelectVersion={setSelectedVersion}
@@ -748,6 +785,9 @@ export function LabFlowPanel({
               onRun={run}
               running={running}
               runError={runError}
+              hasMore={hasMoreVersions}
+              loadingMore={versions.loading}
+              onLoadMore={() => setHistoryOffset(loadedVersions.length)}
             />
           )}
           {detail.error && <ErrorNotice error={detail.error} onRetry={detail.reload} />}

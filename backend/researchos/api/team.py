@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import Uuid, and_, func, literal, or_, select, union_all
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from researchos import collaboration, team_roles
@@ -248,9 +249,7 @@ def _titles(
         if not ids:
             continue
         rows = db.execute(
-            select(table.id, column).where(
-                table.id.in_(ids), workspace_column == workspace_id
-            )
+            select(table.id, column).where(table.id.in_(ids), workspace_column == workspace_id)
         ).all()
         for object_id, title in rows:
             titles[object_type, object_id] = title
@@ -444,9 +443,7 @@ def _project_scope(
         statement = statement.where(Project.status == status)
     rows = list(
         db.scalars(
-            statement.order_by(Project.created_at.desc(), Project.id).limit(
-                PROJECT_SCAN_LIMIT + 1
-            )
+            statement.order_by(Project.created_at.desc(), Project.id).limit(PROJECT_SCAN_LIMIT + 1)
         )
     )
     truncated = len(rows) > PROJECT_SCAN_LIMIT
@@ -746,7 +743,7 @@ def _feedback_items(
         select(WeeklyReportVersion, Project.name, Project.status)
         .join(Project, Project.id == WeeklyReportVersion.project_id)
         .where(WeeklyReportVersion.project_id.in_(project_ids))
-        .distinct(WeeklyReportVersion.project_id)
+        .ext(distinct_on(WeeklyReportVersion.project_id))
         .order_by(
             WeeklyReportVersion.project_id,
             WeeklyReportVersion.created_at.desc(),
@@ -1233,18 +1230,14 @@ class LabViewOut(BaseModel):
     privacy_note: str
 
 
-def _lab_shared_resources(
-    db: Session, project_ids: set[uuid.UUID]
-) -> LabSharedResources:
+def _lab_shared_resources(db: Session, project_ids: set[uuid.UUID]) -> LabSharedResources:
     empty = LabSharedResources(
         papers=0, datasets=0, environments=0, artifacts=0, manuscripts=0, meetings=0
     )
     if not project_ids:
         return empty
     papers = (
-        db.scalar(
-            select(func.count()).select_from(Paper).where(Paper.project_id.in_(project_ids))
-        )
+        db.scalar(select(func.count()).select_from(Paper).where(Paper.project_id.in_(project_ids)))
         or 0
     )
     datasets = environments = 0
@@ -1620,8 +1613,7 @@ def _recommendation_signals(db: Session, workspace_id: uuid.UUID) -> _Signals:
     truncated = truncated or len(project_rows) > PROJECT_SCAN_LIMIT
     projects = project_rows[:PROJECT_SCAN_LIMIT]
     project_map = {
-        project.id: (project.name, cast(TeamStatus, project.status))
-        for project in projects
+        project.id: (project.name, cast(TeamStatus, project.status)) for project in projects
     }
     project_ids = set(project_map)
     for project in projects:
@@ -1709,8 +1701,12 @@ def _recommendation_signals(db: Session, workspace_id: uuid.UUID) -> _Signals:
             _add_member_project(involved, member_ids, created_by, project_id)
 
         dimension_rows = db.execute(
-            select(MatrixDimension.id, MatrixDimension.project_id, MatrixDimension.name,
-                   MatrixDimension.created_by)
+            select(
+                MatrixDimension.id,
+                MatrixDimension.project_id,
+                MatrixDimension.name,
+                MatrixDimension.created_by,
+            )
             .where(MatrixDimension.project_id.in_(project_ids))
             .order_by(MatrixDimension.project_id, MatrixDimension.position, MatrixDimension.id)
             .limit(OBJECT_SIGNAL_LIMIT + 1)
@@ -1860,8 +1856,9 @@ def _shared_methods(
     mine, theirs = signals.methods.get(viewer, {}), signals.methods.get(member, {})
     items: list[OverlapMethod] = []
     for dimension, term in sorted(set(mine) & set(theirs)):
-        mine_items, their_items = _unique_evidence(mine[(dimension, term)]), _unique_evidence(
-            theirs[(dimension, term)]
+        mine_items, their_items = (
+            _unique_evidence(mine[(dimension, term)]),
+            _unique_evidence(theirs[(dimension, term)]),
         )
         if mine_items and their_items:
             items.append(
@@ -1953,10 +1950,7 @@ def collaboration_recommendations(
                 set(signals.paper_titles.get(user.id, {}))
                 & set(signals.paper_titles.get(member_id, {}))
             )
-            + len(
-                set(signals.methods.get(user.id, {}))
-                & set(signals.methods.get(member_id, {}))
-            )
+            + len(set(signals.methods.get(user.id, {})) & set(signals.methods.get(member_id, {})))
         )
         if total_shared == 0:
             continue
@@ -1964,19 +1958,12 @@ def collaboration_recommendations(
         reason = _reason(projects, topics, papers, methods)
         if not reason:
             continue
-        score = (
-            3 * len(topics)
-            + 3 * len(papers)
-            + 2 * len(methods)
-            + len(projects)
-        )
+        score = 3 * len(topics) + 3 * len(papers) + 2 * len(methods) + len(projects)
         candidates.append(
             CollaborationCandidate(
                 viewer_id=user.id,
                 member_id=member_id,
-                member=RecommendationMember(
-                    user_id=member_id, display_name=member_name
-                ),
+                member=RecommendationMember(user_id=member_id, display_name=member_name),
                 score=score,
                 overlap=RecommendationOverlap(
                     projects=projects,
@@ -2015,7 +2002,5 @@ def collaboration_recommendations(
         limit=limit,
         truncated=truncated,
         signals_truncated=signals.truncated,
-        privacy=RecommendationPrivacy(
-            **cast("dict[str, Any]", RECOMMENDATION_PRIVACY)
-        ),
+        privacy=RecommendationPrivacy(**cast("dict[str, Any]", RECOMMENDATION_PRIVACY)),
     )

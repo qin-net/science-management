@@ -6,7 +6,12 @@ import { ErrorNotice, Loading, formatTime } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 import { useResource } from "@/lib/useResource";
 
-type Summary = { id: string; title: string; outcome: "completed" | "failed"; created_at: string };
+type Summary = {
+  id: string;
+  title: string;
+  outcome: "pending" | "completed" | "failed";
+  created_at: string;
+};
 type Input = { id: string; name: string; version: string; source: string; sha256: string | null };
 type Kind = "dataset" | "environment";
 type Metric = { name: string; unit: string; value: number };
@@ -33,7 +38,7 @@ const EXECUTION_LABEL: Record<string, string> = {
 function executionActive(execution: Execution | null): boolean {
   return execution?.status === "submitted" || execution?.status === "running";
 }
-const OUTCOME = { completed: "已完成", failed: "失败" };
+const OUTCOME = { pending: "待观察", completed: "已完成", failed: "失败" };
 const LABELS = { commit: "Git 提交", dataset_version: "数据版本", environment: "环境", seed: "随机种子", parameters: "参数", result: "结果或失败说明" } as const;
 const LIMIT = 10;
 

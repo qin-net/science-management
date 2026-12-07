@@ -44,9 +44,9 @@ START_TIMEOUT_SECONDS = 60
 CONTROL_PORT = 8101
 
 sys.path.insert(0, str(BACKEND))
-from tests import pdf_samples  # noqa: E402
-from tests.fake_model import FakeModel, ModelReply, answer, message_reply  # noqa: E402
-from tests.fake_upstream import ARXIV_EMPTY, FakeUpstream, Reply  # noqa: E402
+from tests import pdf_samples
+from tests.fake_model import FakeModel, ModelReply, answer, message_reply
+from tests.fake_upstream import ARXIV_EMPTY, FakeUpstream, Reply
 
 JSON = {"Content-Type": "application/json"}
 EMPTY = {
@@ -1471,7 +1471,7 @@ def start_control(
                     payload = {"query": seen[-1].query if seen else None}
                 else:
                     status, payload = 404, {"ok": False}
-            except Exception as exc:  # report to the test instead of hanging it
+            except Exception as exc:  # noqa: BLE001 - report to the test instead of hanging it
                 status, payload = 500, {"ok": False, "error": repr(exc)}
             body = json.dumps(payload).encode()
             self.send_response(status)
@@ -1524,7 +1524,7 @@ def wait_for(url: str, process: subprocess.Popen) -> None:
         if process.poll() is not None:
             raise RuntimeError(f"{process.args} exited with {process.returncode}")
         try:
-            with urllib.request.urlopen(url, timeout=2) as response:  # noqa: S310
+            with urllib.request.urlopen(url, timeout=2) as response:
                 if response.status == 200:
                     return
         except (urllib.error.URLError, TimeoutError):
@@ -1738,7 +1738,10 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
             else "",
         }
         return subprocess.run(
-            [npm, "exec", "--", "playwright", "test", *argv], cwd=WEB, env=test_env
+            [npm, "exec", "--", "playwright", "test", *argv],
+            cwd=WEB,
+            env=test_env,
+            check=False,
         ).returncode
     finally:
         control.shutdown()

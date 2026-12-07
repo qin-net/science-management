@@ -9,6 +9,11 @@ time. Changing the password therefore invalidates every outstanding token. Used 
 are kept in a bounded process-local set so a token cannot be replayed within one process.
 Multiple API workers each have their own set; a shared store would be needed for strict
 cross-worker single use (documented limitation).
+
+The request endpoint is rate limited per normalised email address with a bounded, process-local
+fixed window. Confirm is intentionally not rate limited in-process: a reset token is a 256-bit
+HMAC and expires after 30 minutes, so guessing is not feasible, and the endpoint only acts on a
+token that already passed signature and replay checks.
 """
 
 import base64
@@ -20,6 +25,7 @@ import os
 import secrets
 import threading
 import time
+from collections import deque
 from datetime import UTC, datetime
 from urllib.parse import quote
 
@@ -29,6 +35,16 @@ from researchos.notification_worker import DeliveryError, send_email
 log = logging.getLogger("researchos.auth.password_reset")
 
 RESET_TTL_SECONDS = 30 * 60
+# Abuse bound for the unauthenticated request endpoint: at most five reset emails for the same
+# normalised address per window. Per-process like the used-token set; a shared store is the
+# documented multi-worker limitation. Both known and unknown addresses are counted, so the
+# limit itself cannot be used to enumerate accounts. The address table is capped so a flood of
+# distinct addresses cannot grow it without bound.
+RESET_REQUESTS_PER_WINDOW = 5
+RESET_REQUEST_WINDOW_SECONDS = 15 * 60
+MAX_TRACKED_RESET_ADDRESSES = 10_000
+_request_lock = threading.Lock()
+_request_windows: dict[str, deque[float]] = {}
 # Argon2's encoded hash starts with the same algorithm/parameter header for every row, so a
 # longer prefix is needed to include the per-user salt and actually bind the token to the
 # current password. The value is not used as a credential.
@@ -46,6 +62,24 @@ def reset_secret() -> str:
 
 def reset_available() -> bool:
     return bool(reset_secret())
+
+
+def allow_request(email: str) -> bool:
+    """Count one reset request for an address, whether or not the account exists."""
+    key = email.strip().lower()
+    now = time.monotonic()
+    with _request_lock:
+        if key not in _request_windows and len(_request_windows) >= MAX_TRACKED_RESET_ADDRESSES:
+            # Bounded memory under a flood of distinct addresses. An evicted address starts a
+            # fresh window, which is an acceptable trade-off for staying available.
+            _request_windows.pop(next(iter(_request_windows)))
+        window = _request_windows.setdefault(key, deque())
+        while window and window[0] <= now - RESET_REQUEST_WINDOW_SECONDS:
+            window.popleft()
+        if len(window) >= RESET_REQUESTS_PER_WINDOW:
+            return False
+        window.append(now)
+        return True
 
 
 def _b64encode(value: bytes) -> str:

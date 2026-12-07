@@ -1,8 +1,14 @@
 """Notebook snapshots, the external runner seam and GPU allocation rules (LAB-08/09/11)."""
 
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import update
+from sqlalchemy.orm import Session
 
 from researchos import runner
+from researchos.db import get_engine
+from researchos.models import GpuAllocation
 from tests.conftest import add_member
 
 
@@ -470,3 +476,116 @@ def test_gpu_capacity_queue_and_deny_rules(owner, outsider):
         json={"resource_id": resource["id"], "gpu_count": 1, "duration_minutes": 15},
     ).status_code == 409
     assert viewer.client.get(resources).status_code == 200
+
+
+def test_execution_output_is_bounded_sanitized_and_keeps_partial_failure(
+    owner, monkeypatch
+):
+    project = owner.new_project()
+    pid = project["id"]
+    item = _create(owner, pid, cells=_cells(("code", "print(1)")))
+    base = f"/api/v1/projects/{pid}/notebooks/{item['id']}"
+    payload = {"version_id": item["version_id"], "cell_id": item["cells"][0]["id"]}
+
+    huge = FakeAdapter(
+        [runner.RunnerOutcome(status="succeeded", output="A" * 30_000 + "\ud800")]
+    )
+    monkeypatch.setattr(runner, "get_adapter", lambda settings: huge)
+    created = owner.client.post(f"{base}/executions", json=payload).json()
+    resolved = owner.client.get(f"{base}/executions/{created['id']}").json()
+    assert resolved["status"] == "succeeded"
+    output = resolved["output"]
+    assert output is not None and len(output) <= 20_000
+    assert output.endswith(runner.TRUNCATION_MARKER)
+    output.encode("utf-8")  # lone surrogates were removed, not propagated
+
+    partial = FakeAdapter(
+        [
+            runner.RunnerOutcome(
+                status="failed",
+                output="before the kernel died\n",
+                error_code="jupyter_kernel_dead",
+                error_message="the kernel channel closed",
+            )
+        ]
+    )
+    monkeypatch.setattr(runner, "get_adapter", lambda settings: partial)
+    dying = owner.client.post(f"{base}/executions", json=payload).json()
+    failed = owner.client.get(f"{base}/executions/{dying['id']}").json()
+    assert failed["status"] == "failed"
+    assert failed["output"] == "before the kernel died\n"
+    assert failed["error_code"] == "jupyter_kernel_dead"
+
+
+def test_terminal_execution_polling_is_idempotent_and_out_of_order_safe(owner, monkeypatch):
+    project = owner.new_project()
+    pid = project["id"]
+    item = _create(owner, pid, cells=_cells(("code", "print(1)")))
+    base = f"/api/v1/projects/{pid}/notebooks/{item['id']}"
+
+    adapter = FakeAdapter(
+        [
+            runner.RunnerOutcome(status="succeeded", output="42\n", duration_ms=5),
+            # A later/duplicate poll reports running; it must not regress the terminal row.
+            runner.RunnerOutcome(status="running"),
+        ]
+    )
+    monkeypatch.setattr(runner, "get_adapter", lambda settings: adapter)
+    created = owner.client.post(
+        f"{base}/executions",
+        json={"version_id": item["version_id"], "cell_id": item["cells"][0]["id"]},
+    ).json()
+    first = owner.client.get(f"{base}/executions/{created['id']}").json()
+    second = owner.client.get(f"{base}/executions/{created['id']}").json()
+    assert first["status"] == "succeeded" and first["output"] == "42\n"
+    assert second == first
+    assert adapter.polls == ["job-001"]
+
+
+def test_gpu_lease_expires_at_exact_boundary_and_promotes_queue(owner, monkeypatch):
+    import researchos.api.lab_notebook as lab_notebook_api
+
+    project = owner.new_project()
+    pid = project["id"]
+    resources = f"/api/v1/projects/{pid}/gpu-resources"
+    allocations = f"/api/v1/projects/{pid}/gpu-allocations"
+
+    resource = owner.client.post(
+        resources,
+        json={"name": "A100", "gpu_model": "A100 80GB", "memory_gb": 80, "total_count": 1},
+    ).json()
+    first = owner.client.post(
+        allocations,
+        json={"resource_id": resource["id"], "gpu_count": 1, "duration_minutes": 60},
+    ).json()
+    waiting = owner.client.post(
+        allocations,
+        json={"resource_id": resource["id"], "gpu_count": 1, "duration_minutes": 15},
+    ).json()
+    assert first["status"] == "granted" and waiting["status"] == "queued"
+
+    boundary = datetime(2030, 1, 1, tzinfo=UTC)
+    with Session(get_engine()) as session:
+        session.execute(
+            update(GpuAllocation)
+            .where(GpuAllocation.id == uuid.UUID(first["id"]))
+            .values(expires_at=boundary)
+        )
+        session.commit()
+
+    # One second before the boundary the grant is still active and the queue waits.
+    monkeypatch.setattr(
+        lab_notebook_api, "utcnow", lambda: boundary - timedelta(seconds=1)
+    )
+    before = owner.client.get(allocations).json()
+    assert next(row for row in before if row["id"] == first["id"])["status"] == "granted"
+    assert next(row for row in before if row["id"] == waiting["id"])["status"] == "queued"
+
+    # At exactly expires_at the lease is expired and the FIFO waiter is promoted.
+    monkeypatch.setattr(lab_notebook_api, "utcnow", lambda: boundary)
+    at_boundary = owner.client.get(allocations).json()
+    expired = next(row for row in at_boundary if row["id"] == first["id"])
+    promoted = next(row for row in at_boundary if row["id"] == waiting["id"])
+    assert expired["status"] == "expired"
+    assert promoted["status"] == "granted"
+    assert promoted["granted_at"] is not None and promoted["expires_at"] is not None

@@ -9,6 +9,7 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import defusedxml.ElementTree as ET
 import pytest
 from sqlalchemy import create_engine, inspect, text
 
@@ -22,6 +23,7 @@ from tests.conftest import (
     add_member,
     sign_up,
 )
+from tests.test_ask import ask, parsed_paper, reply_with, sent_prompt
 
 
 def api(project_id: str, suffix: str = "") -> str:
@@ -555,6 +557,67 @@ def test_d7_decision_events_name_fields_and_hold_no_words(owner: Account):
 
 
 # --- D9: migration round trip --------------------------------------------------------------------
+
+
+# --- BRAIN-07: project memory reaches prompts, bounded and project-scoped -----------------------
+
+
+def test_brain07_project_memory_reaches_answers_scoped_and_newest_first(owner, model_api):
+    project = owner.new_project("Mine")["id"]
+    other = owner.new_project("Other")["id"]
+    parsed_paper(owner, project, "alpha")
+    fact = make_memory(owner, project, "Our dataset", kind="fact", body="MIMIC subset")
+    constraint = make_memory(
+        owner, project, "No external data", kind="constraint", body="privacy"
+    )
+    decision = make_decision(owner, project, "Use the small model")
+    make_memory(owner, other, "Foreign fact", kind="fact", body="foreign-body")
+    make_decision(owner, other, "Foreign decision")
+
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+    assert ask(owner, project, "Which dataset?").status_code == 200
+    content = sent_prompt(model_api)
+    root = ET.fromstring(f"<root>{content}</root>")
+    block = root.find("project_memory")
+    assert block is not None
+    joined = "".join(block.itertext())
+    for label in (
+        f"[project-memory:{fact['id']}] fact",
+        f"[project-memory:{constraint['id']}] constraint",
+        f"[project-memory:{decision['id']}] decision",
+    ):
+        assert label in joined
+    assert "MIMIC subset" in joined and "privacy" in joined
+    assert "Foreign fact" not in joined and "foreign-body" not in joined
+
+    # Newest first: the decision was written last.
+    lines = joined.strip("\n").split("\n")
+    decision_line = next(i for i, line in enumerate(lines) if decision["id"] in line)
+    fact_line = next(i for i, line in enumerate(lines) if fact["id"] in line)
+    assert decision_line < fact_line
+
+
+def test_brain07_long_project_memory_truncates_on_line_boundaries(owner, model_api):
+    project = owner.new_project()["id"]
+    parsed_paper(owner, project, "alpha")
+    added = [
+        make_memory(owner, project, f"entry {index}", kind="fact", body="b" * 300)
+        for index in range(10)
+    ]
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+
+    assert ask(owner, project).status_code == 200
+    content = sent_prompt(model_api)
+    inner = content.split("<project_memory>", 1)[1].split("</project_memory>", 1)[0]
+    lines = inner.strip("\n").split("\n")
+    assert lines[-1] == "（已截断）"
+    kept = lines[:-1]
+    expected = {
+        f"[project-memory:{item['id']}] fact: {item['title']} — {item['body']}" for item in added
+    }
+    assert 0 < len(kept) < len(added)
+    assert set(kept) <= expected  # whole lines only, never a mid-line cut
+    assert sum(len(line) for line in kept) + len(kept) - 1 <= 2000
 
 
 def test_d9_migration_0044_roundtrip():

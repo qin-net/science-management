@@ -123,9 +123,9 @@ def load_graph(path):
 def check_coverage(nodes):
     document = (ROOT / "ResearchOS开发文档.md").read_text(encoding="utf-8")
     mapping = (ROOT / "specs/REQUIREMENTS.md").read_text(encoding="utf-8")
-    features = set(re.findall(rf"^\| ({ID}) \|", document, re.M))
+    features = set(re.findall(rf"^\| ({ID}) \|", document, re.MULTILINE))
     row = rf"^\| ({ID}) \| [^|\n]* \| [^|\n]* \| ([^|\n]*?) \|"
-    requirements = dict(re.findall(row, mapping, re.M))
+    requirements = dict(re.findall(row, mapping, re.MULTILINE))
     specs = {p.name[:3] for p in (ROOT / "specs").glob("[0-9][0-9][0-9]-*.md")}
     covered = {req for node in nodes.values() for req in node["requirements"]}
     referenced = {spec for node in nodes.values() for spec in node.get("specs", [])}

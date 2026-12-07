@@ -38,6 +38,8 @@ const GRAPH_HEIGHT = 560;
 
 const TYPE_COLORS: Record<BrainGraphNodeType, string> = {
   paper: "#62c9cf",
+  author: "#d49a6a",
+  direction: "#7fbf9a",
   method: "#b18cf2",
   experiment: "#e7b874",
   dataset: "#7fc97f",
@@ -47,6 +49,7 @@ const TYPE_COLORS: Record<BrainGraphNodeType, string> = {
   question: "#6ee7d2",
   hypothesis: "#f0a6ca",
   technique: "#a0a8b8",
+  draft: "#c9a3ff",
 };
 
 const OBJECT_LABELS: Record<string, string> = {

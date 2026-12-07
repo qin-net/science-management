@@ -3,8 +3,8 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from researchos import events
@@ -109,10 +109,20 @@ def _event(
 @router.get("", response_model=SubmissionDeadlinesPage)
 def list_submissions(
     project_id: uuid.UUID,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=LIST_LIMIT, ge=1, le=LIST_LIMIT),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> SubmissionDeadlinesPage:
     project, role = require_project(db, user, project_id, "viewer")
+    total = (
+        db.scalar(
+            select(func.count())
+            .select_from(SubmissionDeadline)
+            .where(SubmissionDeadline.project_id == project.id)
+        )
+        or 0
+    )
     rows = list(
         db.scalars(
             select(SubmissionDeadline)
@@ -122,11 +132,12 @@ def list_submissions(
                 SubmissionDeadline.created_at.desc(),
                 SubmissionDeadline.id,
             )
-            .limit(LIST_LIMIT)
+            .offset(offset)
+            .limit(limit)
         )
     )
     now = datetime.now(UTC)
-    return SubmissionDeadlinesPage(items=_render(project, role, rows, now), total=len(rows))
+    return SubmissionDeadlinesPage(items=_render(project, role, rows, now), total=total)
 
 
 @router.post("", response_model=SubmissionDeadlineOut, status_code=201)

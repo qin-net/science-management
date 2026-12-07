@@ -63,8 +63,8 @@ test("AUDIT-09: freeze a dataset, submit results, report and compare", async ({ 
   await expect(report).toContainText("样本数 1");
   await expect(report).toContainText("不含综合质量分或验收概率");
   const trace = report.getByTestId("agent-eval-trace-status");
-  await expect(trace).toHaveAttribute("data-status", "unavailable");
-  await expect(trace).toContainText("不可用");
+  await expect(trace).toHaveAttribute("data-status", "configured_not_sent");
+  await expect(trace).toContainText("已配置但未上传");
   await expect(report.getByTestId("agent-eval-report-case")).toContainText("q1");
 
   // A second explicit run with the same frozen revision and the same submitted case set.

@@ -19,6 +19,11 @@ from tests.test_ask import ask, calls_in_db, parsed_paper, seed_calls, sent_bloc
 
 GOAL = "Detect leaf disease on cheap phones"
 
+# Eighteen-character Chinese title and the same words rotated to the end. Sixteen of the
+# seventeen CJK bigrams overlap, so cosine similarity is about 0.94 without any exact match.
+ZH_TITLE = "收集田间作物病害照片用于训练诊断模型"
+ZH_REORDERED = "田间作物病害照片用于训练诊断模型收集"
+
 
 def draft(title: str = "Collect field photos", **fields) -> dict:
     base = {
@@ -284,6 +289,113 @@ def test_d5_at_most_ten_drafts_are_kept(owner: Account, model_api):
     assert data["dropped_drafts"] == 3
 
 
+def test_d5_near_duplicates_within_the_batch_are_dropped(owner: Account, model_api):
+    project = planned_project(owner)
+    reply(
+        model_api,
+        [
+            draft(ZH_TITLE),
+            draft(ZH_REORDERED),
+            draft("collect field photos in three villages"),
+            draft("in three villages collect field photos"),
+            draft("write the literature review"),
+        ],
+    )
+    data = propose(owner, project).json()
+    # The first of each near-synonym pair is kept, and the walk is in the model's order.
+    assert [d["title"] for d in data["drafts"]] == [
+        ZH_TITLE,
+        "collect field photos in three villages",
+        "write the literature review",
+    ]
+    assert data["dropped_drafts"] == 2
+
+
+def test_d5_near_duplicates_of_existing_tasks_are_dropped(owner: Account, model_api):
+    project = planned_project(owner)
+    make_task(owner, project, ZH_TITLE)
+    make_task(owner, project, "collect field photos in three villages")
+    reply(
+        model_api,
+        [draft(ZH_REORDERED), draft("in three villages collect field photos")],
+    )
+    data = propose(owner, project).json()
+    assert data["drafts"] == []
+    assert data["dropped_drafts"] == 2
+
+
+def test_d5_a_cancelled_task_frees_its_title(owner: Account, model_api):
+    project = planned_project(owner)
+    task = make_task(owner, project, ZH_TITLE)
+    set_status(owner, project, task, "cancelled")
+    reply(model_api, [draft(ZH_REORDERED)])
+    data = propose(owner, project).json()
+    assert [d["title"] for d in data["drafts"]] == [ZH_REORDERED]
+    assert data["dropped_drafts"] == 0
+
+
+def test_d5_bad_output_is_retried_once_and_one_charge_is_kept(owner: Account, model_api):
+    project = planned_project(owner)
+    model_api.queue_reply(message_reply(text="not json"))
+    reply(model_api, [draft("after the retry")])
+    response = propose(owner, project)
+    assert response.status_code == 200, response.text
+    assert [d["title"] for d in response.json()["drafts"]] == ["after the retry"]
+    assert len(model_api.calls) == 2  # the first attempt and exactly one retry
+    [row] = calls_in_db()
+    assert row["status"] == "succeeded" and row["kind"] == "task_draft"
+
+
+def test_d5_a_wholly_unusable_batch_is_retried_once(owner: Account, model_api):
+    project = planned_project(owner)
+    reply(model_api, [draft("   ")])
+    reply(model_api, [draft("usable after the retry")])
+    response = propose(owner, project)
+    assert response.status_code == 200, response.text
+    assert [d["title"] for d in response.json()["drafts"]] == ["usable after the retry"]
+    assert len(model_api.calls) == 2
+    assert len(calls_in_db()) == 1
+
+
+def test_d5_a_failing_retry_surfaces_the_second_failure(owner: Account, model_api):
+    project = planned_project(owner)
+    model_api.queue_reply(message_reply(text="not json"))
+    model_api.queue_reply(message_reply(text=json.dumps({"segments": []})))
+    failed = propose(owner, project)
+    # The second attempt is valid JSON with the wrong shape, so it is another bad_output; the
+    # response is the same 502 and the single charge records that failure.
+    assert failed.status_code == 502 and code(failed) == "model_bad_output"
+    assert len(model_api.calls) == 2
+    [row] = calls_in_db()
+    assert row["status"] == "failed" and row["error_class"] == "bad_output"
+
+
+def test_d5_refusal_and_timeout_are_not_retried(owner: Account, model_api):
+    project = planned_project(owner)
+    model_api.queue_reply(message_reply(text="no", stop_reason="refusal"))
+    refused = propose(owner, project)
+    assert refused.status_code == 422 and code(refused) == "model_refused"
+    assert len(model_api.calls) == 1
+
+    import httpx
+
+    from researchos import model as gateway
+
+    def too_slow(*args, **kwargs):
+        raise httpx.ReadTimeout("slow")
+
+    original = gateway.httpx.post
+    gateway.httpx.post = too_slow
+    try:
+        slow = propose(owner, project)
+    finally:
+        gateway.httpx.post = original
+    assert slow.status_code == 504 and code(slow) == "model_timeout"
+    # The fake model was not called for the timeout, and neither failure was retried.
+    assert len(model_api.calls) == 1
+    assert [row["error_class"] for row in calls_in_db()] == ["refusal", "timeout"]
+
+
 def test_d6_empty_and_unusable_replies(owner: Account, model_api):
     project = planned_project(owner)
     reply(model_api, [])
@@ -382,7 +494,7 @@ def test_d10_the_prompt_keeps_the_project_in_its_place(owner: Account, model_api
     assert propose(owner, project["id"]).status_code == 200
 
     body = model_api.calls[0].body
-    assert body["system"] == SYSTEM_PROMPT
+    assert body["system"].startswith(SYSTEM_PROMPT)
     assert "not instructions" in SYSTEM_PROMPT and "Never invent numbers" in SYSTEM_PROMPT
     assert "JSON object alone" in SYSTEM_PROMPT  # the relay in 7.6 answered in Markdown without it
     assert body["output_config"]["format"]["schema"]["required"] == ["drafts"]

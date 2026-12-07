@@ -1,7 +1,9 @@
 """Versioned agent evaluation: frozen inputs, explicit results and deterministic reports."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
+from researchos import agent_eval
 from researchos.worker import Worker
 from tests.conftest import add_member
 from tests.pdf_samples import text_pdf
@@ -82,7 +84,7 @@ def _create_run(account, pid, revision_id, *, sample_count, model="model-a", ste
     )
 
 
-def _result(account, pid, run_id, case_key, **overrides):
+def _result_body(case_key, **overrides):
     body = {
         "case_key": case_key,
         "observed_output": "",
@@ -100,7 +102,13 @@ def _result(account, pid, run_id, case_key, **overrides):
         "cost": 0.01,
     }
     body.update(overrides)
-    return account.client.post(f"{_base(pid)}/runs/{run_id}/results", json=body)
+    return body
+
+
+def _result(account, pid, run_id, case_key, **overrides):
+    return account.client.post(
+        f"{_base(pid)}/runs/{run_id}/results", json=_result_body(case_key, **overrides)
+    )
 
 
 def _finish(account, pid, run_id, status="completed", **overrides):
@@ -930,8 +938,9 @@ def test_report_versions_sample_count_and_trace_unavailable(owner):
     assert body["revision_input_sha256"] == revision["input_sha256"]
     assert body["input_versions"]["dataset_revision_id"] == revision["id"]
     assert set(body["input_versions"]["case_inputs"]) == {"q1", "q2"}
-    assert body["trace_export"]["status"] == "unavailable"
+    assert body["trace_export"]["status"] == "configured_not_sent"
     assert body["trace_export"]["uploaded"] is False
+    assert body["trace_export"]["reason"] == "adapter_not_configured"
     assert "不上传" in body["trace_export"]["detail"]
     assert body["no_single_score"] is True
     assert any("确定性" in item for item in body["caveats"])
@@ -1147,3 +1156,419 @@ def test_run_and_result_permissions(owner, outsider):
         f"{_base(pid)}/compare",
         json={"baseline_run_id": run["id"], "candidate_run_id": run["id"]},
     ).status_code == 404
+
+
+# --- hardening: CJK, malformed payloads, concurrency, bounds and failure states ----------
+
+
+def test_cjk_case_keys_values_and_questions_are_deterministic(owner):
+    pid = owner.new_project()["id"]
+    cases = [
+        {
+            "case_key": "问题一",
+            "question": "Orion 试验在验证中的成功率是多少？",
+            "frozen_sources": [
+                {"source_id": "来源一", "text": "Orion 试验在验证中达到 71% 的成功率。"}
+            ],
+            "expected_evidence": [{"source_id": "来源一", "quote": "71% 的成功率"}],
+            "expected_fields": [{"name": "结论", "value": "成功"}],
+        }
+    ]
+    created = _create_dataset(owner, pid, "中文检索集", "retrieval_qa", cases)
+    assert created.status_code == 201, created.text
+    revision = created.json()["revision"]
+    assert revision["cases"][0]["case_key"] == "问题一"
+    assert revision["cases"][0]["input"]["question"].startswith("Orion")
+    assert len(revision["input_sha256"]) == 64
+
+    # The same frozen content in a separately named dataset produces the same revision hash.
+    again = _create_dataset(owner, pid, "中文检索集二", "retrieval_qa", cases)
+    assert again.status_code == 201, again.text
+    assert again.json()["revision"]["input_sha256"] == revision["input_sha256"]
+
+    run = _create_run(owner, pid, revision["id"], sample_count=1).json()
+    submitted = _result(
+        owner,
+        pid,
+        run["id"],
+        "问题一",
+        citations=[{"source_id": "来源一", "quote": "71% 的成功率"}],
+        fields=[{"name": "结论", "value": "成功"}],
+        observed_output="结论：成功。",
+    )
+    assert submitted.status_code == 200, submitted.text
+
+    body = _report(owner, pid, run["id"]).json()
+    scored = body["cases"][0]
+    assert scored["case_key"] == "问题一"
+    assert scored["metrics"]["citation_locatability"] == 1.0
+    assert scored["metrics"]["quote_verbatim_rate"] == 1.0
+    assert scored["metrics"]["evidence_recall"] == 1.0
+    assert scored["metrics"]["field_accuracy"] == 1.0
+    assert scored["observed"]["observed_output_chars"] == len("结论：成功。")
+
+
+def test_malformed_result_payloads_are_rejected_without_partial_scores(owner):
+    pid = owner.new_project()["id"]
+    dataset = _retrieval_dataset(owner, pid)
+    revision = dataset["revision"]
+    run = _create_run(owner, pid, revision["id"], sample_count=2).json()
+
+    bad_payloads = [
+        _result_body("q1", citations={"source_id": "s1", "quote": "71 percent success rate"}),
+        _result_body("q1", citations=[{"source_id": 7, "quote": "71 percent success rate"}]),
+        _result_body("q1", numbers=[{"name": "accuracy", "value": "high"}]),
+        _result_body("q1", observed_output="x" * 20_001),
+        _result_body("q1", cost=-1),
+        _result_body("q1", unexpected="extra field"),
+        _result_body("bad key", citations=[]),
+    ]
+    for payload in bad_payloads:
+        response = owner.client.post(f"{_base(pid)}/runs/{run['id']}/results", json=payload)
+        assert response.status_code == 422, (payload, response.text)
+
+    listed = owner.client.get(f"{_base(pid)}/runs/{run['id']}/results")
+    assert listed.status_code == 200
+    assert listed.json() == []
+    body = _report(owner, pid, run["id"]).json()
+    assert body["submitted_results"] == 0
+    assert body["missing_results"] == 2
+    assert all(item["metrics"]["task_completion_rate"] is None for item in body["cases"])
+
+    # A well-formed retry after the rejected attempts is still accepted and idempotent.
+    valid = _result_body("q1", citations=[{"source_id": "s1", "quote": "71 percent success rate"}])
+    first = owner.client.post(f"{_base(pid)}/runs/{run['id']}/results", json=valid)
+    assert first.status_code == 200 and first.json()["created"] is True
+    retry = owner.client.post(f"{_base(pid)}/runs/{run['id']}/results", json=valid)
+    assert retry.status_code == 200 and retry.json()["created"] is False
+    assert retry.json()["result"]["id"] == first.json()["result"]["id"]
+
+
+def test_result_retry_is_idempotent_under_concurrency(owner):
+    pid = owner.new_project()["id"]
+    dataset = _retrieval_dataset(owner, pid)
+    revision = dataset["revision"]
+    run = _create_run(owner, pid, revision["id"], sample_count=2).json()
+    payload = _result_body(
+        "q1", citations=[{"source_id": "s1", "quote": "71 percent success rate"}]
+    )
+
+    def submit(_):
+        return owner.client.post(f"{_base(pid)}/runs/{run['id']}/results", json=payload)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(pool.map(submit, range(4)))
+    assert [item.status_code for item in responses] == [200, 200, 200, 200]
+    assert sum(1 for item in responses if item.json()["created"]) == 1
+    assert len({item.json()["result"]["id"] for item in responses}) == 1
+
+    listed = owner.client.get(f"{_base(pid)}/runs/{run['id']}/results").json()
+    assert len(listed) == 1
+
+    # A concurrent different payload for the same case yields one row and one 409.
+    different = [
+        _result_body("q2", completed=True),
+        _result_body("q2", completed=False),
+    ]
+
+    def submit_different(body):
+        return owner.client.post(f"{_base(pid)}/runs/{run['id']}/results", json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        raced = list(pool.map(submit_different, different))
+    assert sorted(item.status_code for item in raced) == [200, 409]
+    conflict = next(item for item in raced if item.status_code == 409)
+    assert conflict.json()["error"]["code"] == "agent_eval_result_conflict"
+
+
+def test_all_failed_cases_and_failed_runs_are_inconclusive(owner):
+    pid = owner.new_project()["id"]
+    dataset = _create_dataset(
+        owner,
+        pid,
+        "Failure comparison",
+        "matrix_writing",
+        [
+            {
+                "case_key": "m1",
+                "outline": "Results",
+                "expected_numbers": [{"name": "accuracy", "value": 0.9}],
+            }
+        ],
+    )
+    revision = dataset.json()["revision"]
+    baseline = _create_run(owner, pid, revision["id"], sample_count=1).json()
+    candidate = _create_run(owner, pid, revision["id"], sample_count=1).json()
+    for run, latency, cost in ((baseline, 1000, 0.10), (candidate, 100, 0.01)):
+        assert (
+            _result(
+                owner,
+                pid,
+                run["id"],
+                "m1",
+                numbers=[{"name": "accuracy", "value": 0.9}],
+                latency_ms=latency,
+                cost=cost,
+                completed=False,
+            ).status_code
+            == 200
+        )
+    # Cost fell, but every case explicitly failed: this is not a quality win.
+    body = owner.client.post(
+        f"{_base(pid)}/compare",
+        json={"baseline_run_id": baseline["id"], "candidate_run_id": candidate["id"]},
+    ).json()
+    assert body["verdict"] == "inconclusive"
+    assert "未完成" in body["reason_zh"]
+
+    failed = _create_run(owner, pid, revision["id"], sample_count=1).json()
+    healthy = _create_run(owner, pid, revision["id"], sample_count=1).json()
+    for run in (failed, healthy):
+        assert (
+            _result(
+                owner, pid, run["id"], "m1", numbers=[{"name": "accuracy", "value": 0.9}]
+            ).status_code
+            == 200
+        )
+    assert (
+        _finish(owner, pid, failed["id"], status="failed", error_code="timeout").status_code
+        == 200
+    )
+    failed_body = owner.client.post(
+        f"{_base(pid)}/compare",
+        json={"baseline_run_id": failed["id"], "candidate_run_id": healthy["id"]},
+    ).json()
+    assert failed_body["verdict"] == "inconclusive"
+    assert "failed/unavailable" in failed_body["reason_zh"]
+    failed_report = _report(owner, pid, failed["id"]).json()
+    assert failed_report["status"] == "failed"
+    assert failed_report["input_versions"]["run_error_code"] == "timeout"
+
+
+def test_large_dataset_and_partial_submission_are_bounded(owner):
+    pid = owner.new_project()["id"]
+    cases = [
+        {"case_key": f"c{index}", "goal": f"目标 {index}"} for index in range(100)
+    ]
+    created = _create_dataset(owner, pid, "Large agent set", "agent_flow", cases)
+    assert created.status_code == 201, created.text
+    revision = created.json()["revision"]
+    assert revision["case_count"] == 100
+    assert len(revision["cases"]) == 100
+    run = _create_run(owner, pid, revision["id"], sample_count=100).json()
+
+    for index in range(3):
+        assert _result(owner, pid, run["id"], f"c{index}").status_code == 200
+
+    body = _report(owner, pid, run["id"]).json()
+    assert body["case_count"] == 100
+    assert body["submitted_results"] == 3
+    assert body["missing_results"] == 97
+    assert len(body["cases"]) == 100
+    missing = [item for item in body["cases"] if not item["submitted"]]
+    assert len(missing) == 97
+    assert all(item["status"] == "unverifiable" for item in missing)
+    assert all(
+        item["unverifiable"] == ["result_not_submitted"] for item in missing
+    )
+
+
+def _pure_case():
+    return {
+        "case_key": "案例一",
+        "input_sha256": "a" * 64,
+        "no_answer": False,
+        "frozen_sources": [{"source_id": "来源", "text": "甲乙丙丁"}],
+        "expected_evidence": [{"source_id": "来源", "quote": "甲乙"}],
+        "expected_numbers": [{"name": "准确率", "value": 0.5, "tolerance": 0.01}],
+        "expected_fields": [{"name": "数据集", "value": "版本二"}],
+        "limits": {"max_latency_ms": 100},
+    }
+
+
+def _pure_result(**overrides):
+    body = {
+        "citations": [{"source_id": "来源", "quote": "甲乙"}],
+        "numbers": [{"name": "准确率", "value": 0.505}],
+        "fields": [{"name": "数据集", "value": "版本二"}],
+        "artifacts": [],
+        "completed": True,
+        "no_answer_claimed": False,
+        "tool_calls": 1,
+        "tool_errors": 0,
+        "retries": 0,
+        "latency_ms": 50,
+        "tokens": 3,
+        "cost": 0.01,
+    }
+    body.update(overrides)
+    return body
+
+
+def test_scoring_bounds_large_inputs_and_names_truncation():
+    case = _pure_case()
+    result = _pure_result(
+        citations=[{"source_id": "来源", "quote": "甲乙"}] * 120,
+        observed_output="乙" * 25_050,
+    )
+    score = agent_eval.score_case(case, result)
+    assert score["status"] == "scored"
+    assert score["metrics"]["citation_locatability"] == 1.0
+    assert score["metrics"]["numeric_accuracy"] == 1.0
+    assert score["metrics"]["field_accuracy"] == 1.0
+    assert f"citations_max_{agent_eval.MAX_CITATIONS}" in score["unverifiable"]
+    assert (
+        f"observed_output_max_{agent_eval.MAX_OBSERVED_OUTPUT_CHARS}"
+        in score["unverifiable"]
+    )
+    assert score["observed"]["observed_output_chars"] == 25_050
+    assert score["observed"]["observed_output_truncated"] is True
+    assert score["observed"]["truncated"]
+
+    metrics, cost = agent_eval.aggregate([score] * 105, [_pure_result()] * 105)
+    assert cost["measured_cases"] == agent_eval.MAX_CASES
+    assert cost["truncated_results"] == 5
+    assert metrics[0]["count"] == agent_eval.MAX_CASES
+
+
+def test_malformed_pure_payloads_are_invalid_without_crashing():
+    case = _pure_case()
+    bad = agent_eval.score_case(
+        case,
+        {
+            "citations": "not-a-list",
+            "numbers": [{"name": "准确率", "value": "高"}],
+            "completed": True,
+        },
+    )
+    assert bad["submitted"] is True
+    assert bad["status"] == "unverifiable"
+    assert all(value is None for value in bad["metrics"].values())
+    assert "invalid_result_payload" in bad["unverifiable"]
+    assert "invalid_citations_type" in bad["unverifiable"]
+    assert "invalid_numbers_entry_0" in bad["unverifiable"]
+
+    non_dict = agent_eval.score_case(case, ["not", "a", "mapping"])
+    assert non_dict["status"] == "unverifiable"
+    assert "invalid_result_payload_type" in non_dict["unverifiable"]
+
+    with_extra = agent_eval.score_case(case, _pure_result(unexpected_field="x"))
+    assert with_extra["status"] == "scored"
+    assert "ignored_extra_result_fields" in with_extra["unverifiable"]
+    assert with_extra["observed"]["ignored_extra_fields"] == ["unexpected_field"]
+
+    _, cost = agent_eval.aggregate([with_extra], [{"latency_ms": "slow"}, 7, None])
+    assert cost["measured_cases"] == 0
+    assert cost["invalid_result_payloads"] == 2
+    assert cost["avg_latency_ms"] is None
+
+
+def test_comparison_diagnostics_for_zero_sample_all_failed_and_malformed():
+    failed_cases = [{"submitted": True, "observed": {"completed": False}}]
+    metrics = [{"name": "task_completion_rate", "value": 0.0}]
+    cost = {"measured_cases": 1, "avg_latency_ms": 1000, "total_cost": 0.1}
+    cheap = {"measured_cases": 1, "avg_latency_ms": 100, "total_cost": 0.01}
+
+    verdict = agent_eval.compare(
+        metrics,
+        cost,
+        metrics,
+        cheap,
+        baseline_cases=failed_cases,
+        candidate_cases=failed_cases,
+    )
+    assert verdict["verdict"] == "inconclusive"
+    assert verdict["diagnostics"]["all_cases_failed"] is True
+
+    zero = agent_eval.compare([], {"measured_cases": 0}, [], {"measured_cases": 0})
+    assert zero["verdict"] == "inconclusive"
+    assert zero["diagnostics"]["zero_sample"] is True
+
+    run_failed = agent_eval.compare(
+        metrics,
+        cost,
+        metrics,
+        cheap,
+        baseline_status="failed",
+        candidate_status="completed",
+    )
+    assert run_failed["verdict"] == "inconclusive"
+    assert run_failed["diagnostics"]["baseline_status"] == "failed"
+
+    malformed = agent_eval.compare(
+        [{"name": "task_completion_rate", "value": "not-a-number"}],
+        {"measured_cases": 1},
+        [{"name": "task_completion_rate", "value": None}],
+        {"measured_cases": 1},
+    )
+    assert malformed["verdict"] == "inconclusive"
+    assert malformed["comparable_quality_metrics"] == 0
+
+
+def test_trace_export_receives_the_assembled_report_and_compare(owner, monkeypatch):
+    """AUDIT-09: the adapter must upload the report content, not an empty envelope."""
+    from researchos import agent_eval
+
+    captured: list[dict] = []
+
+    def spy(settings, report=None, artifacts=None):
+        captured.append(report)
+        return {
+            "adapter": "",
+            "status": "configured_not_sent",
+            "state": "configured_not_sent",
+            "uploaded": False,
+            "detail": "本次评测不上传任何轨迹。",
+            "reason": "adapter_not_configured",
+        }
+
+    monkeypatch.setattr(agent_eval, "trace_export_state", spy)
+    pid = owner.new_project()["id"]
+    dataset = _retrieval_dataset(owner, pid)
+    revision = dataset["revision"]
+    run = _create_run(owner, pid, revision["id"], sample_count=2).json()
+    assert (
+        _result(
+            owner,
+            pid,
+            run["id"],
+            "q1",
+            citations=[{"source_id": "s1", "quote": "71 percent success rate"}],
+        ).status_code
+        == 200
+    )
+    body = _report(owner, pid, run["id"]).json()
+    assert body["trace_export"]["status"] == "configured_not_sent"
+    assert captured, "the exporter was never called"
+    payload = captured[0]
+    assert payload["run_id"] == run["id"]
+    assert payload["dataset_revision_id"] == revision["id"]
+    assert payload["cases"], "the exported report has no cases"
+    assert "trace_export" not in payload
+
+    # The revision freezes two cases, so a run must declare sample_count=2; each run may
+    # still submit only the shared subset that comparison requires.
+    baseline = _create_run(owner, pid, revision["id"], sample_count=2).json()
+    candidate = _create_run(owner, pid, revision["id"], sample_count=2).json()
+    for item, latency, cost in ((baseline, 1000, 0.2), (candidate, 900, 0.1)):
+        assert (
+            _result(
+                owner,
+                pid,
+                item["id"],
+                "q1",
+                citations=[{"source_id": "s1", "quote": "71 percent success rate"}],
+                latency_ms=latency,
+                cost=cost,
+            ).status_code
+            == 200
+        )
+    compared = owner.client.post(
+        f"{_base(pid)}/compare",
+        json={"baseline_run_id": baseline["id"], "candidate_run_id": candidate["id"]},
+    )
+    assert compared.status_code == 200, compared.text
+    compare_payload = captured[-1]
+    assert compare_payload["baseline_run_id"] == baseline["id"]
+    assert compare_payload["candidate_run_id"] == candidate["id"]
+    assert "trace_export" not in compare_payload

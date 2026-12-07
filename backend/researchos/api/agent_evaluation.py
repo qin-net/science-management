@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from researchos import agent_eval, mlflow_tracking
@@ -68,6 +69,12 @@ LIST_LIMIT = 100
 
 def _utc(value):
     return value.astimezone(UTC) if value is not None else None
+
+
+def _as_list(value) -> list[Any]:
+    """Malformed JSONB entries are reported as empty lists rather than crashing a report."""
+
+    return list(value) if isinstance(value, (list, tuple)) else []
 
 
 def _invalid(case_key: str, message: str) -> ApiError:
@@ -303,12 +310,12 @@ def _case_out(row: AgentEvalCase) -> AgentEvalCaseOut:
         position=row.position,
         case_key=row.case_key,
         task_kind=cast(AgentEvalTaskKind, row.task_kind),
-        input=row.input,
+        input=row.input if isinstance(row.input, dict) else {},
         input_sha256=row.input_sha256,
-        expected_evidence=list(row.expected_evidence or []),
-        expected_numbers=list(row.expected_numbers or []),
-        expected_fields=list(row.expected_fields or []),
-        limits=dict(row.limits or {}),
+        expected_evidence=_as_list(row.expected_evidence),
+        expected_numbers=_as_list(row.expected_numbers),
+        expected_fields=_as_list(row.expected_fields),
+        limits=dict(row.limits) if isinstance(row.limits, dict) else {},
         no_answer=row.no_answer,
     )
 
@@ -385,8 +392,8 @@ def _run_out(
         model_name=run.model_name,
         prompt_version=run.prompt_version,
         graph_version=run.graph_version,
-        tool_versions=dict(run.tool_versions or {}),
-        optimization_steps=list(run.optimization_steps or []),
+        tool_versions=dict(run.tool_versions) if isinstance(run.tool_versions, dict) else {},
+        optimization_steps=_as_list(run.optimization_steps),
         sample_count=run.sample_count,
         status=cast(AgentEvalRunStatus, run.status),
         error_code=run.error_code,
@@ -406,11 +413,11 @@ def _result_out(row: AgentEvalResult) -> AgentEvalResultOut:
         run_id=row.run_id,
         case_id=row.case_id,
         case_key=row.case_key,
-        observed_output=row.observed_output,
-        citations=list(row.citations or []),
-        numbers=list(row.numbers or []),
-        fields=list(row.fields or []),
-        artifacts=list(row.artifacts or []),
+        observed_output=row.observed_output if isinstance(row.observed_output, str) else "",
+        citations=_as_list(row.citations),
+        numbers=_as_list(row.numbers),
+        fields=_as_list(row.fields),
+        artifacts=_as_list(row.artifacts),
         no_answer_claimed=row.no_answer_claimed,
         completed=row.completed,
         tool_calls=row.tool_calls,
@@ -557,7 +564,23 @@ def create_dataset(
         latest_revision=1,
     )
     db.add(dataset)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # A concurrent create with the same name lost the unique race; report it like the
+        # pre-check above instead of leaking a database error.
+        db.rollback()
+        raced = db.scalar(
+            select(AgentEvalDataset).where(
+                AgentEvalDataset.project_id == project_id,
+                AgentEvalDataset.name == payload.name,
+            )
+        )
+        if raced is not None:
+            raise ApiError(
+                409, "agent_eval_dataset_exists", "a dataset with this name already exists"
+            ) from None
+        raise
     _write_revision(
         db,
         project_id,
@@ -819,7 +842,9 @@ def submit_result(
     require_writable_project(db, user, project_id)
     run = _run_or_404(db, project_id, run_id, lock=True)
     if run.status != "running":
-        raise ApiError(409, "agent_eval_run_finished", "results can only be added to a running run")
+        raise ApiError(
+            409, "agent_eval_run_finished", "results can only be added to a running run"
+        )
     case = db.scalar(
         select(AgentEvalCase).where(
             AgentEvalCase.revision_id == run.revision_id,
@@ -855,7 +880,37 @@ def submit_result(
         **body,
     )
     db.add(row)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two identical retries can both miss the SELECT under READ COMMITTED. The unique
+        # (run_id, case_key) constraint keeps one row; resolve the loser idempotently.
+        db.rollback()
+        current = _run_or_404(db, project_id, run_id)
+        if current.status != "running":
+            raise ApiError(
+                409, "agent_eval_run_finished", "results can only be added to a running run"
+            ) from None
+        existing = db.scalar(
+            select(AgentEvalResult).where(
+                AgentEvalResult.run_id == run_id,
+                AgentEvalResult.case_key == payload.case_key,
+            )
+        )
+        if existing is None:
+            raise ApiError(
+                409,
+                "agent_eval_result_conflict",
+                "this case already has a different explicit result; create a new run to change it",
+            ) from None
+        if existing.payload_sha256 != digest:
+            raise ApiError(
+                409,
+                "agent_eval_result_conflict",
+                "this case already has a different explicit result; create a new run to change it",
+            ) from None
+        response.headers["Cache-Control"] = PRIVATE
+        return AgentEvalResultCreated(result=_result_out(existing), created=False)
     db.refresh(row)
     response.headers["Cache-Control"] = PRIVATE
     return AgentEvalResultCreated(result=_result_out(row), created=True)
@@ -903,11 +958,16 @@ def finish_run(
 def _result_view(row: AgentEvalResult | None) -> dict | None:
     if row is None:
         return None
+    output = row.observed_output if isinstance(row.observed_output, str) else ""
     return {
-        "citations": list(row.citations or []),
-        "numbers": list(row.numbers or []),
-        "fields": list(row.fields or []),
-        "artifacts": list(row.artifacts or []),
+        # The report records the size, never the full observation text, so a huge stored
+        # output cannot inflate the report or be mistaken for evidence.
+        "observed_output_chars": len(output),
+        "observed_output_truncated": len(output) > agent_eval.MAX_OBSERVED_OUTPUT_CHARS,
+        "citations": _as_list(row.citations),
+        "numbers": _as_list(row.numbers),
+        "fields": _as_list(row.fields),
+        "artifacts": _as_list(row.artifacts),
         "no_answer_claimed": row.no_answer_claimed,
         "completed": row.completed,
         "tool_calls": row.tool_calls,
@@ -926,25 +986,41 @@ def _build_report(
     revision: AgentEvalDatasetRevision,
 ) -> AgentEvalReport:
     cases = _cases(db, revision.id)
+    truncated_cases = max(0, len(cases) - agent_eval.MAX_CASES)
+    cases = cases[: agent_eval.MAX_CASES]
+    # Deterministic order makes a duplicate key pick the oldest row, not a database-order
+    # accident. The unique constraint prevents duplicates in normal operation; this path
+    # only matters for externally imported data.
     rows = list(
-        db.scalars(select(AgentEvalResult).where(AgentEvalResult.run_id == run.id))
+        db.scalars(
+            select(AgentEvalResult)
+            .where(AgentEvalResult.run_id == run.id)
+            .order_by(AgentEvalResult.created_at, AgentEvalResult.id)
+        )
     )
-    by_key = {row.case_key: row for row in rows}
+    by_key: dict[str, AgentEvalResult] = {}
+    duplicate_keys: list[str] = []
+    for row in rows:
+        if row.case_key in by_key:
+            duplicate_keys.append(row.case_key)
+            continue
+        by_key[row.case_key] = row
     case_scores = []
     result_views: list[dict | None] = []
     input_cases: dict[str, str] = {}
     references: dict[str, dict] = {}
     for case in cases:
-        source = case.input or {}
+        source = case.input if isinstance(case.input, dict) else {}
+        limits = case.limits if isinstance(case.limits, dict) else {}
         view = {
             "case_key": case.case_key,
             "input_sha256": case.input_sha256,
             "no_answer": case.no_answer,
-            "frozen_sources": source.get("frozen_sources", []),
-            "expected_evidence": list(case.expected_evidence or []),
-            "expected_numbers": list(case.expected_numbers or []),
-            "expected_fields": list(case.expected_fields or []),
-            "limits": dict(case.limits or {}),
+            "frozen_sources": _as_list(source.get("frozen_sources")),
+            "expected_evidence": _as_list(case.expected_evidence),
+            "expected_numbers": _as_list(case.expected_numbers),
+            "expected_fields": _as_list(case.expected_fields),
+            "limits": dict(limits),
         }
         result_view = _result_view(by_key.get(case.case_key))
         result_views.append(result_view)
@@ -953,13 +1029,13 @@ def _build_report(
         references[case.case_key] = {
             "paper_version": source.get("paper_version"),
             "manuscript_version": source.get("manuscript_version"),
-            "experiment_runs": source.get("experiment_runs", []),
+            "experiment_runs": _as_list(source.get("experiment_runs")),
             "meeting": source.get("meeting"),
             "dataset_version": source.get("dataset_version"),
         }
     metrics, cost = agent_eval.aggregate(case_scores, result_views)
     submitted = sum(1 for item in result_views if item is not None)
-    return AgentEvalReport(
+    report = AgentEvalReport(
         run_id=run.id,
         dataset_id=run.dataset_id,
         dataset_revision_id=revision.id,
@@ -968,28 +1044,44 @@ def _build_report(
         sample_count=run.sample_count,
         case_count=revision.case_count,
         submitted_results=submitted,
-        missing_results=revision.case_count - submitted,
+        missing_results=max(0, revision.case_count - submitted),
         status=cast(AgentEvalRunStatus, run.status),
         model_name=run.model_name,
         prompt_version=run.prompt_version,
         graph_version=run.graph_version,
-        tool_versions=dict(run.tool_versions or {}),
-        optimization_steps=list(run.optimization_steps or []),
+        tool_versions=dict(run.tool_versions) if isinstance(run.tool_versions, dict) else {},
+        optimization_steps=_as_list(run.optimization_steps),
         input_versions={
             "dataset_revision_id": str(revision.id),
             "revision_no": revision.revision_no,
             "revision_input_sha256": revision.input_sha256,
             "case_inputs": input_cases,
             "references": references,
+            # Explicit diagnostics: a truncated/malformed external row is named, not
+            # silently folded into a normal-looking report.
+            "truncated_cases": truncated_cases,
+            "duplicate_result_case_keys": sorted(set(duplicate_keys)),
+            "truncated_results": cost.get("truncated_results", 0),
+            "invalid_result_payloads": cost.get("invalid_result_payloads", 0),
+            # A failed run (for example a budget or timeout failure) is visible here rather
+            # than being inferred from an empty metric.
+            "run_error_code": run.error_code,
+            "run_error_message": run.error_message,
         },
         metrics=[AgentEvalMetricAggregate(**item) for item in metrics],
         cost=cost,
         cases=[AgentEvalCaseScore(**item) for item in case_scores],
-        trace_export=agent_eval.trace_export_state(settings),
+        # Filled below: the exporter receives the assembled report so the uploaded trace
+        # carries the real run id, metrics and cases instead of an empty envelope.
+        trace_export={},
         mlflow=mlflow_tracking.eval_run_state(settings, run.id),
         caveats=agent_eval.CAVEATS,
         no_single_score=True,
         generated_at=utcnow(),
+    )
+    payload = report.model_dump(mode="json", exclude={"trace_export"})
+    return report.model_copy(
+        update={"trace_export": agent_eval.trace_export_state(settings, report=payload)}
     )
 
 
@@ -1034,7 +1126,10 @@ def compare_runs(
             "baseline and candidate sample counts differ",
         )
     revision = _revision_or_404(db, project_id, baseline.revision_id)
-    expected_keys = {case.case_key for case in _cases(db, revision.id)}
+    expected_keys = {
+        case.case_key
+        for case in _cases(db, revision.id)[: agent_eval.MAX_CASES]
+    }
     baseline_keys = set(
         db.scalars(
             select(AgentEvalResult.case_key).where(AgentEvalResult.run_id == baseline.id)
@@ -1060,9 +1155,13 @@ def compare_runs(
         baseline_report.cost,
         [item.model_dump() for item in candidate_report.metrics],
         candidate_report.cost,
+        baseline_cases=[item.model_dump() for item in baseline_report.cases],
+        candidate_cases=[item.model_dump() for item in candidate_report.cases],
+        baseline_status=baseline.status,
+        candidate_status=candidate.status,
     )
     response.headers["Cache-Control"] = PRIVATE
-    return AgentEvalCompareOut(
+    compare = AgentEvalCompareOut(
         verdict=verdict["verdict"],
         reason_zh=verdict["reason_zh"],
         baseline_run_id=baseline.id,
@@ -1074,5 +1173,11 @@ def compare_runs(
         regressions=verdict["regressions"],
         quality_improved=verdict["quality_improved"],
         comparable_quality_metrics=verdict["comparable_quality_metrics"],
-        trace_export=agent_eval.trace_export_state(settings),
+        trace_export={},
+    )
+    export_payload = compare.model_dump(mode="json", exclude={"trace_export"})
+    return compare.model_copy(
+        update={
+            "trace_export": agent_eval.trace_export_state(settings, report=export_payload)
+        }
     )

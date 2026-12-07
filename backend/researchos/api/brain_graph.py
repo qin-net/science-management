@@ -18,8 +18,8 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
 from researchos import collaboration, graph_retrieval
@@ -65,6 +65,22 @@ MAX_DRAFT_REFERENCES = 50
 TOPIC_TERMS_PER_PAPER = 12
 AUTHOR_CAP = 200
 DIRECTION_CAP = 60
+# Per-source caps. A project may hold thousands of papers and notes and dozens of drafts;
+# the graph must not materialize every row (or every full draft) only to trim it to
+# NODE_CAP afterwards. Rows beyond a cap are reported in GraphCoverage.omitted_by_source.
+PAPER_CAP = 500
+QUESTION_CAP = 300
+HYPOTHESIS_CAP = 300
+PLAN_CAP = 300
+MANUSCRIPT_CAP = 100
+NOTE_CAP = 500
+MEETING_CAP = 300
+DECISION_CAP = 300
+EXPERIMENT_CAP = 300
+INPUT_CAP = 300
+METHOD_CELL_CAP = 500
+MEMORY_CAP = 300
+RELATION_PAPER_CAP = 500
 
 NodeType = Literal[
     "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
@@ -166,6 +182,10 @@ class GraphCoverage(BaseModel):
     node_cap: int
     edge_cap: int
     notes: str
+    # Additive bounded-read accounting: rows actually loaded per source, the cap applied
+    # and how many rows the cap omitted. Empty caps to the source totals when complete.
+    source_caps: dict[str, int] = Field(default_factory=dict)
+    omitted_by_source: dict[str, int] = Field(default_factory=dict)
 
 
 class ExpansionInfo(BaseModel):
@@ -210,6 +230,14 @@ class RelationHitCounts(BaseModel):
     papers: int
 
 
+class RelationCandidateCoverage(BaseModel):
+    """Evidence that graph-relation retrieval was bounded, and by how much."""
+
+    truncated: bool = False
+    caps: dict[str, int] = Field(default_factory=dict)
+    omitted: dict[str, int] = Field(default_factory=dict)
+
+
 class GraphRelationsResponse(BaseModel):
     project_id: uuid.UUID
     generated_at: datetime
@@ -219,6 +247,9 @@ class GraphRelationsResponse(BaseModel):
     limit: int
     budget: int
     notes: str
+    candidates: RelationCandidateCoverage = Field(
+        default_factory=RelationCandidateCoverage
+    )
 
 
 class _MutableNode(BaseModel):
@@ -291,6 +322,13 @@ class _Builder:
         self.dropped: Counter[str] = Counter()
         self._dropped_keys: set[tuple[str, str, str]] = set()
         self.source_objects: dict[str, int] = {}
+        self.source_caps: dict[str, int] = {}
+        self.omitted_by_source: dict[str, int] = {}
+
+    def limited(self, source: str, cap: int, omitted: int) -> None:
+        self.source_caps[source] = cap
+        if omitted > 0:
+            self.omitted_by_source[source] = omitted
 
     def node(
         self,
@@ -347,16 +385,39 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
 
 
+def _bounded_scalars(db: Session, stmt, cap: int) -> tuple[list, int]:
+    """Execute ``stmt`` with ``cap`` rows after its ORDER BY; count rows left out."""
+    rows = list(db.scalars(stmt.limit(cap + 1)))
+    if len(rows) <= cap:
+        return rows, 0
+    total = db.scalar(
+        select(func.count()).select_from(stmt.order_by(None).limit(None).subquery())
+    )
+    return rows[:cap], max(0, int(total or 0) - cap)
+
+
+def _bounded_rows(db: Session, stmt, cap: int) -> tuple[list, int]:
+    """Like :func:`_bounded_scalars` for multi-entity selects."""
+    rows = list(db.execute(stmt.limit(cap + 1)).all())
+    if len(rows) <= cap:
+        return rows, 0
+    total = db.scalar(
+        select(func.count()).select_from(stmt.order_by(None).limit(None).subquery())
+    )
+    return rows[:cap], max(0, int(total or 0) - cap)
+
+
 def _build(db: Session, project_id: uuid.UUID) -> _Builder:
     builder = _Builder(project_id)
 
-    papers = list(
-        db.scalars(
-            select(Paper)
-            .where(Paper.project_id == project_id)
-            .order_by(Paper.created_at, Paper.id)
-        )
+    papers, omitted = _bounded_scalars(
+        db,
+        select(Paper)
+        .where(Paper.project_id == project_id)
+        .order_by(Paper.created_at, Paper.id),
+        PAPER_CAP,
     )
+    builder.limited("papers", PAPER_CAP, omitted)
     for paper in papers:
         detail = ", ".join(paper.authors or [])
         if paper.year is not None:
@@ -422,13 +483,14 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
         for provenance in provenances:
             builder.node("direction", _digest(term), term, None, None, None, provenance)
 
-    questions = list(
-        db.scalars(
-            select(ResearchQuestion)
-            .where(ResearchQuestion.project_id == project_id)
-            .order_by(ResearchQuestion.created_at, ResearchQuestion.id)
-        )
+    questions, omitted = _bounded_scalars(
+        db,
+        select(ResearchQuestion)
+        .where(ResearchQuestion.project_id == project_id)
+        .order_by(ResearchQuestion.created_at, ResearchQuestion.id),
+        QUESTION_CAP,
     )
+    builder.limited("questions", QUESTION_CAP, omitted)
     for question in questions:
         builder.node(
             "question", question.id, question.question, question.scope,
@@ -449,17 +511,17 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
                 )
 
     question_ids = [question.id for question in questions]
-    hypotheses = (
-        list(
-            db.scalars(
-                select(ResearchHypothesis)
-                .where(ResearchHypothesis.question_id.in_(question_ids))
-                .order_by(ResearchHypothesis.created_at, ResearchHypothesis.id)
-            )
+    if question_ids:
+        hypotheses, omitted = _bounded_scalars(
+            db,
+            select(ResearchHypothesis)
+            .where(ResearchHypothesis.question_id.in_(question_ids))
+            .order_by(ResearchHypothesis.created_at, ResearchHypothesis.id),
+            HYPOTHESIS_CAP,
         )
-        if question_ids
-        else []
-    )
+    else:
+        hypotheses, omitted = [], 0
+    builder.limited("hypotheses", HYPOTHESIS_CAP, omitted)
     for hypothesis in hypotheses:
         builder.node(
             "hypothesis", hypothesis.id, hypothesis.statement, hypothesis.falsification,
@@ -477,49 +539,68 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
                 "missing_target", f"hypothesis:{hypothesis.id}", question_node
             )
 
-    plan_rows = (
-        db.execute(
-            select(ResearchPlan, ResearchPlanVersion)
-            .join(ResearchPlanVersion, ResearchPlanVersion.plan_id == ResearchPlan.id)
-            .join(ResearchQuestion, ResearchQuestion.id == ResearchPlan.question_id)
-            .where(
-                ResearchQuestion.project_id == project_id,
-                ResearchPlanVersion.version_no == ResearchPlan.latest_version,
-            )
-            .options(undefer(ResearchPlanVersion.content))
-            .order_by(ResearchPlan.question_id)
+    # Plans are not graph nodes; only their stored references become question edges. The
+    # deferred content is fetched for the capped candidate ids, never for every plan.
+    plan_key_stmt = (
+        select(
+            ResearchPlan.id,
+            ResearchPlan.question_id,
+            ResearchPlanVersion.id,
         )
-    ).all()
-    for plan, version in plan_rows:
-        question_node = f"question:{plan.question_id}"
-        content = version.content if isinstance(version.content, dict) else {}
+        .join(ResearchPlanVersion, ResearchPlanVersion.plan_id == ResearchPlan.id)
+        .join(ResearchQuestion, ResearchQuestion.id == ResearchPlan.question_id)
+        .where(
+            ResearchQuestion.project_id == project_id,
+            ResearchPlanVersion.version_no == ResearchPlan.latest_version,
+        )
+        .order_by(ResearchPlan.question_id, ResearchPlan.id)
+    )
+    plan_keys, omitted = _bounded_rows(db, plan_key_stmt, PLAN_CAP)
+    builder.limited("plans", PLAN_CAP, omitted)
+    plan_contents: dict[uuid.UUID, dict] = {}
+    plan_version_ids = [row[2] for row in plan_keys]
+    if plan_version_ids:
+        for version in db.scalars(
+            select(ResearchPlanVersion)
+            .where(ResearchPlanVersion.id.in_(plan_version_ids))
+            .options(undefer(ResearchPlanVersion.content))
+        ):
+            plan_contents[version.id] = (
+                version.content if isinstance(version.content, dict) else {}
+            )
+    plan_rows = [
+        (plan_id, question_id, version_id, plan_contents.get(version_id, {}))
+        for plan_id, question_id, version_id in plan_keys
+    ]
+    for plan_id, question_id, version_id, content in plan_rows:
+        question_node = f"question:{question_id}"
         for item in content.get("papers", []):
             paper_id = _parse_uuid(item.get("id") if isinstance(item, dict) else item)
             if paper_id is None:
-                builder.drop("invalid_reference", f"plan:{plan.id}", str(item))
+                builder.drop("invalid_reference", f"plan:{plan_id}", str(item))
                 continue
             target = f"paper:{paper_id}"
             if target not in builder.nodes:
-                builder.drop("missing_target", f"plan:{plan.id}", target)
+                builder.drop("missing_target", f"plan:{plan_id}", target)
                 continue
             if question_node in builder.nodes:
                 builder.edge(
                     question_node, target, "依赖",
-                    _prov("research_plan_version", version.id, "papers"),
+                    _prov("research_plan_version", version_id, "papers"),
                 )
         for item in content.get("hypotheses", []):
             hypothesis_id = _parse_uuid(item.get("id") if isinstance(item, dict) else item)
             if hypothesis_id is None:
-                builder.drop("invalid_reference", f"plan:{plan.id}", str(item))
+                builder.drop("invalid_reference", f"plan:{plan_id}", str(item))
                 continue
             target = f"hypothesis:{hypothesis_id}"
             if target not in builder.nodes:
-                builder.drop("missing_target", f"plan:{plan.id}", target)
+                builder.drop("missing_target", f"plan:{plan_id}", target)
                 continue
             if question_node in builder.nodes:
                 builder.edge(
                     question_node, target, "派生",
-                    _prov("research_plan_version", version.id, "hypotheses"),
+                    _prov("research_plan_version", version_id, "hypotheses"),
                 )
 
     # BRAIN-02: the latest stored manuscript version of each question is a draft node.
@@ -528,7 +609,7 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
     paper_by_citation_key = {
         paper.citation_key: paper for paper in papers if paper.citation_key
     }
-    manuscript_rows = db.execute(
+    manuscript_stmt = (
         select(Manuscript, ManuscriptVersion, ResearchQuestion)
         .join(ResearchQuestion, ResearchQuestion.id == Manuscript.question_id)
         .join(
@@ -537,15 +618,27 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
             & (ManuscriptVersion.version_no == Manuscript.latest_version),
         )
         .where(ResearchQuestion.project_id == project_id)
-        .options(undefer(ManuscriptVersion.content))
         .order_by(Manuscript.question_id, Manuscript.id)
-    ).all()
+    )
+    manuscript_rows, omitted = _bounded_rows(db, manuscript_stmt, MANUSCRIPT_CAP)
+    builder.limited("manuscripts", MANUSCRIPT_CAP, omitted)
+    manuscript_contents: dict[uuid.UUID, dict] = {}
+    manuscript_version_ids = [
+        manuscript_version.id for _m, manuscript_version, _q in manuscript_rows
+    ]
+    if manuscript_version_ids:
+        for manuscript_row in db.scalars(
+            select(ManuscriptVersion)
+            .where(ManuscriptVersion.id.in_(manuscript_version_ids))
+            .options(undefer(ManuscriptVersion.content))
+        ):
+            manuscript_contents[manuscript_row.id] = (
+                manuscript_row.content
+                if isinstance(manuscript_row.content, dict)
+                else {}
+            )
     for manuscript, manuscript_version, question in manuscript_rows:
-        content = (
-            manuscript_version.content
-            if isinstance(manuscript_version.content, dict)
-            else {}
-        )
+        content = manuscript_contents.get(manuscript_version.id, {})
         base = str(content.get("title") or question.question).strip() or "（未命名草稿）"
         title = f"{base} 草稿 v{manuscript_version.version_no}"
         draft_detail = content.get("outline") or content.get("draft") or None
@@ -599,13 +692,14 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
                     _prov("manuscript_version", manuscript_version.id, field_name),
                 )
 
-    notes = list(
-        db.scalars(
-            select(Note)
-            .where(Note.project_id == project_id)
-            .order_by(Note.created_at, Note.id)
-        )
+    notes, omitted = _bounded_scalars(
+        db,
+        select(Note)
+        .where(Note.project_id == project_id)
+        .order_by(Note.created_at, Note.id),
+        NOTE_CAP,
     )
+    builder.limited("notes", NOTE_CAP, omitted)
     for note in notes:
         anchor = note.anchor if isinstance(note.anchor, dict) else None
         quote = None
@@ -631,13 +725,14 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
             else:
                 builder.drop("missing_target", f"note:{note.id}", target)
 
-    meetings = list(
-        db.scalars(
-            select(Meeting)
-            .where(Meeting.project_id == project_id)
-            .order_by(Meeting.created_at, Meeting.id)
-        )
+    meetings, omitted = _bounded_scalars(
+        db,
+        select(Meeting)
+        .where(Meeting.project_id == project_id)
+        .order_by(Meeting.created_at, Meeting.id),
+        MEETING_CAP,
     )
+    builder.limited("meetings", MEETING_CAP, omitted)
     for meeting in meetings:
         builder.node(
             "meeting", meeting.id, meeting.title, meeting.location,
@@ -645,13 +740,14 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
             _prov("meeting", meeting.id, "title"),
         )
 
-    decisions = list(
-        db.scalars(
-            select(Decision)
-            .where(Decision.project_id == project_id)
-            .order_by(Decision.created_at, Decision.id)
-        )
+    decisions, omitted = _bounded_scalars(
+        db,
+        select(Decision)
+        .where(Decision.project_id == project_id)
+        .order_by(Decision.created_at, Decision.id),
+        DECISION_CAP,
     )
+    builder.limited("decisions", DECISION_CAP, omitted)
     for decision in decisions:
         builder.node(
             "decision", decision.id, decision.title, decision.decision,
@@ -659,13 +755,14 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
             _prov("decision", decision.id, "title"),
         )
 
-    inputs = list(
-        db.scalars(
-            select(ExperimentInputVersion)
-            .where(ExperimentInputVersion.project_id == project_id)
-            .order_by(ExperimentInputVersion.created_at, ExperimentInputVersion.id)
-        )
+    inputs, omitted = _bounded_scalars(
+        db,
+        select(ExperimentInputVersion)
+        .where(ExperimentInputVersion.project_id == project_id)
+        .order_by(ExperimentInputVersion.created_at, ExperimentInputVersion.id),
+        INPUT_CAP,
     )
+    builder.limited("inputs", INPUT_CAP, omitted)
     input_by_id = {item.id: item for item in inputs}
     for item in inputs:
         if item.kind == "dataset":
@@ -677,14 +774,15 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
 
     # Plan rows loaded above are the latest stored version of each plan; this lets an
     # explicit record.plan_id become a dependency on the plan's real question node.
-    plan_question = {plan.id: plan.question_id for plan, _version in plan_rows}
-    runs = list(
-        db.scalars(
-            select(ExperimentRun)
-            .where(ExperimentRun.project_id == project_id)
-            .order_by(ExperimentRun.created_at, ExperimentRun.id)
-        )
+    plan_question = {plan_id: question_id for plan_id, question_id, _v, _c in plan_rows}
+    runs, omitted = _bounded_scalars(
+        db,
+        select(ExperimentRun)
+        .where(ExperimentRun.project_id == project_id)
+        .order_by(ExperimentRun.created_at, ExperimentRun.id),
+        EXPERIMENT_CAP,
     )
+    builder.limited("experiments", EXPERIMENT_CAP, omitted)
     for run in runs:
         record = run.record if isinstance(run.record, dict) else {}
         builder.node(
@@ -744,17 +842,18 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
                 _prov("experiment_run", run.id, f"record.{field_name}"),
             )
 
-    cells = list(
-        db.scalars(
-            select(LiteratureMatrixCell)
-            .join(Paper, Paper.id == LiteratureMatrixCell.paper_id)
-            .where(
-                Paper.project_id == project_id,
-                LiteratureMatrixCell.dimension == "method",
-            )
-            .order_by(LiteratureMatrixCell.paper_id, LiteratureMatrixCell.dimension)
+    cells, omitted = _bounded_scalars(
+        db,
+        select(LiteratureMatrixCell)
+        .join(Paper, Paper.id == LiteratureMatrixCell.paper_id)
+        .where(
+            Paper.project_id == project_id,
+            LiteratureMatrixCell.dimension == "method",
         )
+        .order_by(LiteratureMatrixCell.paper_id, LiteratureMatrixCell.dimension),
+        METHOD_CELL_CAP,
     )
+    builder.limited("method_cells", METHOD_CELL_CAP, omitted)
     for cell in cells:
         text = cell.text.strip()
         line = next((part.strip() for part in text.splitlines() if part.strip()), "")
@@ -781,13 +880,14 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
             ),
         )
 
-    memories = list(
-        db.scalars(
-            select(ProjectMemory)
-            .where(ProjectMemory.project_id == project_id)
-            .order_by(ProjectMemory.created_at, ProjectMemory.id)
-        )
+    memories, omitted = _bounded_scalars(
+        db,
+        select(ProjectMemory)
+        .where(ProjectMemory.project_id == project_id)
+        .order_by(ProjectMemory.created_at, ProjectMemory.id),
+        MEMORY_CAP,
     )
+    builder.limited("memories", MEMORY_CAP, omitted)
     for memory in memories:
         for item in memory.source_refs or []:
             ref_type = str(item.get("object_type", "")) if isinstance(item, dict) else ""
@@ -963,6 +1063,7 @@ def _response(
     builder = _build(db, project_id)
     full_nodes = builder.nodes
     full_edges = builder.edges
+    source_truncated = bool(builder.omitted_by_source)
 
     expansion: ExpansionInfo | None = None
     if node_id is not None:
@@ -971,10 +1072,10 @@ def _response(
         selected_nodes, selected_edges, expansion = _expand(
             full_nodes, full_edges, node_id, depth
         )
-        truncated = expansion.truncated
+        truncated = expansion.truncated or source_truncated
     else:
         ordered_nodes = sorted(full_nodes.values(), key=_node_sort_key)
-        truncated = len(ordered_nodes) > NODE_CAP
+        truncated = len(ordered_nodes) > NODE_CAP or source_truncated
         selected_nodes = ordered_nodes[:NODE_CAP]
         selected_ids = {node.id for node in selected_nodes}
         available_edges = sorted(
@@ -1006,8 +1107,11 @@ def _response(
         notes=(
             "Only stored references are drawn. Model inference, text similarity and "
             "unpersisted citation-provider edges are omitted; unresolved references are "
-            "counted as dropped."
+            "counted as dropped. Per-source caps bound the rows loaded and any omitted "
+            "rows are reported in omitted_by_source."
         ),
+        source_caps=builder.source_caps,
+        omitted_by_source=builder.omitted_by_source,
     )
     return GraphResponse(
         project_id=project_id,
@@ -1035,7 +1139,7 @@ def _search_response(db: Session, project_id: uuid.UUID, query: str) -> GraphRes
         or (node.detail is not None and needle in node.detail.casefold())
     ]
     matched.sort(key=_node_sort_key)
-    truncated = len(matched) > SEARCH_NODE_CAP
+    truncated = len(matched) > SEARCH_NODE_CAP or bool(builder.omitted_by_source)
     selected_nodes = matched[:SEARCH_NODE_CAP]
     selected_ids = {node.id for node in selected_nodes}
     selected_edges = sorted(
@@ -1062,8 +1166,11 @@ def _search_response(db: Session, project_id: uuid.UUID, query: str) -> GraphRes
         notes=(
             "Case-insensitive substring search over stored node titles and details. "
             "Only edges whose two ends match are shown; dropped evidence from the full "
-            "graph assembly is reported unchanged."
+            "graph assembly is reported unchanged. Per-source caps bound the rows loaded "
+            "and any omitted rows are reported in omitted_by_source."
         ),
+        source_caps=builder.source_caps,
+        omitted_by_source=builder.omitted_by_source,
     )
     return GraphResponse(
         project_id=project_id,
@@ -1082,20 +1189,19 @@ def _search_response(db: Session, project_id: uuid.UUID, query: str) -> GraphRes
 
 def _parsed_papers(
     db: Session, project_id: uuid.UUID
-) -> list[tuple[Paper, PaperVersion]]:
-    """Every paper whose current version has a successful parse (for relations)."""
-    return list(
-        db.execute(
-            select(Paper, PaperVersion)
-            .join(PaperVersion, PaperVersion.id == Paper.current_version_id)
-            .where(
-                Paper.project_id == project_id,
-                PaperVersion.project_id == project_id,
-                PaperVersion.current_parse_job_id.is_not(None),
-            )
-            .order_by(Paper.created_at, Paper.id)
-        ).all()
+) -> tuple[list[tuple[Paper, PaperVersion]], int]:
+    """Capped papers whose current version has a successful parse, plus omitted count."""
+    stmt = (
+        select(Paper, PaperVersion)
+        .join(PaperVersion, PaperVersion.id == Paper.current_version_id)
+        .where(
+            Paper.project_id == project_id,
+            PaperVersion.project_id == project_id,
+            PaperVersion.current_parse_job_id.is_not(None),
+        )
+        .order_by(Paper.created_at, Paper.id)
     )
+    return _bounded_rows(db, stmt, RELATION_PAPER_CAP)
 
 
 def _finish(response: GraphResponse) -> GraphResponse:
@@ -1147,7 +1253,9 @@ def graph_relations(
     query = q.strip()
     if not query:
         raise ApiError(422, "empty_query", "q must not be empty")
-    usable = _parsed_papers(db, project_id)
+    usable, omitted_papers = _parsed_papers(db, project_id)
+    diagnostics = graph_retrieval.RetrievalDiagnostics()
+    diagnostics.bounded("papers", RELATION_PAPER_CAP, omitted_papers)
     hits = graph_retrieval.rank_blocks(
         db,
         project_id,
@@ -1155,6 +1263,7 @@ def graph_relations(
         query,
         budget=RELATION_BUDGET,
         limit=RELATION_LIMIT,
+        diagnostics=diagnostics,
     )
     papers = {version.id: paper for paper, version in usable}
     response.headers["Cache-Control"] = PRIVATE
@@ -1187,7 +1296,13 @@ def graph_relations(
         notes=(
             "Only stored rows are used: literal block terms, manually entered matrix "
             "methods, question/hypothesis text, manuscript citations and notes anchored "
-            "to papers. No model, network or inferred edge is involved."
+            "to papers. No model, network or inferred edge is involved. Per-source caps "
+            "bound candidate reads; omitted rows are reported in candidates.omitted."
+        ),
+        candidates=RelationCandidateCoverage(
+            truncated=diagnostics.truncated,
+            caps=diagnostics.caps,
+            omitted=diagnostics.omitted,
         ),
     )
 
