@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../modules/project_modules_page.dart';
 import 'manuscripts_tab.dart';
 import 'meetings_tab.dart';
 import 'notes_tab.dart';
@@ -64,6 +65,20 @@ class _ProjectDetailPageState extends State<ProjectDetailPage> {
               ),
             ],
           ),
+          actions: [
+            IconButton(
+              tooltip: '功能中心',
+              icon: const Icon(Icons.apps),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ProjectModulesPage(
+                    project: project,
+                    workspace: workspace,
+                  ),
+                ),
+              ),
+            ),
+          ],
           bottom: const TabBar(
             isScrollable: true,
             tabAlignment: TabAlignment.start,

@@ -5,6 +5,8 @@ import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../state/app_scope.dart';
 import '../../ui/widgets.dart';
+import '../modules/reader/pdf_canvas_page.dart';
+import '../modules/reader/reader_deep_modules_page.dart';
 
 const _unavailableReasons = <String, String>{
   'no_file': '没有 PDF',
@@ -416,6 +418,47 @@ class _PaperReaderPageState extends State<PaperReaderPage> {
       appBar: AppBar(
         title: const Text('阅读器'),
         actions: [
+          if (_paper != null && AppScope.of(context).selectedWorkspace != null)
+            IconButton(
+              tooltip: '深度分析',
+              icon: const Icon(Icons.auto_awesome_outlined),
+              onPressed: () {
+                final paper = _paper!;
+                final workspace = AppScope.read(context).selectedWorkspace!;
+                final canWrite =
+                    workspace.canWrite &&
+                    widget.project.active &&
+                    (widget.project.workspaceId.isEmpty ||
+                        workspace.id == widget.project.workspaceId);
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ReaderDeepModulesPage(
+                      project: widget.project,
+                      paper: paper,
+                      workspace: workspace,
+                      canWrite: canWrite,
+                    ),
+                  ),
+                );
+              },
+            ),
+          if (_paper?.currentVersion != null)
+            IconButton(
+              tooltip: 'PDF 画布',
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              onPressed: () {
+                final paper = _paper!;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PdfCanvasPage(
+                      project: widget.project,
+                      paper: paper,
+                      version: paper.currentVersion!,
+                    ),
+                  ),
+                );
+              },
+            ),
           IconButton(
             tooltip: '刷新',
             onPressed: _loading ? null : _loadPaper,

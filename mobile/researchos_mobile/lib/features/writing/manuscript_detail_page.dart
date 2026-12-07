@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/api.dart';
 import '../../core/format.dart';
@@ -10,9 +12,14 @@ import '../../core/models.dart';
 import '../../state/app_scope.dart';
 import '../../ui/widgets.dart';
 
-// The backend export route accepts exactly docx/pdf/tex. This mobile slice
-// offers the text-safe LaTeX source; binary formats stay in the web client.
-const _exportFormats = <String, String>{'tex': 'LaTeX'};
+// The backend export route accepts exactly docx/pdf/tex. Text source is shown
+// for review; binary formats are saved to the app documents directory and
+// handed to the system viewer.
+const _exportFormats = <String, String>{
+  'docx': 'DOCX',
+  'pdf': 'PDF',
+  'tex': 'LaTeX',
+};
 
 class ManuscriptDetailPage extends StatefulWidget {
   const ManuscriptDetailPage({
@@ -271,7 +278,7 @@ class _ManuscriptDetailPageState extends State<ManuscriptDetailPage> {
         _citationsPanel(context, citations),
         Panel(
           title: '导出',
-          subtitle: '通过后端导出当前第 $versionNo 版 LaTeX 源码',
+          subtitle: '通过后端导出当前第 $versionNo 版 DOCX / PDF / LaTeX',
           child: Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -625,6 +632,25 @@ class _ManuscriptDetailPageState extends State<ManuscriptDetailPage> {
       final result = await api.fetchBytes(
         '$_base/versions/$versionNo/export?format=$format',
       );
+      if (format != 'tex') {
+        final directory = await getApplicationDocumentsDirectory();
+        final file = File(
+          '${directory.path}/manuscript-v$versionNo.$format',
+        );
+        await file.writeAsBytes(result.bytes, flush: true);
+        if (!mounted) return;
+        final opened = await OpenFilex.open(file.path);
+        if (!mounted) return;
+        if (opened.type == ResultType.done) {
+          showSuccessSnack(context, '已导出第 $versionNo 版到 ${file.path}');
+        } else {
+          showSuccessSnack(
+            context,
+            '已保存到 ${file.path}，但无法打开：${opened.message}',
+          );
+        }
+        return;
+      }
       final text = utf8.decode(result.bytes, allowMalformed: true);
       if (!mounted) return;
       await showDialog<void>(

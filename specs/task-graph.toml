@@ -395,6 +395,16 @@ priority = 0
 acceptance = "先定义进度、风险、阅读与覆盖的真实数据口径，再拆聚合、展示和回归。"
 
 [[node]]
+id = "home.timeline"
+title = "里程碑驱动的科研时间轴复核"
+status = "draft"
+kind = "scope"
+depends_on = ["base.home"]
+requirements = ["HOME-07"]
+priority = 2
+acceptance = "复核事件快照一致性、里程碑筛选与跨对象深链；补齐剩余移动端展示。"
+
+[[node]]
 id = "home.notifications"
 title = "会议提醒、重复与日历交互"
 status = "draft"
@@ -471,6 +481,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["base.read-ai", "base.figures"]
 requirements = ["READ-03", "READ-05", "READ-07", "READ-09", "READ-13", "READ-14", "READ-15", "READ-16", "READ-17", "READ-18"]
+specs = ["047"]
 priority = 1
 acceptance = "分公式、引文、双语、朗读、实验数据和解读；逐项限定解析覆盖和验收样本。"
 
@@ -591,6 +602,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["base.matrix", "base.plans"]
 requirements = ["LAB-01", "LAB-03"]
+specs = ["047"]
 priority = 1
 acceptance = "拆资料投影、机会报告和专家人工样例核查。"
 
@@ -631,6 +643,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["base.plans", "base.experiments"]
 requirements = ["LAB-02", "LAB-04", "LAB-05"]
+specs = ["047"]
 priority = 2
 acceptance = "按假设、对照、指标及无运行条件拆方案与验证。"
 
@@ -711,6 +724,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["writing.editor", "writing.claim"]
 requirements = ["WRITE-12", "WRITE-13", "WRITE-14", "WRITE-16", "AUDIT-10"]
+specs = ["047"]
 priority = 2
 acceptance = "分审阅、修改回复与成果登记；报告可审阅、可溯源。"
 
@@ -801,6 +815,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["read.details"]
 requirements = ["READ-19", "READ-20"]
+specs = ["047"]
 priority = 3
 acceptance = "分别以固定教材级样例、数值对照和中止条件验收。"
 
@@ -953,6 +968,299 @@ touches = [
 resources = ["flutter-analyze"]
 needs = ["flutter-sdk"]
 acceptance = "Flutter 工程可在 Android 上构建代码：登录/会话、首页/项目、文献/阅读器、任务/笔记、组会/稿件、PaperAgent、成员/设置均有真实 API 调用及加载/空/错误/权限状态；`flutter analyze` 无错误、`flutter test` 通过；不执行 APK 打包。"
+verify = [
+  { cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] },
+  { cwd = "mobile/researchos_mobile", argv = ["flutter", "test"] },
+]
+
+[[node]]
+id = "mobile-modules.foundation"
+title = "Flutter 全功能复刻：共享组件与依赖"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile.flutter-client"]
+requirements = ["PROJ-01"]
+priority = 1
+touches = [
+  "mobile/researchos_mobile/pubspec.yaml",
+  "mobile/researchos_mobile/pubspec.lock",
+  "mobile/researchos_mobile/android/app/build.gradle.kts",
+  "mobile/researchos_mobile/android/app/src/main/AndroidManifest.xml",
+  "mobile/researchos_mobile/lib/ui/module_widgets.dart",
+  "mobile/researchos_mobile/lib/features/modules/module_utils.dart",
+]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "共享模块页壳、空/错/加载状态、JSON 视图与图表辅助组件落地；fl_chart、flutter_markdown、pdfx、url_launcher、path_provider、open_filex、record、speech_to_text、flutter_tts 依赖解析成功；Android minSdk 23 与录音/语音权限就绪；不修改已有 core/ui 组件。"
+verify = [
+  { cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] },
+]
+
+[[node]]
+id = "mobile-modules.planning"
+title = "Flutter 全功能复刻：项目规划与交付"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["PROJ-01"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/planning/planning_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "资料、记忆、成果、投稿、计划、里程碑、决策、术语页均调用真实端点，有加载/空/错误/只读状态。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.questions"
+title = "Flutter 全功能复刻：研究问题与方案"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["PROJ-01", "WRITE-05"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/planning/research_questions_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "研究问题、假设、方案与实验室机会调用真实端点；可写角色可创建/编辑，viewer/归档只读。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.intelligence"
+title = "Flutter 全功能复刻：项目智能与报告"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["HOME-01", "HOME-02"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/intelligence/intelligence_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "助手、分析、雷达、日报/周报、提醒页调用真实端点；报告展示来源与时间，不生成占位内容。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.graphs"
+title = "Flutter 全功能复刻：关系图与推演"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["PROJ-01"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/intelligence/graph_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "BrainGraph/StarMap/DNA/DigitalTwin/IdeaGalaxy/Mindmap/Debate/Analysis 均有真实数据视图；图可用 CustomPainter 简化，但不能静态占位。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.literature-search"
+title = "Flutter 全功能复刻：检索与综述"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["READ-01"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/literature/search_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "多轮检索、检索计划、综述、批量总结、引用导出与参考面板调用真实端点，错误原样展示。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.literature-matrix"
+title = "Flutter 全功能复刻：文献矩阵与引文"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["READ-01"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/literature/matrix_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "矩阵、趋势、对比、相关工作/研究、冲突、引文网络均有真实数据；写操作遵守权限。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.reader-deep"
+title = "Flutter 全功能复刻：阅读器深层面板"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["READ-01", "READ-02", "READ-03"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/reader/reader_deep_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "结构、图表、公式、翻译、双语、阅读标记、代码、局限/动机/方法/模拟审稿/总结调用真实端点。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.pdf-canvas"
+title = "Flutter 全功能复刻：PDF 画布与目录"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["READ-01", "READ-02"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/reader/pdf_canvas_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "pdfx 渲染真实 PDF 字节；页码/缩放/目录/文本块选择可用；读取失败显示真实错误，不绘制空白冒充成功。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.experiments"
+title = "Flutter 全功能复刻：实验管理与指标"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["WRITE-05"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/experiments/experiment_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "协议、运行、记忆、一致性、进度、设计、数据、孪生与指标图调用真实端点；图表来自真实指标。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.lab"
+title = "Flutter 全功能复刻：Lab 与代码评估"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["WRITE-05", "HOME-04"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/lab/lab_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "实验记录、AutoML、实验流、代码工作区、评估、可复现性、团队中心调用真实端点；流程节点与边来自后端。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.meetings"
+title = "Flutter 全功能复刻：组会智能与录音"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["HOME-01"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/meetings/meeting_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "组会智能、录音、PPT 导入、语音控制面板调用真实端点；不可用时显式提示，不伪造转录。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.writing"
+title = "Flutter 全功能复刻：富文本、LaTeX 与协同"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["WRITE-01", "WRITE-02", "WRITE-03", "WRITE-09"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/writing/writing_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "富文本/Markdown、LaTeX 源码、协同事件、质量报告调用真实端点；保存携带 expected_version。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.team"
+title = "Flutter 全功能复刻：团队与能力档案"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["PROJ-01"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/team/team_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "TeamHub、TeamRolesPanel、CapabilityProfile、通知与提醒调用真实端点；角色/能力编辑遵守后端权限。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.account"
+title = "Flutter 全功能复刻：找回密码与时间机器"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["HOME-01"]
+priority = 2
+touches = ["mobile/researchos_mobile/lib/features/modules/account/account_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "密码找回请求/确认与时间机器快照/回放调用真实端点；不可用状态显式呈现。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.tasks"
+title = "Flutter 全功能复刻：任务草稿、依赖图与排期"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["PROJ-01"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/planning/task_modules_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "TaskDrafts、TaskDependencies、TaskGraph、TaskSchedule 均有真实数据视图与真实草稿/采纳/排期操作；依赖图用 CustomPainter 或边列表呈现。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.browser"
+title = "Flutter 全功能复刻：网页抓取与下载导入"
+status = "queued"
+kind = "impl"
+depends_on = ["mobile-modules.foundation"]
+requirements = ["READ-01"]
+priority = 1
+touches = ["mobile/researchos_mobile/lib/features/modules/literature/browser_worker_page.dart"]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "BrowserWorkerPanel 的抓取、下载列表、PDF 导入与截图入口调用真实端点；不伪造网页内容。"
+verify = [{ cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] }]
+
+[[node]]
+id = "mobile-modules.integration"
+title = "Flutter 全功能复刻：功能中心接线与验收"
+status = "queued"
+kind = "verify"
+depends_on = [
+  "mobile-modules.foundation",
+  "mobile-modules.planning",
+  "mobile-modules.questions",
+  "mobile-modules.tasks",
+  "mobile-modules.intelligence",
+  "mobile-modules.graphs",
+  "mobile-modules.literature-search",
+  "mobile-modules.browser",
+  "mobile-modules.literature-matrix",
+  "mobile-modules.reader-deep",
+  "mobile-modules.pdf-canvas",
+  "mobile-modules.experiments",
+  "mobile-modules.lab",
+  "mobile-modules.meetings",
+  "mobile-modules.writing",
+  "mobile-modules.team",
+  "mobile-modules.account",
+]
+requirements = ["PROJ-01", "READ-01", "HOME-01", "WRITE-05"]
+priority = 1
+touches = [
+  "mobile/researchos_mobile/lib/features/modules/project_modules_page.dart",
+  "mobile/researchos_mobile/lib/features/projects/project_detail_page.dart",
+  "mobile/researchos_mobile/lib/features/reader/paper_reader_page.dart",
+  "mobile/researchos_mobile/lib/features/settings/settings_page.dart",
+  "mobile/researchos_mobile/lib/core/models.dart",
+  "mobile/researchos_mobile/README.md",
+  "mobile/researchos_mobile/test/modules_test.dart",
+  "specs/mobile-flutter-client.md",
+  "specs/REQUIREMENTS.md",
+  "specs/task-graph.toml",
+]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "全部分组页可从功能中心或阅读器/设置打开；覆盖矩阵与规格第 8 节一致；`flutter analyze` 无错误、`flutter test` 通过；不打包 APK。"
 verify = [
   { cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] },
   { cwd = "mobile/researchos_mobile", argv = ["flutter", "test"] },
