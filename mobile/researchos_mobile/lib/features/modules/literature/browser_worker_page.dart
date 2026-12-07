@@ -1,5 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/api.dart';
 import '../../../core/format.dart';
@@ -63,6 +68,7 @@ class _BrowserWorkerViewState extends State<_BrowserWorkerView> {
   bool _refreshing = false;
   bool _expanded = false;
   String? _importingId;
+  String? _openingArtifact;
   _BrowserFetch? _result;
   ApiException? _error;
   ApiException? _resultError;
@@ -209,6 +215,97 @@ class _BrowserWorkerViewState extends State<_BrowserWorkerView> {
         '$_basePath/${fetch.id}/downloads/${download.id}/file';
     await Clipboard.setData(ClipboardData(text: url));
     if (mounted) showSuccessSnack(context, '下载链接已复制');
+  }
+
+  String _safeFilename(String name, String mediaType) {
+    final cleaned = name
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_')
+        .trim();
+    final base = cleaned.isEmpty ? 'researchos-download' : cleaned;
+    if (base.contains('.')) return base;
+    final ext = switch (mediaType.split('/').first) {
+      'image' => mediaType == 'image/png' ? '.png' : '.jpg',
+      'application' when mediaType.contains('pdf') => '.pdf',
+      'audio' => '.m4a',
+      _ => '.bin',
+    };
+    return '$base$ext';
+  }
+
+  Future<void> _openRemoteArtifact(
+    String url,
+    String name,
+    String mediaType,
+  ) async {
+    if (_openingArtifact != null) return;
+    setState(() {
+      _openingArtifact = url;
+      _resultError = null;
+    });
+    try {
+      final api = AppScope.read(context).api;
+      final payload = await api.fetchBytes(url);
+      final directory = await getApplicationDocumentsDirectory();
+      final folder = Directory('${directory.path}/ResearchOS');
+      await folder.create(recursive: true);
+      final file = File(
+        '${folder.path}/${_safeFilename(name, mediaType)}',
+      );
+      await file.writeAsBytes(payload.bytes, flush: true);
+      if (!mounted) return;
+      final opened = await OpenFilex.open(file.path);
+      if (!mounted) return;
+      if (opened.type == ResultType.done) {
+        showSuccessSnack(context, '已保存到 ${file.path}');
+      } else {
+        showErrorSnack(
+          context,
+          '文件已保存到 ${file.path}，但无法打开：${opened.message}',
+        );
+      }
+    } catch (error) {
+      if (mounted) showErrorSnack(context, error);
+    } finally {
+      if (mounted) setState(() => _openingArtifact = null);
+    }
+  }
+
+  Future<void> _openDownload(
+    _BrowserFetch fetch,
+    _BrowserArtifact download,
+  ) {
+    final api = AppScope.read(context).api;
+    return _openRemoteArtifact(
+      '${api.baseUrl}$_basePath/${fetch.id}'
+      '/downloads/${download.id}/file',
+      download.filename ?? 'download',
+      download.mediaType,
+    );
+  }
+
+  Future<void> _saveScreenshot(
+    _BrowserFetch fetch,
+    _BrowserArtifact screenshot,
+  ) {
+    final api = AppScope.read(context).api;
+    return _openRemoteArtifact(
+      '${api.baseUrl}$_basePath/${fetch.id}/screenshot',
+      'screenshot-${fetch.id}',
+      screenshot.mediaType.isEmpty ? 'image/png' : screenshot.mediaType,
+    );
+  }
+
+  Future<void> _openInBrowser(_BrowserFetch fetch) async {
+    final target = fetch.finalUrl ?? fetch.requestedUrl;
+    final uri = Uri.tryParse(target);
+    if (uri == null) {
+      showErrorSnack(context, 'URL 无效');
+      return;
+    }
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened && mounted) {
+      showErrorSnack(context, '没有可打开网页的浏览器');
+    }
   }
 
   String? _validateTimeout(String? value) {
@@ -422,6 +519,14 @@ class _BrowserWorkerViewState extends State<_BrowserWorkerView> {
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => _openInBrowser(result),
+              icon: const Icon(Icons.open_in_browser, size: 18),
+              label: const Text('在浏览器打开'),
+            ),
+          ),
           if (finalUrl != result.requestedUrl)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -536,12 +641,25 @@ class _BrowserWorkerViewState extends State<_BrowserWorkerView> {
           },
         ),
         const SizedBox(height: 4),
-        Text(
-          '截图 · ${formatBytes(screenshot.sizeBytes)}'
-          '${screenshot.mediaType.isEmpty ? '' : ' · ${screenshot.mediaType}'}',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '截图 · ${formatBytes(screenshot.sizeBytes)}'
+                '${screenshot.mediaType.isEmpty ? '' : ' · ${screenshot.mediaType}'}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _openingArtifact == null
+                  ? () => _saveScreenshot(fetch, screenshot)
+                  : null,
+              icon: const Icon(Icons.save_alt, size: 18),
+              label: const Text('保存并打开'),
+            ),
+          ],
         ),
       ],
     );
@@ -626,6 +744,13 @@ class _BrowserWorkerViewState extends State<_BrowserWorkerView> {
                   label: _importLabels[status] ?? status,
                   tone: _importTone(status),
                 ),
+              TextButton.icon(
+                onPressed: _openingArtifact == null
+                    ? () => _openDownload(fetch, download)
+                    : null,
+                icon: const Icon(Icons.save_alt, size: 16),
+                label: const Text('保存并打开'),
+              ),
               TextButton.icon(
                 onPressed: () => _copyDownloadLink(fetch, download),
                 icon: const Icon(Icons.link, size: 16),

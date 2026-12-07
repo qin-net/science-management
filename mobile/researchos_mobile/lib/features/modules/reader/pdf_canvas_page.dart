@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,9 +17,9 @@ import '../module_utils.dart';
 ///
 /// The PDF is fetched from the real version-file endpoint and rendered by
 /// pdfx. There is no fabricated outline: pdfx exposes no PDF outline API, so
-/// this page offers real page navigation instead. Text selection is backed by
-/// the parsed blocks endpoint (tap-to-select and copy), not by fake coordinate
-/// overlays.
+/// this page offers real page navigation instead. The “字符选择” tab overlays
+/// the server's real per-character selection geometry on the rendered page and
+/// copies the selected source text; the parsed-block tab remains available.
 class PdfCanvasPage extends StatefulWidget {
   const PdfCanvasPage({
     super.key,
@@ -38,11 +39,22 @@ class PdfCanvasPage extends StatefulWidget {
 class _PdfCanvasPageState extends State<PdfCanvasPage> {
   final ValueNotifier<int> _page = ValueNotifier<int>(1);
   final ValueNotifier<int?> _pageCount = ValueNotifier<int?>(null);
+  Future<Uint8List>? _pdfFuture;
 
   @override
   void initState() {
     super.initState();
     _pageCount.value = widget.version.pageCount;
+  }
+
+  Future<Uint8List> _loadPdf() {
+    return _pdfFuture ??= _withSession(context, () async {
+      final bytes = await AppScope.read(context).api.fetchBytes(
+        '/projects/${widget.project.id}/papers/${widget.paper.id}'
+        '/versions/${widget.version.id}/file',
+      );
+      return bytes.bytes;
+    });
   }
 
   @override
@@ -68,6 +80,7 @@ class _PdfCanvasPageState extends State<PdfCanvasPage> {
             version: version,
             page: _page,
             pageCount: _pageCount,
+            loadPdf: _loadPdf,
           ),
         ),
         ModuleTab(
@@ -79,6 +92,18 @@ class _PdfCanvasPageState extends State<PdfCanvasPage> {
             version: version,
             page: _page,
             pageCount: _pageCount,
+          ),
+        ),
+        ModuleTab(
+          label: '字符选择',
+          child: _SelectionTab(
+            key: ValueKey<String>('pdf-selection-${version.id}'),
+            project: widget.project,
+            paper: widget.paper,
+            version: version,
+            page: _page,
+            pageCount: _pageCount,
+            loadPdf: _loadPdf,
           ),
         ),
       ],
@@ -112,6 +137,7 @@ class _ReaderTab extends StatelessWidget {
     required this.version,
     required this.page,
     required this.pageCount,
+    required this.loadPdf,
   });
 
   final Project project;
@@ -119,22 +145,13 @@ class _ReaderTab extends StatelessWidget {
   final PaperVersion version;
   final ValueNotifier<int> page;
   final ValueNotifier<int?> pageCount;
-
-  Future<Uint8List> _loadPdf(BuildContext context) {
-    return _withSession(context, () async {
-      final bytes = await AppScope.read(context).api.fetchBytes(
-        '/projects/${project.id}/papers/${paper.id}'
-        '/versions/${version.id}/file',
-      );
-      return bytes.bytes;
-    });
-  }
+  final Future<Uint8List> Function() loadPdf;
 
   @override
   Widget build(BuildContext context) {
     return ResourceView<Uint8List>(
       loadingLabel: '正在下载 PDF…',
-      load: () => _loadPdf(context),
+      load: loadPdf,
       builder: (context, bytes, reload) => _PdfViewer(
         key: ValueKey<String>('pdf-view-${version.id}'),
         project: project,
@@ -806,6 +823,520 @@ class _BlockTile extends StatelessWidget {
       ),
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Character-box selection (PdfSelection parity via server selection geometry)
+// ---------------------------------------------------------------------------
+
+class _SelectionTab extends StatelessWidget {
+  const _SelectionTab({
+    super.key,
+    required this.project,
+    required this.paper,
+    required this.version,
+    required this.page,
+    required this.pageCount,
+    required this.loadPdf,
+  });
+
+  final Project project;
+  final Paper paper;
+  final PaperVersion version;
+  final ValueNotifier<int> page;
+  final ValueNotifier<int?> pageCount;
+  final Future<Uint8List> Function() loadPdf;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int?>(
+      valueListenable: pageCount,
+      builder: (context, total, _) => ValueListenableBuilder<int>(
+        valueListenable: page,
+        builder: (context, current, _) => _SelectionPage(
+          key: ValueKey<String>('selection-page-$current'),
+          project: project,
+          paper: paper,
+          version: version,
+          currentPage: current,
+          totalPages: total ?? version.pageCount,
+          onPageChanged: (next) => page.value = next,
+          loadPdf: loadPdf,
+        ),
+      ),
+    );
+  }
+}
+
+class _GeometryLine {
+  const _GeometryLine({
+    required this.blockId,
+    required this.text,
+    required this.boxes,
+  });
+
+  final String blockId;
+  final String text;
+  final List<List<double>?> boxes;
+}
+
+class _SelectionData {
+  const _SelectionData({required this.lines, required this.parsed});
+
+  final List<_GeometryLine> lines;
+  final bool parsed;
+}
+
+class _RenderedPage {
+  const _RenderedPage({
+    required this.bytes,
+    required this.width,
+    required this.height,
+  });
+
+  final Uint8List bytes;
+  final double width;
+  final double height;
+}
+
+class _SelectionPage extends StatefulWidget {
+  const _SelectionPage({
+    super.key,
+    required this.project,
+    required this.paper,
+    required this.version,
+    required this.currentPage,
+    required this.totalPages,
+    required this.onPageChanged,
+    required this.loadPdf,
+  });
+
+  final Project project;
+  final Paper paper;
+  final PaperVersion version;
+  final int currentPage;
+  final int? totalPages;
+  final ValueChanged<int> onPageChanged;
+  final Future<Uint8List> Function() loadPdf;
+
+  @override
+  State<_SelectionPage> createState() => _SelectionPageState();
+}
+
+class _SelectionPageState extends State<_SelectionPage> {
+  Future<_RenderedPage>? _imageFuture;
+  _GlyphHit? _anchor;
+  List<_RangePart> _parts = const [];
+  String _selectionText = '';
+
+  String get _base =>
+      '/projects/${widget.project.id}/papers/${widget.paper.id}'
+      '/versions/${widget.version.id}';
+
+  Future<_SelectionData> _loadData(BuildContext context) {
+    return _withSession(context, () async {
+      final api = AppScope.read(context).api;
+      final results = await Future.wait([
+        api.get(
+          '$_base/selection-geometry?page=${widget.currentPage}',
+        ),
+        api.get(
+          '$_base/blocks?page=${widget.currentPage}&limit=2000&offset=0',
+        ),
+      ]);
+      final geometry = moduleMap(results[0]);
+      final blocks = moduleMap(results[1]);
+      final byId = <String, Map<String, dynamic>>{};
+      for (final block in moduleItems(blocks, key: 'items')) {
+        byId[moduleText(block['id'])] = block;
+      }
+      final lines = <_GeometryLine>[];
+      for (final item in moduleItems(geometry, key: 'items')) {
+        final id = moduleText(item['block_id']);
+        final block = byId[id];
+        if (block == null) continue;
+        final text = moduleText(block['text']);
+        final boxes = <List<double>?>[
+          for (final raw in jsonList(item['boxes']))
+            raw is List && raw.length == 4
+                ? [
+                    for (final value in raw) moduleDouble(value),
+                  ]
+                : null,
+        ];
+        if (boxes.isEmpty) continue;
+        lines.add(_GeometryLine(blockId: id, text: text, boxes: boxes));
+      }
+      return _SelectionData(
+        lines: lines,
+        parsed: moduleBool(blocks['parsed']),
+      );
+    });
+  }
+
+  Future<_RenderedPage> _renderPage() async {
+    final bytes = await widget.loadPdf();
+    final document = await PdfDocument.openData(bytes);
+    try {
+      final page = await document.getPage(widget.currentPage);
+      try {
+        final width = 1600.0;
+        final height = width * page.height / page.width;
+        final image = await page.render(
+          width: width,
+          height: height,
+          format: PdfPageImageFormat.png,
+          backgroundColor: '#ffffff',
+        );
+        if (image == null) {
+          throw StateError('PDF 页面渲染失败');
+        }
+        return _RenderedPage(
+          bytes: image.bytes,
+          width: page.width,
+          height: page.height,
+        );
+      } finally {
+        await page.close();
+      }
+    } finally {
+      await document.close();
+    }
+  }
+
+  _GlyphHit? _hit(
+    Offset point,
+    Size size,
+    List<_GeometryLine> lines,
+  ) {
+    var distance = 6.0;
+    _GlyphHit? best;
+    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      final line = lines[lineIndex];
+      for (var offset = 0; offset < line.boxes.length; offset++) {
+        final box = line.boxes[offset];
+        if (box == null) continue;
+        final x0 = box[0] * size.width;
+        final y0 = box[1] * size.height;
+        final x1 = box[2] * size.width;
+        final y1 = box[3] * size.height;
+        final dx = math.max(math.max(x0 - point.dx, 0), point.dx - x1);
+        final dy = math.max(math.max(y0 - point.dy, 0), point.dy - y1);
+        final gap = math.sqrt(dx * dx + dy * dy);
+        if (gap < distance) {
+          distance = gap;
+          best = _GlyphHit(lineIndex: lineIndex, offset: offset);
+        }
+      }
+      if (distance == 0) break;
+    }
+    return best;
+  }
+
+  List<_RangePart> _selectedGlyphs(
+    List<_GeometryLine> lines,
+    _GlyphHit start,
+    _GlyphHit end,
+  ) {
+    final startIndex = start.lineIndex;
+    final endIndex = end.lineIndex;
+    if (startIndex < 0 ||
+        endIndex < 0 ||
+        startIndex >= lines.length ||
+        endIndex >= lines.length ||
+        (startIndex - endIndex).abs() >= 16) {
+      return const [];
+    }
+    final reverse = startIndex > endIndex ||
+        (startIndex == endIndex && start.offset > end.offset);
+    final first = reverse ? end : start;
+    final last = reverse ? start : end;
+    final from = math.min(startIndex, endIndex);
+    final to = math.max(startIndex, endIndex);
+    return [
+      for (var index = from; index <= to; index++)
+        _RangePart(
+          lineIndex: index,
+          start: index == first.lineIndex ? first.offset : 0,
+          end: index == last.lineIndex
+              ? last.offset + 1
+              : lines[index].boxes.length,
+        ),
+    ];
+  }
+
+  List<Rect> _rangeBoxes(List<_GeometryLine> lines, List<_RangePart> parts) {
+    final result = <Rect>[];
+    for (final part in parts) {
+      final count = lines[part.lineIndex].boxes.length;
+      final start = math.max(0, math.min(part.start, count));
+      final end = math.max(0, math.min(part.end, count));
+      final boxes = lines[part.lineIndex].boxes
+          .sublist(start, end)
+          .whereType<List<double>>()
+          .toList();
+      if (boxes.isEmpty) continue;
+      final left = boxes.map((box) => box[0]).reduce(math.min);
+      final top = boxes.map((box) => box[1]).reduce(math.min);
+      final right = boxes.map((box) => box[2]).reduce(math.max);
+      final bottom = boxes.map((box) => box[3]).reduce(math.max);
+      result.add(Rect.fromLTRB(left, top, right, bottom));
+    }
+    return result;
+  }
+
+  String _textFor(List<_GeometryLine> lines, List<_RangePart> parts) {
+    final chunks = <String>[];
+    for (final part in parts) {
+      final line = lines[part.lineIndex];
+      final start = math.max(0, math.min(part.start, line.text.length));
+      final end = math.max(0, math.min(part.end, line.text.length));
+      if (end > start) chunks.add(line.text.substring(start, end));
+    }
+    return chunks.join('\n');
+  }
+
+  void _handleTap(
+    Offset point,
+    Size size,
+    List<_GeometryLine> lines,
+  ) {
+    final hit = _hit(point, size, lines);
+    if (hit == null) return;
+    final anchor = _anchor;
+    if (anchor == null) {
+      setState(() {
+        _anchor = hit;
+        _parts = [
+          _RangePart(
+            lineIndex: hit.lineIndex,
+            start: hit.offset,
+            end: hit.offset + 1,
+          ),
+        ];
+        _selectionText = '';
+      });
+      return;
+    }
+    final parts = _selectedGlyphs(lines, anchor, hit);
+    setState(() {
+      _anchor = null;
+      _parts = parts;
+      _selectionText = _textFor(lines, parts);
+    });
+  }
+
+  Future<void> _copySelection() async {
+    final text = _selectionText.trim();
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    showSuccessSnack(context, '已复制 ${text.length} 个字符');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = widget.totalPages;
+    final canPrev = widget.currentPage > 1;
+    final canNext = total != null && widget.currentPage < total;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: '上一页',
+                onPressed: canPrev
+                    ? () => widget.onPageChanged(widget.currentPage - 1)
+                    : null,
+                icon: const Icon(Icons.chevron_left),
+              ),
+              Text(
+                '第 ${widget.currentPage} 页'
+                '${total != null ? ' / $total' : ''}',
+              ),
+              IconButton(
+                tooltip: '下一页',
+                onPressed: canNext
+                    ? () => widget.onPageChanged(widget.currentPage + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right),
+              ),
+              const Spacer(),
+              Text(
+                _anchor == null ? '点按两个字选择' : '再点一个字结束选择',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ResourceView<_SelectionData>(
+            loadingLabel: '正在加载字符坐标…',
+            load: () => _loadData(context),
+            builder: (context, data, reload) =>
+                _buildSelection(context, data, reload),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSelection(
+    BuildContext context,
+    _SelectionData data,
+    Future<void> Function() reload,
+  ) {
+    final theme = Theme.of(context);
+    if (!data.parsed) {
+      return const EmptyView(
+        message: '这个 PDF 版本还没有成功的解析结果，暂时没有字符坐标。',
+        icon: Icons.hourglass_empty,
+      );
+    }
+    if (data.lines.isEmpty) {
+      return EmptyView(
+        message: '第 ${widget.currentPage} 页没有可选择的字符框；'
+            '可换页或查看文本块。',
+        icon: Icons.select_all,
+      );
+    }
+    final future = _imageFuture ??= _renderPage();
+    return Column(
+      children: [
+        if (_parts.isNotEmpty)
+          Material(
+            color: theme.colorScheme.surfaceContainerLow,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _selectionText.isEmpty
+                          ? '已选中字符，继续点按可扩展'
+                          : _selectionText.replaceAll('\n', ' '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed:
+                        _selectionText.trim().isEmpty ? null : _copySelection,
+                    icon: const Icon(Icons.copy, size: 18),
+                    label: const Text('复制选中'),
+                  ),
+                  IconButton(
+                    tooltip: '清除选择',
+                    onPressed: () => setState(() {
+                      _anchor = null;
+                      _parts = const [];
+                      _selectionText = '';
+                    }),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        Expanded(
+          child: FutureBuilder<_RenderedPage>(
+            future: future,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const LoadingView(label: '正在渲染页面…');
+              }
+              if (snapshot.hasError) {
+                return ErrorView(
+                  error: snapshot.error!,
+                  onRetry: () => setState(() {
+                    _imageFuture = null;
+                  }),
+                );
+              }
+              final page = snapshot.data!;
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final scale = math.min(
+                    constraints.maxWidth / page.width,
+                    constraints.maxHeight / page.height,
+                  );
+                  final size = Size(
+                    page.width * scale,
+                    page.height * scale,
+                  );
+                  final boxes = _rangeBoxes(data.lines, _parts);
+                  return Center(
+                    child: InteractiveViewer(
+                      maxScale: 4,
+                      child: SizedBox(
+                        width: size.width,
+                        height: size.height,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapUp: (details) => _handleTap(
+                            details.localPosition,
+                            size,
+                            data.lines,
+                          ),
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: Image.memory(
+                                  page.bytes,
+                                  fit: BoxFit.fill,
+                                ),
+                              ),
+                              for (final box in boxes)
+                                Positioned(
+                                  left: box.left * size.width,
+                                  top: box.top * size.height,
+                                  width:
+                                      (box.right - box.left) * size.width,
+                                  height:
+                                      (box.bottom - box.top) * size.height,
+                                  child: IgnorePointer(
+                                    child: Container(
+                                      color: theme.colorScheme.primary
+                                          .withValues(alpha: 0.28),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GlyphHit {
+  const _GlyphHit({required this.lineIndex, required this.offset});
+
+  final int lineIndex;
+  final int offset;
+}
+
+class _RangePart {
+  const _RangePart({
+    required this.lineIndex,
+    required this.start,
+    required this.end,
+  });
+
+  final int lineIndex;
+  final int start;
+  final int end;
 }
 
 // ---------------------------------------------------------------------------

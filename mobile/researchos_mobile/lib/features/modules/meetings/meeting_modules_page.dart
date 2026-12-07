@@ -1,7 +1,12 @@
+import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:record/record.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../core/api.dart';
 import '../../../core/format.dart';
@@ -16,9 +21,11 @@ import '../module_utils.dart';
 /// browser SpeechControls fallback.
 ///
 /// Every value comes from a real /api/v1 response. The recording panel never
-/// fabricates audio: it exposes the real consent/session/chunk/transcript APIs
-/// and lets the operator upload audio chunks picked from the device. Device
-/// microphone capture and browser ASR/TTS are not replicated in this build.
+/// fabricates audio: it exposes the real consent/session/chunk/transcript APIs,
+/// captures PCM from the device microphone in five-second WAV chunks, and also
+/// accepts manually picked audio files. The virtual advisor uses the device
+/// SpeechRecognizer for voice input and device TTS for reading answers, matching
+/// the Web SpeechRecognition/SpeechSynthesis fallbacks.
 class MeetingModulesPage extends StatefulWidget {
   const MeetingModulesPage({
     super.key,
@@ -1174,6 +1181,16 @@ class _RecordingTabState extends State<_RecordingTab> {
   bool _busy = false;
   String _note = '';
 
+  final AudioRecorder _recorder = AudioRecorder();
+  StreamSubscription<Uint8List>? _micSubscription;
+  final BytesBuilder _micBuffer = BytesBuilder(copy: false);
+  bool _micOn = false;
+  bool _micBusy = false;
+  String _micNote = '';
+  Future<void> _micUploadChain = Future<void>.value();
+  int _micSequence = 0;
+  int _micChunks = 0;
+
   String get _base =>
       '/projects/${widget.project.id}/meetings/$_meetingId/recording';
 
@@ -1192,6 +1209,8 @@ class _RecordingTabState extends State<_RecordingTab> {
 
   @override
   void dispose() {
+    _micSubscription?.cancel();
+    unawaited(_recorder.dispose());
     _startCtrl.dispose();
     _endCtrl.dispose();
     _speakerCtrl.dispose();
@@ -1398,6 +1417,7 @@ class _RecordingTabState extends State<_RecordingTab> {
 
   Future<void> _stopSession(Map<String, dynamic> active) async {
     final api = AppScope.read(context).api;
+    if (_micOn) await _stopMic();
     await _run(() async {
       await api.post('$_base/sessions/${moduleText(active['id'])}/stop');
       if (!mounted) return;
@@ -1470,6 +1490,148 @@ class _RecordingTabState extends State<_RecordingTab> {
       await _loadStatus();
     });
   }
+
+  static const _micSampleRate = 16000;
+  static const _micChunkBytes = _micSampleRate * 2 * 5;
+
+  Uint8List _wavFromPcm(Uint8List pcm) {
+    final header = ByteData(44);
+    header.setUint32(0, 0x52494646, Endian.big); // RIFF
+    header.setUint32(4, 36 + pcm.length, Endian.little);
+    header.setUint32(8, 0x57415645, Endian.big); // WAVE
+    header.setUint32(12, 0x666d7420, Endian.big); // fmt
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, 1, Endian.little);
+    header.setUint32(24, _micSampleRate, Endian.little);
+    header.setUint32(28, _micSampleRate * 2, Endian.little);
+    header.setUint16(32, 2, Endian.little);
+    header.setUint16(34, 16, Endian.little);
+    header.setUint32(36, 0x64617461, Endian.big); // data
+    header.setUint32(40, pcm.length, Endian.little);
+    final bytes = BytesBuilder(copy: false)
+      ..add(header.buffer.asUint8List())
+      ..add(pcm);
+    return bytes.takeBytes();
+  }
+
+  void _enqueueMicChunk(Uint8List pcm) {
+    if (pcm.isEmpty) return;
+    final sequence = _micSequence++;
+    final wav = _wavFromPcm(pcm);
+    _micUploadChain = _micUploadChain.then((_) async {
+      if (!mounted) return;
+      final active = _activeSession;
+      if (active == null) return;
+      final api = AppScope.read(context).api;
+      try {
+        await api.request(
+          '$_base/sessions/${moduleText(active['id'])}/chunks'
+          '?sequence=$sequence&idempotency_key=${_idempotencyKey()}',
+          method: 'POST',
+          bytes: wav,
+          contentType: 'audio/wav',
+        );
+        _micChunks += 1;
+        if (mounted) {
+          setState(
+            () => _micNote = '设备麦克风：已自动上传 $_micChunks 段。',
+          );
+        }
+        await _loadStatus();
+      } catch (error) {
+        if (mounted) setState(() => _actionError = error);
+      }
+    });
+  }
+
+  void _onMicData(Uint8List chunk) {
+    if (!_micOn) return;
+    _micBuffer.add(chunk);
+    if (_micBuffer.length >= _micChunkBytes) {
+      _enqueueMicChunk(_micBuffer.takeBytes());
+    }
+  }
+
+  Future<void> _startMic() async {
+    final active = _activeSession;
+    if (active == null || !widget.writable || _micBusy) return;
+    setState(() {
+      _micBusy = true;
+      _micNote = '正在请求麦克风权限…';
+      _actionError = null;
+    });
+    try {
+      final granted = await _recorder.hasPermission();
+      if (!mounted) return;
+      if (!granted) {
+        setState(() => _micNote = '麦克风权限被拒绝；可改用音频分片上传。');
+        return;
+      }
+      final stream = await _recorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: _micSampleRate,
+          numChannels: 1,
+          autoGain: true,
+          echoCancel: true,
+          noiseSuppress: true,
+        ),
+      );
+      _micBuffer.clear();
+      _micChunks = 0;
+      _micSequence = moduleInt(active['next_sequence'], 1);
+      _micSubscription = stream.listen(
+        _onMicData,
+        onError: (Object error) {
+          if (!mounted) return;
+          setState(() {
+            _micOn = false;
+            _micNote = '麦克风录音中断：$error';
+          });
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _micOn = true;
+        _micNote = '设备麦克风正在录音，每约 5 秒上传一段。';
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _micNote = '无法使用麦克风：$error');
+      }
+    } finally {
+      if (mounted) setState(() => _micBusy = false);
+    }
+  }
+
+  Future<void> _stopMic() async {
+    if (!_micOn || _micBusy) return;
+    setState(() {
+      _micBusy = true;
+      _micOn = false;
+    });
+    try {
+      await _recorder.stop();
+      await _micSubscription?.cancel();
+      _micSubscription = null;
+      if (_micBuffer.isNotEmpty) {
+        _enqueueMicChunk(_micBuffer.takeBytes());
+      }
+      await _micUploadChain;
+      if (!mounted) return;
+      setState(() => _micNote = '设备麦克风已停止。');
+    } catch (error) {
+      if (mounted) {
+        setState(() => _micNote = '停止录音失败：$error');
+      }
+    } finally {
+      if (mounted) setState(() => _micBusy = false);
+    }
+  }
+
+  Future<void> _toggleMic() =>
+      _micOn ? _stopMic() : _startMic();
 
   Future<void> _transcribe(Map<String, dynamic> session) async {
     if (!widget.canModel) return;
@@ -1785,6 +1947,13 @@ class _RecordingTabState extends State<_RecordingTab> {
                     icon: const Icon(Icons.stop_circle_outlined),
                     label: const Text('停止录音会话'),
                   ),
+                  FilledButton.icon(
+                    onPressed: _micBusy ? null : _toggleMic,
+                    icon: Icon(
+                      _micOn ? Icons.stop_circle_outlined : Icons.mic,
+                    ),
+                    label: Text(_micOn ? '停止设备录音' : '设备麦克风录音'),
+                  ),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _uploadChunk,
                     icon: const Icon(Icons.upload_file_outlined),
@@ -1800,6 +1969,18 @@ class _RecordingTabState extends State<_RecordingTab> {
                     label: const Text('运行服务器 ASR 转写'),
                   ),
               ],
+            ),
+          if (_micNote.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _micNote,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: _micOn
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ),
           if (sessions.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -2165,6 +2346,13 @@ class _MinutesAdvisorTabState extends State<_MinutesAdvisorTab> {
   bool _busy = false;
   String _note = '';
 
+  final SpeechToText _speech = SpeechToText();
+  final FlutterTts _tts = FlutterTts();
+  bool _speechReady = false;
+  bool _listening = false;
+  bool _asrUsed = false;
+  String _speechBase = '';
+
   String get _base =>
       '/projects/${widget.project.id}/meetings/$_meetingId';
 
@@ -2189,6 +2377,8 @@ class _MinutesAdvisorTabState extends State<_MinutesAdvisorTab> {
     _highlightCtrl.dispose();
     _highlightAtCtrl.dispose();
     _advisorCtrl.dispose();
+    unawaited(_speech.cancel());
+    unawaited(_tts.stop());
     super.dispose();
   }
 
@@ -2491,6 +2681,77 @@ class _MinutesAdvisorTabState extends State<_MinutesAdvisorTab> {
     });
   }
 
+  Future<void> _voiceInput() async {
+    if (_listening) {
+      await _speech.stop();
+      if (mounted) setState(() => _listening = false);
+      return;
+    }
+    try {
+      if (!_speechReady) {
+        _speechReady = await _speech.initialize(
+          onError: (error) {
+            if (!mounted) return;
+            setState(() => _listening = false);
+            showErrorSnack(
+              context,
+              '设备语音识别失败：${error.errorMsg}',
+            );
+          },
+        );
+      }
+      if (!mounted) return;
+      if (!_speechReady) {
+        showErrorSnack(context, '此设备没有可用的语音识别服务，请直接输入文字');
+        return;
+      }
+      final locale = await _speech.systemLocale();
+      _speechBase = _advisorCtrl.text;
+      setState(() => _listening = true);
+      await _speech.listen(
+        onResult: (result) {
+          if (!mounted) return;
+          setState(() {
+            _advisorCtrl.text = '$_speechBase${result.recognizedWords}';
+            _asrUsed = true;
+          });
+        },
+        listenOptions: SpeechListenOptions(
+          partialResults: true,
+          listenFor: const Duration(seconds: 60),
+          pauseFor: const Duration(seconds: 5),
+          localeId: locale?.localeId,
+        ),
+      );
+      if (mounted) {
+        showSuccessSnack(
+          context,
+          '正在听取语音；再次点按麦克风停止。',
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _listening = false);
+      showErrorSnack(context, '无法启动设备语音识别：$error');
+    }
+  }
+
+  Future<void> _speak(Map<String, dynamic> turn) async {
+    final text = moduleText(turn['answer']).trim();
+    if (text.isEmpty) {
+      showErrorSnack(context, '这条回答没有可朗读的文本');
+      return;
+    }
+    try {
+      await _tts.stop();
+      await _tts.setLanguage('zh-CN');
+      await _tts.setSpeechRate(0.5);
+      await _tts.speak(text);
+    } catch (error) {
+      if (mounted) showErrorSnack(context, '设备语音合成失败：$error');
+    }
+  }
+
   Future<void> _ask() async {
     final question = _advisorCtrl.text.trim();
     if (!widget.canModel) return;
@@ -2502,14 +2763,16 @@ class _MinutesAdvisorTabState extends State<_MinutesAdvisorTab> {
       showErrorSnack(context, '问题不能超过 2000 字');
       return;
     }
+    final inputKind = _asrUsed ? 'asr' : 'text';
     final api = AppScope.read(context).api;
     await _run(() async {
       await api.post(
         '$_base/advisor/ask',
-        body: {'question': question, 'input_kind': 'text'},
+        body: {'question': question, 'input_kind': inputKind},
       );
       if (!mounted) return;
       _advisorCtrl.clear();
+      _asrUsed = false;
       await _loadAdvisor();
     });
   }
@@ -2871,8 +3134,8 @@ class _MinutesAdvisorTabState extends State<_MinutesAdvisorTab> {
         children: [
           ModuleNotice(
             message: '虚拟导师是 AI 模拟，不是真实导师。'
-                '浏览器语音识别与语音合成回退未在 Flutter 客户端实现：'
-                '这里只用文字提问，并展示服务器返回的回答与引用。',
+                '可使用设备语音识别输入问题，并用设备语音合成朗读回答；'
+                '回答与引用仍来自服务器真实转写。',
             icon: Icons.smart_toy_outlined,
           ),
           const SizedBox(height: 8),
@@ -2897,15 +3160,23 @@ class _MinutesAdvisorTabState extends State<_MinutesAdvisorTab> {
                 alignLabelWithHint: true,
               ),
             ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.icon(
-                onPressed: _busy || _advisorCtrl.text.trim().isEmpty
-                    ? null
-                    : _ask,
-                icon: const Icon(Icons.question_answer_outlined),
-                label: const Text('提问'),
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: _busy || _advisorCtrl.text.trim().isEmpty
+                      ? null
+                      : _ask,
+                  icon: const Icon(Icons.question_answer_outlined),
+                  label: const Text('提问'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _voiceInput,
+                  icon: Icon(_listening ? Icons.stop : Icons.mic),
+                  label: Text(_listening ? '停止语音输入' : '设备语音输入'),
+                ),
+              ],
             ),
           ] else
             const Padding(
@@ -2970,6 +3241,14 @@ class _MinutesAdvisorTabState extends State<_MinutesAdvisorTab> {
           ),
           const SizedBox(height: 4),
           Text(moduleText(turn['answer'])),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => _speak(turn),
+              icon: const Icon(Icons.volume_up_outlined, size: 18),
+              label: const Text('朗读回答'),
+            ),
+          ),
           if (!moduleBool(turn['answerable'], true))
             Padding(
               padding: const EdgeInsets.only(top: 4),

@@ -395,6 +395,16 @@ priority = 0
 acceptance = "先定义进度、风险、阅读与覆盖的真实数据口径，再拆聚合、展示和回归。"
 
 [[node]]
+id = "home.timeline"
+title = "里程碑驱动的科研时间轴复核"
+status = "draft"
+kind = "scope"
+depends_on = ["base.home"]
+requirements = ["HOME-07"]
+priority = 2
+acceptance = "复核事件快照一致性、里程碑筛选与跨对象深链；补齐剩余移动端展示。"
+
+[[node]]
 id = "home.notifications"
 title = "会议提醒、重复与日历交互"
 status = "draft"
@@ -471,6 +481,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["base.read-ai", "base.figures"]
 requirements = ["READ-03", "READ-05", "READ-07", "READ-09", "READ-13", "READ-14", "READ-15", "READ-16", "READ-17", "READ-18"]
+specs = ["047"]
 priority = 1
 acceptance = "分公式、引文、双语、朗读、实验数据和解读；逐项限定解析覆盖和验收样本。"
 
@@ -591,6 +602,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["base.matrix", "base.plans"]
 requirements = ["LAB-01", "LAB-03"]
+specs = ["047"]
 priority = 1
 acceptance = "拆资料投影、机会报告和专家人工样例核查。"
 
@@ -631,6 +643,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["base.plans", "base.experiments"]
 requirements = ["LAB-02", "LAB-04", "LAB-05"]
+specs = ["047"]
 priority = 2
 acceptance = "按假设、对照、指标及无运行条件拆方案与验证。"
 
@@ -711,6 +724,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["writing.editor", "writing.claim"]
 requirements = ["WRITE-12", "WRITE-13", "WRITE-14", "WRITE-16", "AUDIT-10"]
+specs = ["047"]
 priority = 2
 acceptance = "分审阅、修改回复与成果登记；报告可审阅、可溯源。"
 
@@ -801,6 +815,7 @@ status = "draft"
 kind = "scope"
 depends_on = ["read.details"]
 requirements = ["READ-19", "READ-20"]
+specs = ["047"]
 priority = 3
 acceptance = "分别以固定教材级样例、数值对照和中止条件验收。"
 
@@ -969,12 +984,14 @@ priority = 1
 touches = [
   "mobile/researchos_mobile/pubspec.yaml",
   "mobile/researchos_mobile/pubspec.lock",
+  "mobile/researchos_mobile/android/app/build.gradle.kts",
+  "mobile/researchos_mobile/android/app/src/main/AndroidManifest.xml",
   "mobile/researchos_mobile/lib/ui/module_widgets.dart",
   "mobile/researchos_mobile/lib/features/modules/module_utils.dart",
 ]
 resources = ["flutter-analyze"]
 needs = ["flutter-sdk"]
-acceptance = "共享模块页壳、空/错/加载状态、JSON 视图与图表辅助组件落地；fl_chart、flutter_markdown、pdfx 依赖解析成功；不修改已有 core/ui 组件。"
+acceptance = "共享模块页壳、空/错/加载状态、JSON 视图与图表辅助组件落地；fl_chart、flutter_markdown、pdfx、url_launcher、path_provider、open_filex、record、speech_to_text、flutter_tts 依赖解析成功；Android minSdk 23 与录音/语音权限就绪；不修改已有 core/ui 组件。"
 verify = [
   { cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] },
 ]

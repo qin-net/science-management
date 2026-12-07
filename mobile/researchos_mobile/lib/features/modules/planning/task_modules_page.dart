@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -1716,9 +1717,12 @@ class _GraphPanelState extends State<_GraphPanel> {
               Card(
                 clipBehavior: Clip.antiAlias,
                 child: SizedBox(
-                  height: layout.height,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  height: math.min(layout.height, 560),
+                  child: InteractiveViewer(
+                    constrained: false,
+                    minScale: 0.4,
+                    maxScale: 2.5,
+                    boundaryMargin: const EdgeInsets.all(120),
                     child: SizedBox(
                       width: layout.width,
                       height: layout.height,
@@ -2065,6 +2069,8 @@ class _SchedulePanelState extends State<_SchedulePanel> {
   late Future<_ScheduleData> _future;
   String? _assignee;
   late String _windowStart;
+  _DragSelection? _drag;
+  String? _savingTaskId;
 
   @override
   void initState() {
@@ -2129,6 +2135,115 @@ class _SchedulePanelState extends State<_SchedulePanel> {
     if (changed == true && mounted) {
       _reload();
       showSuccessSnack(context, '任务日期已保存');
+    }
+  }
+
+  ({String? start, String? due}) _dragFields(
+    _DragSelection drag,
+    int delta,
+  ) {
+    switch (drag.mode) {
+      case _DragMode.move:
+        return (
+          start: _addDays(drag.originStart, delta),
+          due: _addDays(drag.originDue, delta),
+        );
+      case _DragMode.start:
+        final next = _addDays(drag.originStart, delta);
+        return (
+          start: next.compareTo(drag.originDue) > 0
+              ? drag.originDue
+              : next,
+          due: drag.originDue,
+        );
+      case _DragMode.due:
+        final next = _addDays(drag.originDue, delta);
+        return (
+          start: drag.originStart,
+          due: next.compareTo(drag.originStart) < 0
+              ? drag.originStart
+              : next,
+        );
+    }
+  }
+
+  ({String start, String due}) _previewSpan(_DragSelection drag) {
+    final fields = _dragFields(drag, drag.delta);
+    return (
+      start: fields.start ?? drag.originStart,
+      due: fields.due ?? drag.originDue,
+    );
+  }
+
+  void _beginDrag(
+    TaskItem task,
+    _DragMode mode,
+    double dayWidth,
+    ({String start, String due}) span,
+  ) {
+    if (!widget.canWrite || !task.editable) return;
+    setState(() {
+      _drag = _DragSelection(
+        task: task,
+        mode: mode,
+        dayWidth: dayWidth <= 0 ? 1 : dayWidth,
+        originStart: span.start,
+        originDue: span.due,
+      );
+    });
+  }
+
+  void _updateDrag(double dx) {
+    final drag = _drag;
+    if (drag == null) return;
+    drag.pixels += dx;
+    final next = (drag.pixels / drag.dayWidth).round();
+    if (next == drag.delta) return;
+    setState(() => drag.delta = next);
+  }
+
+  Future<void> _endDrag() async {
+    final drag = _drag;
+    if (drag == null) return;
+    setState(() => _drag = null);
+    if (drag.delta == 0) return;
+    final fields = _dragFields(drag, drag.delta);
+    await _saveDraggedDates(drag.task, fields.start, fields.due);
+  }
+
+  Future<void> _saveDraggedDates(
+    TaskItem task,
+    String? start,
+    String? due,
+  ) async {
+    if (!widget.canWrite || !task.editable) return;
+    final api = AppScope.read(context).api;
+    setState(() => _savingTaskId = task.id);
+    try {
+      await api.patch('/projects/${widget.project.id}/tasks/${task.id}', {
+        'expected_version': task.version,
+        'start_date': start,
+        'due_date': due,
+      });
+      if (!mounted) return;
+      _reload();
+      showSuccessSnack(context, '任务日期已保存');
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      if (error.status == 401) {
+        await AppScope.read(context).expireSession();
+        return;
+      }
+      if (error.status == 409 || error.code == 'version_conflict') {
+        _reload();
+        showErrorSnack(context, '任务已被他人修改，已重新加载。');
+      } else {
+        showErrorSnack(context, error);
+      }
+    } catch (error) {
+      if (mounted) showErrorSnack(context, error);
+    } finally {
+      if (mounted) setState(() => _savingTaskId = null);
     }
   }
 
@@ -2381,11 +2496,16 @@ class _SchedulePanelState extends State<_SchedulePanel> {
   Widget _timelineRow(_TimedTask entry, ThemeData theme) {
     final task = entry.task;
     final span = entry.span;
+    final drag = _drag != null && _drag!.task.id == task.id ? _drag : null;
+    final shownSpan = drag == null ? span : _previewSpan(drag);
     final windowEnd = _addDays(_windowStart, _scheduleDays - 1);
-    final from = span.start.compareTo(_windowStart) < 0
+    final from = shownSpan.start.compareTo(_windowStart) < 0
         ? _windowStart
-        : span.start;
-    final to = span.due.compareTo(windowEnd) > 0 ? windowEnd : span.due;
+        : shownSpan.start;
+    final to = shownSpan.due.compareTo(windowEnd) > 0
+        ? windowEnd
+        : shownSpan.due;
+    final saving = _savingTaskId == task.id;
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Column(
@@ -2413,7 +2533,9 @@ class _SchedulePanelState extends State<_SchedulePanel> {
             children: [
               Expanded(
                 child: Text(
-                  [_shortDate(span.start), _shortDate(span.due)].join(' → '),
+                  '${_shortDate(shownSpan.start)} → '
+                  '${_shortDate(shownSpan.due)}'
+                  '${saving ? ' · 保存中' : ''}',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: task.overdue
                         ? theme.colorScheme.error
@@ -2429,6 +2551,7 @@ class _SchedulePanelState extends State<_SchedulePanel> {
           LayoutBuilder(
             builder: (context, constraints) {
               final width = constraints.maxWidth;
+              final dayWidth = width / _scheduleDays;
               final left =
                   (width * _daysBetween(_windowStart, from) / _scheduleDays)
                       .clamp(0.0, width)
@@ -2437,7 +2560,8 @@ class _SchedulePanelState extends State<_SchedulePanel> {
                   (width * (_daysBetween(from, to) + 1) / _scheduleDays)
                       .clamp(6.0, width)
                       .toDouble();
-              final editable = widget.canWrite && task.editable;
+              final editable =
+                  widget.canWrite && task.editable && !saving;
               return SizedBox(
                 height: 30,
                 child: Stack(
@@ -2459,16 +2583,34 @@ class _SchedulePanelState extends State<_SchedulePanel> {
                       top: 4,
                       width: barWidth,
                       height: 22,
-                      child: Material(
-                        color: task.overdue
-                            ? theme.colorScheme.errorContainer
-                            : theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(6),
-                        child: InkWell(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: editable ? () => _editDates(task) : null,
+                        onHorizontalDragStart: editable
+                            ? (_) => _beginDrag(
+                                task,
+                                _DragMode.move,
+                                dayWidth,
+                                span,
+                              )
+                            : null,
+                        onHorizontalDragUpdate: editable
+                            ? (details) => _updateDrag(details.delta.dx)
+                            : null,
+                        onHorizontalDragEnd: editable
+                            ? (_) => unawaited(_endDrag())
+                            : null,
+                        onHorizontalDragCancel: editable
+                            ? () => setState(() => _drag = null)
+                            : null,
+                        child: Material(
+                          color: task.overdue
+                              ? theme.colorScheme.errorContainer
+                              : theme.colorScheme.primaryContainer,
                           borderRadius: BorderRadius.circular(6),
-                          onTap: editable ? () => _editDates(task) : null,
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 6),
                             child: Center(
                               child: Text(
                                 task.title,
@@ -2485,6 +2627,36 @@ class _SchedulePanelState extends State<_SchedulePanel> {
                         ),
                       ),
                     ),
+                    if (editable) ...[
+                      Positioned(
+                        left: left,
+                        top: 4,
+                        width: 12,
+                        height: 22,
+                        child: _dragHandle(
+                          theme,
+                          task,
+                          _DragMode.start,
+                          dayWidth,
+                          span,
+                          leftEdge: true,
+                        ),
+                      ),
+                      Positioned(
+                        left: math.max(left, left + barWidth - 12),
+                        top: 4,
+                        width: 12,
+                        height: 22,
+                        child: _dragHandle(
+                          theme,
+                          task,
+                          _DragMode.due,
+                          dayWidth,
+                          span,
+                          leftEdge: false,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               );
@@ -2494,11 +2666,44 @@ class _SchedulePanelState extends State<_SchedulePanel> {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(
-                onPressed: () => _editDates(task),
+                onPressed: saving ? null : () => _editDates(task),
                 child: const Text('调整日期'),
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _dragHandle(
+    ThemeData theme,
+    TaskItem task,
+    _DragMode mode,
+    double dayWidth,
+    ({String start, String due}) span, {
+    required bool leftEdge,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: (_) =>
+          _beginDrag(task, mode, dayWidth, span),
+      onHorizontalDragUpdate: (details) => _updateDrag(details.delta.dx),
+      onHorizontalDragEnd: (_) => unawaited(_endDrag()),
+      onHorizontalDragCancel: () => setState(() => _drag = null),
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primary.withValues(alpha: 0.25),
+          borderRadius: BorderRadius.horizontal(
+            left: leftEdge ? const Radius.circular(6) : Radius.zero,
+            right: leftEdge ? Radius.zero : const Radius.circular(6),
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          Icons.drag_handle,
+          size: 10,
+          color: theme.colorScheme.primary,
+        ),
       ),
     );
   }
@@ -2521,6 +2726,26 @@ class _TimedTask {
 
   final TaskItem task;
   final ({String start, String due}) span;
+}
+
+enum _DragMode { move, start, due }
+
+class _DragSelection {
+  _DragSelection({
+    required this.task,
+    required this.mode,
+    required this.dayWidth,
+    required this.originStart,
+    required this.originDue,
+  });
+
+  final TaskItem task;
+  final _DragMode mode;
+  final double dayWidth;
+  final String originStart;
+  final String originDue;
+  double pixels = 0;
+  int delta = 0;
 }
 
 class _TaskDateDialog extends StatefulWidget {

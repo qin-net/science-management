@@ -44,7 +44,7 @@ flutter run
 - **已实现**：原生 Flutter 页面/表单，调用同一 `/api/v1` 端点并保留写操作与权限。
 - **功能等价**：桌面专属交互（React Flow、Monaco、PDF.js、3D 星图）用 Flutter 原生画布、
   列表、源码编辑框或 `pdfx` 实现，数据与操作结果一致，不追求逐像素一致。
-- **受限**：仅缺少浏览器/设备专属能力，原因见下文。
+- **受限**：仅缺少无法在移动端等价实现的能力，原因见下文。
 
 | Flutter 入口 | 覆盖的 Web 组件 | 状态 |
 | --- | --- | --- |
@@ -55,34 +55,40 @@ flutter run
 | `IntelligenceModulesPage` | WorkspaceCopilot、ProjectAnalytics、ResearchPulse、NextSteps、RadarPanel、RadarSummary、DailyReport、WeeklyReport、WorkspaceReminders | 已实现 |
 | `GraphModulesPage` | BrainGraph、BrainStarMap、ResearchDna、DigitalTwinPanel、IdeaGalaxy、MindmapPanel、DebatePanel、AnalysisPanel | 功能等价 |
 | `LiteratureSearchModulesPage` | LiteratureSearch、MultiRoundSearch、SearchPlans、SurveyPanel、MultiSummaryPanel、ExportCitations、ReferencePanel | 已实现 |
-| `BrowserWorkerPage` | BrowserWorkerPanel | 受限 |
+| `BrowserWorkerPage` | BrowserWorkerPanel | 已实现 |
 | `LiteratureMatrixModulesPage` | LiteratureMatrix、MatrixTrend、LiteratureComparison、RelatedWorkPanel、RelatedResearchPanel、ConflictsPanel、CitationNetworkPanel、CitationFlow | 功能等价 |
 | `ReaderDeepModulesPage` | PaperStructurePanel、FiguresPanel、FormulaPanel、TranslationPanel、BilingualView、PaperReadingMark、PaperCodePanel、LimitationsPanel、MotivationPanel、MethodAnimationPanel、SummaryPanel | 功能等价 |
 | `PdfCanvasPage` | PdfView、PdfOutline、PdfSelection | 功能等价 |
 | `ExperimentModulesPage` | ExperimentProtocols、ExperimentRuns、ExperimentMemory、ExperimentConsistencyPanel、ExperimentProgress、ExperimentDesignPanel、ExperimentDataPanel、ExperimentTwin、ExperimentMetricCharts、MeetingExperimentControls | 功能等价 |
 | `LabModulesPage` | LabNotebook、LabAutoml、LabFlowPanel、FlowGraphNode、CodeWorkspace、EvaluationPanel、ReproducibilityPanel、TeamHub、LabView | 功能等价 |
-| `MeetingModulesPage` | MeetingIntelligence、MeetingRecordingPanel、MeetingPptImport、SpeechControls | 受限 |
+| `MeetingModulesPage` | MeetingIntelligence、MeetingRecordingPanel、MeetingPptImport、SpeechControls | 功能等价 |
 | `WritingModulesPage` | Manuscript、ManuscriptRichDoc、ManuscriptRichDocEditor、ManuscriptLatex、LatexSourceEditor、WriteCollab、QualityReport、MockReview | 功能等价 |
 | `TeamModulesPage` | Members、TeamRolesPanel、CapabilityProfile、Notifications、NoteBody | 已实现 |
 | `AccountModulesPage` | PasswordReset、TimeMachine | 已实现 |
 
 ### 原生替代
 
-- React Flow / 3D 星图 / 思维导图 → `CustomPainter` 画布、节点边列表与平移缩放；
-  不伪造布局数据，节点与边全部来自接口。
+- React Flow / 3D 星图 / 思维导图 → `CustomPainter` 画布、节点边列表与
+  `InteractiveViewer` 平移缩放；不伪造布局数据，节点与边全部来自接口。
 - Monaco 与 LaTeX 编辑器 → 等宽 `TextField` + 真实保存/版本接口，无语法高亮。
-- PDF.js → `pdfx` 渲染真实 PDF 字节；目录来自 PDF，文本选择来自解析块。
-- Markdown 下载 → 展示服务器真实返回并支持复制，不写本地文件（应用未引入文件写入插件）。
+- PDF.js → `pdfx` 渲染真实 PDF 字节；`selection-geometry` 的逐字符框直接叠加在页面上，
+  点按起点/终点即可选择并复制真实原文。
+- 浏览器下载/截图 → 通过已登录的 `ApiClient` 取回字节，写入应用文档目录后用系统应用打开；
+  “在浏览器打开”使用服务端返回的真实 `final_url`。
+- 浏览器 `SpeechRecognition`/`SpeechSynthesis` → Android `SpeechRecognizer` 与设备 TTS；
+  语音输入结果以 `input_kind=asr` 提交，回答仍由服务端依据真实转写生成。
+- 浏览器 `MediaRecorder` → `record` 采集 16 kHz PCM，按约 5 秒封装为 WAV 分片上传到
+  现有录音会话；同时保留音频文件选择与服务端 ASR。
+- 任务排期 → 时间线条可整体拖动，左右把手分别调整开始/期限，保存时携带
+  `expected_version` 并处理版本冲突。
 
 ### 受限项
 
-- **BrowserWorkerPage**：下载文件只能复制真实 URL，最终页面为可选文本；应用未引入
-  `url_launcher`/`path_provider`，不能直接打开或保存到本地。
-- **MeetingModulesPage**：没有设备麦克风插件，录音面板只提供真实的录音会话/音频分片
-  上传 API 与文件选择；浏览器 `SpeechRecognition`/`SpeechSynthesis` 回退未复刻，
-  服务端 TTS 暂未接入播放。转写、纪要、PPT 导入与服务端 ASR 均为真实端点。
-- **PDF 字符框批注**：移动端以解析文本块选择代替坐标框，避免伪造像素级定位。
-- **任务图/排期**：依赖图与 56 天时间轴为只读/对话框改期，不含 Web 的拖拽缩放与月历拖动。
+- **PDF 大纲**：`pdfx` 不暴露 PDF 书签树，移动端以真实页码跳转和解析结构代替；
+  字符框选择已按服务端坐标复现。
+- **任务图**：支持平移/缩放与节点选中，但不含 React Flow 的小地图和节点拖拽布局。
+- **语音能力**：`SpeechRecognizer`/设备 TTS 是否存在取决于系统语音服务；不可用时页面
+  明确提示并允许直接输入文字，不生成假转写或假音频。
 - **稿件导出**：仅提供后端支持的 LaTeX 源码（`format=tex`）；DOCX/PDF 二进制导出留在 Web。
 - 不包含离线缓存；所有内容实时来自后端。Cookie 存在应用私有 SharedPreferences 中，
   后续可迁移到 Android Keystore。开发期允许明文 HTTP，生产部署必须使用 HTTPS。
