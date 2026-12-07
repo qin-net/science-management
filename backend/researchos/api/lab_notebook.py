@@ -7,7 +7,7 @@ deterministic capacity, FIFO queue and deny rules; it is not a cluster scheduler
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -236,7 +236,9 @@ def _execution_out(row: NotebookExecution) -> ExecutionOut:
         version_id=row.version_id,
         version_no=row.version_no,
         cell_id=row.cell_id,
-        status=row.status,
+        status=cast(
+            "Literal['unavailable', 'running', 'succeeded', 'failed']", row.status
+        ),
         runner_name=row.runner_name,
         runner_job_id=row.runner_job_id,
         output=row.output,
@@ -606,13 +608,19 @@ def get_execution(
             except runner.RunnerError:
                 outcome = None
             if outcome is not None and outcome.status != "running":
+                # Terminal state is applied at most once: an out-of-order or repeated poll
+                # cannot regress a finished execution back to running. Output is sanitized
+                # to valid UTF-8 and bounded with an explicit truncation marker.
                 row.status = outcome.status
-                row.output = outcome.output[:MAX_EXECUTION_OUTPUT] if outcome.output else None
-                row.error_code = outcome.error_code
-                row.error_message = (
-                    outcome.error_message[:500] if outcome.error_message else None
+                row.output = runner.bound_output(outcome.output, MAX_EXECUTION_OUTPUT)
+                row.error_code = runner.bound_error_code(outcome.error_code)
+                row.error_message = runner.bound_error_message(outcome.error_message)
+                row.duration_ms = (
+                    max(0, outcome.duration_ms)
+                    if isinstance(outcome.duration_ms, int)
+                    and not isinstance(outcome.duration_ms, bool)
+                    else None
                 )
-                row.duration_ms = outcome.duration_ms
                 row.finished_at = utcnow()
                 db.commit()
     response.headers["Cache-Control"] = PRIVATE
@@ -691,20 +699,35 @@ def _allocations(db: Session, resource_id: uuid.UUID) -> list[GpuAllocation]:
     )
 
 
+def _lease_expired(expires_at: datetime | None, now: datetime) -> bool:
+    """A lease is expired at its exact boundary: ``expires_at == now`` is no longer valid.
+
+    SQLAlchemy/psycopg normally return timezone-aware datetimes for ``DateTime(timezone=True)``
+    but a driver returning a naive value would make the comparison raise; treat such a value
+    as UTC instead of skipping expiry forever.
+    """
+
+    if expires_at is None:
+        return False
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return expires_at <= now
+
+
 def _sweep_resource(db: Session, resource: GpuResource, now: datetime) -> None:
     """Expire timed-out grants and promote the FIFO queue into free capacity."""
 
     rows = _allocations(db, resource.id)
     for row in rows:
-        if (
-            row.status == "granted"
-            and row.expires_at is not None
-            and row.expires_at <= now
-        ):
+        if row.status == "granted" and _lease_expired(row.expires_at, now):
             row.status = "expired"
     free = resource.total_count - sum(
         row.gpu_count for row in rows if row.status == "granted"
     )
+    if resource.status != "active":
+        # A disabled resource denies queued work. Expiry above still runs, but no queued
+        # request is promoted until the resource is active again.
+        return
     for row in rows:
         if row.status != "queued":
             continue
@@ -730,7 +753,7 @@ def _resource_out(db: Session, resource: GpuResource) -> GpuResourceOut:
         gpu_model=resource.gpu_model,
         memory_gb=resource.memory_gb,
         total_count=resource.total_count,
-        status=resource.status,
+        status=cast("Literal['active', 'disabled']", resource.status),
         active_grants=active,
         queued_requests=queued,
         available=available,
@@ -747,7 +770,10 @@ def _allocation_out(row: GpuAllocation, resource_name: str) -> GpuAllocationOut:
         gpu_count=row.gpu_count,
         duration_minutes=row.duration_minutes,
         purpose=row.purpose,
-        status=row.status,
+        status=cast(
+            "Literal['queued', 'granted', 'denied', 'cancelled', 'expired']",
+            row.status,
+        ),
         reason=row.reason,
         created_at=_utc(row.created_at),
         granted_at=_utc(row.granted_at) if row.granted_at else None,

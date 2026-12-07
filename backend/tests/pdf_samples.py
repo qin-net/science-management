@@ -12,6 +12,7 @@ from pypdf.generic import (
     DecodedStreamObject,
     DictionaryObject,
     NameObject,
+    NumberObject,
     RectangleObject,
     TextStringObject,
 )
@@ -151,6 +152,76 @@ def outline_pdf() -> bytes:
     return output.getvalue()
 
 
+def native_outline_pdf() -> bytes:
+    """Four pages whose native outline is the only section signal.
+
+    Apart from one printed 16pt heading (which matches its bookmark and must not be
+    duplicated), every body line is 10pt, so font-size detection finds nothing.
+    """
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.start_section("1 Introduction", level=0)
+    pdf.set_font("helvetica", "B", 16)
+    pdf.text(40, 60, "1 Introduction")
+    pdf.set_font("helvetica", size=10)
+    for row in range(4):
+        pdf.text(40, 95 + row * 14, f"Body line {row} explains the study in detail.")
+    for title, level in (("2 Methods", 1), ("3 Results", 1), ("4 Discussion", 0)):
+        pdf.add_page()
+        pdf.start_section(title, level=level)
+        for row in range(4):
+            pdf.text(40, 80 + row * 14, f"{title} body line {row} stays at one size.")
+    return bytes(pdf.output())
+
+
+def _add_bold_font_descriptor(data: bytes) -> bytes:
+    """Give the core bold face a /FontWeight, which PDFium reads for bold detection."""
+    writer = PdfWriter(clone_from=io.BytesIO(data))
+    resources = writer.pages[0]["/Resources"]
+    resources = resources.get_object() if hasattr(resources, "get_object") else resources
+    fonts = resources["/Font"]
+    fonts = fonts.get_object() if hasattr(fonts, "get_object") else fonts
+    for reference in fonts.values():
+        font = reference.get_object() if hasattr(reference, "get_object") else reference
+        base = font.get("/BaseFont")
+        if base is None or "Bold" not in str(base):
+            continue
+        font[NameObject("/FontDescriptor")] = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/FontDescriptor"),
+                NameObject("/FontName"): NameObject(str(base)),
+                NameObject("/Flags"): NumberObject(0x40020),
+                NameObject("/FontWeight"): NumberObject(700),
+                NameObject("/ItalicAngle"): NumberObject(0),
+                NameObject("/Ascent"): NumberObject(718),
+                NameObject("/Descent"): NumberObject(-207),
+                NameObject("/CapHeight"): NumberObject(718),
+                NameObject("/StemV"): NumberObject(140),
+                NameObject("/FontBBox"): RectangleObject([-174, -285, 1023, 953]),
+            }
+        )
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def bold_heading_pdf() -> bytes:
+    """A bold 12pt heading beside a regular 12pt long line over the same 10pt body."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.set_font("helvetica", size=10)
+    for row in range(3):
+        pdf.text(40, 50 + row * 14, f"Body line {row} sets the document body size.")
+    pdf.set_font("helvetica", "B", 12)
+    pdf.text(40, 120, "Abstract")
+    pdf.set_font("helvetica", size=12)
+    pdf.text(40, 150, "Provided proper attribution is provided, this regular line is not a heading")
+    pdf.set_font("helvetica", size=10)
+    for row in range(3):
+        pdf.text(40, 180 + row * 14, f"More body line {row} follows both candidates.")
+    return _add_bold_font_descriptor(bytes(pdf.output()))
+
+
 def figure_pdf() -> bytes:
     pdf = FPDF(unit="pt", format=PAGE_SIZE)
     pdf.set_font("helvetica", size=14)
@@ -288,4 +359,127 @@ def crowded_formula_pdf(count: int = 7) -> bytes:
     pdf.add_page()
     line = "; ".join(f"a{i} = {i}" for i in range(count))
     pdf.text(20, 100, line)
+    return bytes(pdf.output())
+
+
+def heading_pdf() -> bytes:
+    """Larger section headings followed by enough 10pt body text to be conservative."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.set_font("helvetica", "B", 20)
+    pdf.text(40, 60, "1 Introduction")
+    pdf.set_font("helvetica", size=10)
+    for index in range(4):
+        pdf.text(40, 95 + index * 14, f"Body line {index} explains the study in enough detail.")
+    pdf.add_page()
+    pdf.set_font("helvetica", "B", 16)
+    pdf.text(40, 60, "2 Methods")
+    pdf.set_font("helvetica", size=10)
+    for index in range(4):
+        pdf.text(40, 95 + index * 14, f"Method line {index} describes the procedure in detail.")
+    return bytes(pdf.output())
+
+
+def two_column_headings_pdf() -> bytes:
+    """Two columns, a repeated running header, and a heading with no body in its column.
+
+    The decoy "3 Decoy Title" sits at the bottom of the left column; only right-column
+    body lines follow it in content order. A parser that trusts content order alone would
+    call it a heading, while a spatial check must not.
+    """
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    for page in range(3):
+        pdf.add_page()
+        pdf.set_font("helvetica", "B", 13)
+        pdf.text(30, 30, "RUNNING HEADER")
+        if page == 0:
+            pdf.set_font("helvetica", "B", 16)
+            pdf.text(30, 90, "1 Introduction")
+            pdf.text(205, 90, "2 Background")
+        pdf.set_font("helvetica", size=10)
+        for row in range(5):
+            pdf.text(30, 125 + row * 14, f"Left body text row {row}.")
+            pdf.text(205, 125 + row * 14, f"Right body text row {row}.")
+        if page == 1:
+            pdf.set_font("helvetica", "B", 16)
+            pdf.text(30, 500, "3 Decoy Title")
+            pdf.set_font("helvetica", size=10)
+            for row in range(3):
+                pdf.text(205, 520 + row * 14, f"Right decoy body row {row}.")
+    return bytes(pdf.output())
+
+
+def heading_variants_pdf() -> bytes:
+    """Numbered, all-caps and README-style headings plus lines that must stay text."""
+    variants = [
+        "2.1 Methods",
+        "3. Results",
+        "INTRODUCTION",
+        "DISCUSSION",
+        "## Overview",
+    ]
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    for title in variants:
+        pdf.add_page()
+        pdf.set_font("helvetica", "B", 16)
+        pdf.text(40, 60, title)
+        pdf.set_font("helvetica", size=10)
+        for row in range(4):
+            pdf.text(40, 95 + row * 14, f"Body line {row} follows {title} in running text.")
+    # Page numbers, equations and author lists are larger but must not become headings.
+    pdf.add_page()
+    pdf.set_font("helvetica", size=16)
+    pdf.text(40, 60, "E = mc^2")
+    pdf.text(40, 90, "Alice Smith, Bob Jones, Carol Lee")
+    pdf.text(40, 120, "Page 7")
+    pdf.set_font("helvetica", size=10)
+    for row in range(4):
+        pdf.text(40, 155 + row * 14, f"Body line {row} follows the non-heading lines.")
+    return bytes(pdf.output())
+
+
+def one_line_cover_pdf() -> bytes:
+    """A title-sized line with no body text, like a generated one-page cover."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.set_font("helvetica", "B", 24)
+    pdf.text(60, 120, "A One-Line Cover Title")
+    return bytes(pdf.output())
+
+
+def two_column_caption_pdf() -> bytes:
+    """A left-column graphic meets a right-column caption only at the gutter.
+
+    There is no caption under the graphic, so a parser that accepts any horizontal
+    overlap would wrongly give the right-column caption the left-column image.
+    """
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.image(Image.new("RGB", (180, 100), (24, 80, 140)), x=30, y=90, w=180, h=100)
+    pdf.set_font("helvetica", size=11)
+    pdf.text(205, 210, "Figure 1: Right column caption.")
+    for row in range(4):
+        pdf.text(205, 240 + row * 14, f"Right column body line {row}.")
+    return bytes(pdf.output())
+
+
+def split_caption_pdf() -> bytes:
+    """One caption whose text wraps onto a second printed line under a real graphic."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.image(Image.new("RGB", (160, 100), (20, 90, 160)), x=60, y=90, w=160, h=100)
+    pdf.set_font("helvetica", size=11)
+    pdf.text(60, 215, "Figure 1: A caption that is")
+    pdf.text(60, 227, "split across two printed lines.")
+    return bytes(pdf.output())
+
+
+def vector_figure_pdf() -> bytes:
+    """A figure drawn only with vector paths: no embedded image or form object."""
+    pdf = FPDF(unit="pt", format=PAGE_SIZE)
+    pdf.add_page()
+    pdf.set_fill_color(20, 60, 120)
+    pdf.rect(60, 90, 160, 100, style="DF")
+    pdf.set_font("helvetica", size=11)
+    pdf.text(60, 215, "Figure 1: A rectangle drawn with vector paths.")
     return bytes(pdf.output())

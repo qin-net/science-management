@@ -676,7 +676,7 @@ def test_s8_bounds_and_utc(owner: Account):
     attempt = make_attempt(owner, pid, mid, target["id"], 1).json()
     assert_utc(attempt["created_at"])
     assert_utc(attempt["updated_at"])
-    assert_utc(target["deadline_at"]) == datetime(2030, 6, 1, 1, 30, tzinfo=UTC)
+    assert assert_utc(target["deadline_at"]) == datetime(2030, 6, 1, 1, 30, tzinfo=UTC)
 
     with get_engine().begin() as conn:
         for _ in range(200):
@@ -706,3 +706,27 @@ def test_s8_bounds_and_utc(owner: Account):
         },
     )
     assert too_many.status_code == 422
+
+
+def test_target_listing_pages_with_a_true_total(owner: Account):
+    project, _, saved, _ = save_manuscript(owner)
+    pid, mid = project["id"], saved["manuscript_id"]
+    for index in range(3):
+        make_target(owner, pid, mid, SATISFIED, venue=f"Venue {index}")
+
+    everything = owner.client.get(endpoints(pid, mid)).json()
+    assert everything["total"] == 3 and len(everything["items"]) == 3
+    expected = {item["id"] for item in everything["items"]}
+
+    seen: set[str] = set()
+    for offset in range(3):
+        page = owner.client.get(endpoints(pid, mid), params={"limit": 1, "offset": offset})
+        assert page.status_code == 200, page.text
+        body = page.json()
+        # The total covers every target, not just this one-row page.
+        assert body["total"] == 3 and len(body["items"]) == 1
+        seen.add(body["items"][0]["id"])
+    assert seen == expected
+
+    for params in ({"limit": 0}, {"limit": 101}, {"offset": -1}):
+        assert owner.client.get(endpoints(pid, mid), params=params).status_code == 422

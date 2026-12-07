@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import text
 
 from researchos.db import get_engine
-from tests.conftest import Account, add_member, sign_up
+from tests.conftest import Account, add_member
 
 
 def url(account: Account) -> str:
@@ -263,6 +263,59 @@ def test_project_and_failure_lists_are_capped_with_explicit_flags(owner: Account
     assert body["failures"][0]["title"] == "Failed run 00"
     # All ten shown projects still see their own totals.
     assert {item["recent_failures"] for item in body["projects"]} == {1}
+
+
+def test_pending_reruns_are_not_progress(owner: Account):
+    alpha = owner.new_project("Alpha")["id"]
+    beta = owner.new_project("Beta")["id"]
+
+    inputs = f"/api/v1/projects/{beta}/experiment-input-versions"
+    dataset = owner.client.post(
+        inputs, json={"kind": "dataset", "name": "Bench", "version": "v1"}
+    ).json()
+    environment = owner.client.post(
+        inputs, json={"kind": "environment", "name": "CPU", "version": "v1"}
+    ).json()
+    original = owner.client.post(
+        f"/api/v1/projects/{beta}/experiment-runs",
+        json={
+            "title": "Beta done",
+            "commit": "b" * 40,
+            "seed": 0,
+            "parameters": "",
+            "result": "observed",
+            "outcome": "completed",
+            "metrics": [{"name": "Accuracy", "unit": "%", "value": 81}],
+            "dataset_input_id": dataset["id"],
+            "environment_input_id": environment["id"],
+        },
+    )
+    assert original.status_code == 201, original.text
+    original = original.json()
+    record(owner, alpha, "Alpha done")
+
+    baseline = progress(owner)
+    assert baseline["totals"]["runs"] == 2
+
+    rerun = owner.client.post(
+        f"/api/v1/projects/{beta}/experiment-runs/{original['id']}/reproduce",
+        params={"rerun": "true"},
+    )
+    assert rerun.status_code == 200, rerun.text
+    assert rerun.json()["rerun"]["performed"] is True
+    pending_id = rerun.json()["rerun"]["run_id"]
+
+    body = progress(owner)
+    # A pending rerun is not an observation: counts, projects, totals and latest rows are
+    # exactly what they were before it existed.
+    assert {key: value for key, value in body.items() if key != "generated_at"} == {
+        key: value for key, value in baseline.items() if key != "generated_at"
+    }
+    beta_card = card(body, beta)
+    assert beta_card["latest_run"]["id"] == original["id"]
+    assert beta_card["latest_run"]["outcome"] == "completed"
+    assert beta_card["latest_metrics"]["run_id"] == original["id"]
+    assert pending_id not in str(body)
 
 
 def test_viewers_see_the_same_aggregate_as_the_owner(owner: Account):

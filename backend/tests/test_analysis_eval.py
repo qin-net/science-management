@@ -234,3 +234,66 @@ def test_analysis_eval_case(case, replay, owner, outsider, model_api, upstream):
         )
     if foreign_key:
         assert PAPERS[foreign_key]["text"] not in model_api.calls[0].body["messages"][0]["content"]
+
+
+# --- A8 hardening: a quote that is not verbatim is dropped, never recorded as evidence --------
+
+
+def test_eval_fabricated_quote_is_dropped_before_publication(owner, model_api):
+    project_id, base = project_base(owner, with_sources=False)
+    _upload(owner, project_id, "mesh-error")
+    path = start(owner, base, question="How much did copper mesh reduce the error?", budget=1)
+    model_api.queue_reply(
+        reply(
+            "report",
+            claims=[
+                {
+                    "text": "The error dropped to 8 percent.",
+                    "sources": [1],
+                    "quote": "Copper mesh raised the error to 80 percent.",
+                }
+            ],
+        )
+    )
+
+    done = advance(owner, path, 0)
+    assert done["execution"]["status"] == "failed"
+    assert done["analysis"]["reason"] == "invalid_citations_or_decision"
+    detail = owner.client.get(path).json()
+    assert detail["evidence"] == detail["artifacts"] == []
+    filtered = [
+        event for event in detail["analysis"]["events"] if event["kind"] == "citations_filtered"
+    ]
+    assert len(filtered) == 1
+    assert filtered[0]["dropped_quotes"] == 1
+    assert filtered[0]["dropped_claims"] == 1
+    assert len(model_api.calls) == 1
+
+
+def test_eval_verbatim_quote_keeps_the_cited_pdf_block(owner, model_api):
+    project_id, base = project_base(owner, with_sources=False)
+    _upload(owner, project_id, "mesh-error")
+    quote = "Copper mesh reduced the error"
+    path = start(owner, base, question="How much did copper mesh reduce the error?", budget=1)
+    model_api.queue_reply(
+        reply(
+            "report",
+            claims=[
+                {
+                    "text": "The error dropped to 8 percent.",
+                    "sources": [1],
+                    "quote": quote,
+                }
+            ],
+        )
+    )
+
+    done = advance(owner, path, 0)
+    assert done["execution"]["status"] == "succeeded"
+    assert done["analysis"]["reason"] == "report_published"
+    detail = owner.client.get(path).json()
+    (evidence,) = detail["evidence"]
+    assert evidence["status"] == "current"
+    (artifact,) = detail["artifacts"]
+    report = owner.client.get(f"{path}/artifacts/{artifact['id']}/file").text
+    assert "The error dropped to 8 percent. [1]" in report

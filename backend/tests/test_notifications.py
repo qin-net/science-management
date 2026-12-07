@@ -9,11 +9,16 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from researchos import notification_triggers, notifications
 from researchos.db import session_factory
-from researchos.models import NotificationOutbox, NotificationPreference, WorkspaceMember
+from researchos.models import (
+    NotificationOutbox,
+    NotificationPreference,
+    Task,
+    WorkspaceMember,
+)
 from researchos.notification_worker import (
     FakeEmailAdapter,
     InAppAdapter,
@@ -236,6 +241,56 @@ def test_n4_deadline_change_revokes_the_old_revision_and_rescans(owner: Account)
         assert new_due.isoformat() in rows[1].dedupe_key
 
 
+def test_n4b_task_scan_reaches_backlog_beyond_one_page(owner: Account):
+    """A 500-row page must not starve the rest of the backlog on every later scan."""
+
+    project = owner.new_project()
+    ws, pid, uid = (
+        uuid.UUID(owner.workspace_id),
+        uuid.UUID(project["id"]),
+        uuid.UUID(owner.user["id"]),
+    )
+    due = datetime.now(UTC).date() + timedelta(days=1)
+    total = notification_triggers.SCAN_LIMIT + 1
+    with session_factory()() as db:
+        db.add_all(
+            [
+                Task(
+                    workspace_id=ws,
+                    project_id=pid,
+                    created_by=uid,
+                    title=f"backlog {index}",
+                    description="",
+                    status="todo",
+                    priority="normal",
+                    version=1,
+                    assignee_id=uid,
+                    due_date=due,
+                )
+                for index in range(total)
+            ]
+        )
+        db.commit()
+        now = datetime.now(UTC)
+        assert notification_triggers.scan_task_deadlines(db, now, due_days=2) == (
+            notification_triggers.SCAN_LIMIT
+        )
+        db.commit()
+        # The second scan skips rows already in the outbox and reaches the last one.
+        assert notification_triggers.scan_task_deadlines(db, now, due_days=2) == 1
+        db.commit()
+        stored = db.scalar(
+            select(func.count())
+            .select_from(NotificationOutbox)
+            .where(
+                NotificationOutbox.recipient_id == uid,
+                NotificationOutbox.project_id == pid,
+                NotificationOutbox.event_type == "task_deadline",
+            )
+        )
+        assert stored == total
+
+
 def test_n5_quiet_hours_delay_delivery_until_the_local_window_ends(owner: Account):
     now = datetime.now(UTC)
     minute = now.astimezone(ZoneInfo("UTC")).hour * 60 + now.minute
@@ -377,7 +432,12 @@ def test_n10_payload_bounds_and_event_type_are_enforced(owner: Account):
             {"title": "x" * 201, "body": ""},
             {"title": "ok", "body": "y" * 1001},
             {"title": "ok", "body": "bad\x00"},
+            {"title": "ok", "body": "bad\x01"},
+            {"title": "ok", "body": "bad\x7f"},
+            {"title": "bad\x1b", "body": ""},
             {"title": "ok", "body": "", "dedupe_key": "k" * 221},
+            {"title": "ok", "body": "", "dedupe_key": "bad\rkey"},
+            {"title": "ok", "body": "", "dedupe_key": "bad\x7fkey"},
             {"title": "ok", "body": "", "event_type": "unknown_event"},
         ):
             with pytest.raises(notifications.NotificationError):
@@ -503,3 +563,10 @@ def test_n14_assignment_and_experiment_triggers_notify_other_members(owner: Acco
         assert experiment is not None and experiment.status == "pending"
         assert "复现实验" in assignment.title
         assert "Baseline" in experiment.title
+
+
+def test_notification_copy_is_flattened_before_validation():
+    """Producer-side text must not crash notify or smuggle controls into the outbox (N10)."""
+    assert notifications.flatten("组会\n提醒\t\x01请\x7f准时") == "组会 提醒 请 准时"
+    assert notifications.clip("a\nb" + "c" * 30, 10) == "a bcccccc…"
+    assert notifications.clip("  plain title  ", 50) == "plain title"

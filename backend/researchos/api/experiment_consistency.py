@@ -14,6 +14,7 @@ triage in localStorage. Server-side persistence would require a future migration
 import unicodedata
 import uuid
 from datetime import UTC, datetime
+from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
@@ -31,9 +32,9 @@ from researchos.manuscript_experiment import (
     MAX_TABLES,
     ConsistencyResult,
     Finding,
+    Metric,
     ModelCandidate,
     Run,
-    Metric,
     assess,
 )
 from researchos.models import (
@@ -78,7 +79,9 @@ MODEL_FINDING_SCHEMA = {
 }
 MODEL_REPORT_SCHEMA = {
     "type": "object",
-    "properties": {"findings": {"type": "array", "items": MODEL_FINDING_SCHEMA}},
+    "properties": {
+        "findings": {"type": "array", "items": MODEL_FINDING_SCHEMA, "maxItems": MAX_CLAIMS}
+    },
     "required": ["findings"],
     "additionalProperties": False,
 }
@@ -434,15 +437,15 @@ def _finding_out(finding: Finding) -> FindingOut:
 def _counts_out(result: ConsistencyResult) -> CountsOut:
     counts = result.counts
     return CountsOut(
-        total=int(counts["total"]),
-        numeric=int(counts["numeric"]),
-        table=int(counts["table"]),
-        cross_section=int(counts["cross_section"]),
-        numbering=int(counts["numbering"]),
-        model=int(counts["model"]),
-        by_status=dict(counts["by_status"]),
-        by_type=dict(counts["by_type"]),
-        by_severity=dict(counts["by_severity"]),
+        total=int(cast(int, counts["total"])),
+        numeric=int(cast(int, counts["numeric"])),
+        table=int(cast(int, counts["table"])),
+        cross_section=int(cast(int, counts["cross_section"])),
+        numbering=int(cast(int, counts["numbering"])),
+        model=int(cast(int, counts["model"])),
+        by_status=dict(cast("dict[str, int]", counts["by_status"])),
+        by_type=dict(cast("dict[str, int]", counts["by_type"])),
+        by_severity=dict(cast("dict[str, int]", counts["by_severity"])),
     )
 
 
@@ -525,7 +528,7 @@ def _report(
         raise not_found("manuscript version")
 
     if revision is None:
-        result = _empty_result(include_model)
+        empty_result = _empty_result(include_model)
         return ConsistencyReportOut(
             manuscript_id=manuscript.id,
             question_id=manuscript.question_id,
@@ -538,9 +541,9 @@ def _report(
             model=None,
             usage=None,
             findings=[],
-            counts=_counts_out(result),
+            counts=_counts_out(empty_result),
             bounds=BoundsOut(),
-            coverage=_coverage_out(result),
+            coverage=_coverage_out(empty_result),
             tables=[],
             total_findings=0,
             truncated=False,
@@ -552,9 +555,12 @@ def _report(
         )
 
     content = revision.content if isinstance(revision.content, dict) else {}
-    title = content.get("title") if isinstance(content.get("title"), str) else ""
-    outline = content.get("outline") if isinstance(content.get("outline"), str) else ""
-    draft = content.get("draft") if isinstance(content.get("draft"), str) else ""
+    title_value = content.get("title")
+    title = title_value if isinstance(title_value, str) else ""
+    outline_value = content.get("outline")
+    outline = outline_value if isinstance(outline_value, str) else ""
+    draft_value = content.get("draft")
+    draft = draft_value if isinstance(draft_value, str) else ""
     available = bool(outline.strip() or draft.strip())
     runs, runs_truncated = _load_runs(db, project_id)
     result: ConsistencyResult | None = None

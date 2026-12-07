@@ -144,7 +144,12 @@ def test_b2_viewers_read_strangers_and_other_versions_see_nothing(owner: Account
 
 def test_b3_generation_is_numbered_stored_and_reused(owner: Account, model_api, setup):
     project, where, blocks = setup
-    reply(model_api, [(1, "甲"), (2, "乙"), (3, "丙"), (4, "丁")], input_tokens=60, output_tokens=18)
+    reply(
+        model_api,
+        [(1, "甲"), (2, "乙"), (3, "丙"), (4, "丁")],
+        input_tokens=60,
+        output_tokens=18,
+    )
 
     response = generate(owner, where)
     assert response.status_code == 200, response.text

@@ -17,6 +17,9 @@ log = logging.getLogger("researchos.redis")
 _lock = threading.Lock()
 _client = None
 _client_url = ""
+# The type of the last construction failure, so /health can say what went wrong without
+# echoing the URL or the exception message.
+_client_error = ""
 
 
 def _redis_module():
@@ -47,7 +50,7 @@ def get_client(settings: Settings | None = None):
     A construction failure is treated as unavailable so callers can fall back to the
     database or in-process path instead of failing the request.
     """
-    global _client, _client_url
+    global _client, _client_url, _client_error
     settings = settings or get_settings()
     url = settings.redis_url.strip()
     if not url:
@@ -60,15 +63,17 @@ def get_client(settings: Settings | None = None):
         except Exception as error:  # malformed URL, missing extra, ...
             _client = None
             _client_url = ""
-            log.warning("redis client unavailable (%s)", type(error).__name__)
+            _client_error = type(error).__name__
+            log.warning("redis client unavailable (%s)", _client_error)
             return None
+        _client_error = ""
         _client_url = url
         return _client
 
 
 def reset_client() -> None:
     """Drop the shared client. Used by tests and after a configuration change."""
-    global _client, _client_url
+    global _client, _client_url, _client_error
     with _lock:
         if _client is not None:
             try:
@@ -77,6 +82,7 @@ def reset_client() -> None:
                 log.debug("redis client close failed (%s)", type(error).__name__)
         _client = None
         _client_url = ""
+        _client_error = ""
 
 
 def key(settings: Settings | None, *parts: object) -> str:
@@ -99,7 +105,9 @@ def health(settings: Settings | None = None) -> dict[str, str]:
         return {"status": "disabled"}
     client = get_client(settings)
     if client is None:
-        return {"status": "failed", "detail": "client unavailable"}
+        error = _client_error or "client unavailable"
+        detail = f"unreachable ({error})" if _client_error else error
+        return {"status": "failed", "detail": detail}
     try:
         client.ping()
     except Exception as error:

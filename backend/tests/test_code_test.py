@@ -305,10 +305,12 @@ def test_code_test_command_validation_and_snapshot(owner, monkeypatch):
     assert commands["max_timeout_seconds"] == 600
     assert "不代表科研指标复现成功" in commands["caveat"]
 
-    assert owner.client.post(
+    unknown = owner.client.post(
         f"/api/v1/projects/{pid}/code/test/runs",
         json={"change_set_id": first["change_set_id"], "command": "make test"},
-    ).status_code == 422
+    )
+    assert unknown.status_code == 422
+    assert unknown.json()["error"]["code"] == "code_test_command_invalid"
     assert _run(owner, pid, first["change_set_id"], timeout_seconds=0).status_code == 422
     assert _run(owner, pid, first["change_set_id"], timeout_seconds=601).status_code == 422
     unavailable = _run(owner, pid, first["change_set_id"], command="npm_test")

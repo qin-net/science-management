@@ -11,7 +11,7 @@ from datetime import UTC
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from researchos import events
@@ -37,8 +37,8 @@ from researchos.schemas import (
     ProjectOutcomeCreate,
     ProjectOutcomeOut,
     ProjectOutcomePatch,
-    ProjectOutcomeTransition,
     ProjectOutcomesPage,
+    ProjectOutcomeTransition,
 )
 from researchos.security import ROLE_RANK, current_user, require_project
 
@@ -314,7 +314,11 @@ def _render(
             venue=item.venue,
             stage=item.stage,
             manuscript_version_id=item.manuscript_version_id,
-            manuscript=manuscripts.get(item.manuscript_version_id),
+            manuscript=(
+                manuscripts.get(item.manuscript_version_id)
+                if item.manuscript_version_id is not None
+                else None
+            ),
             submitted_on=item.submitted_on,
             revised_on=item.revised_on,
             accepted_on=item.accepted_on,
@@ -349,6 +353,7 @@ def list_outcomes(
     query = select(ProjectOutcome).where(ProjectOutcome.project_id == project.id)
     if stage is not None:
         query = query.where(ProjectOutcome.stage == stage)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = list(
         db.scalars(
             query.order_by(
@@ -358,7 +363,11 @@ def list_outcomes(
             ).limit(LIST_LIMIT)
         )
     )
-    return ProjectOutcomesPage(items=_render(db, project, role, rows), total=len(rows))
+    return ProjectOutcomesPage(
+        items=_render(db, project, role, rows),
+        total=total,
+        truncated=total > len(rows),
+    )
 
 
 @router.get("/manuscript-options", response_model=ManuscriptVersionOptions)

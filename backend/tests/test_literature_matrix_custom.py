@@ -132,8 +132,8 @@ def test_reorder_requires_the_complete_current_set(owner):
         f"{root}/order",
         json={"ordered_ids": [first["id"], first["id"], second["id"], third["id"]]},
     )
-    assert repeated.status_code == 422
-    assert repeated.json()["error"]["code"] == "invalid_dimension_order"
+    assert repeated.status_code == 409
+    assert repeated.json()["error"]["code"] == "version_conflict"
 
     unchanged = owner.client.get(root).json()["items"]
     assert [item["name"] for item in unchanged] == ["Third", "First", "Second"]

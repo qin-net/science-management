@@ -97,7 +97,10 @@ def _new_version(
     version: int,
     message: str,
     source_url: str,
+    on_conflict: str = "version",
 ) -> CodeFileVersion:
+    # The exact text is stored; sanitising here would change the caller's bytes and hash.
+    content = code.stored_text(content)
     row = CodeFileVersion(
         project_id=project_id,
         path=path,
@@ -115,9 +118,23 @@ def _new_version(
     try:
         db.commit()
     except IntegrityError:
+        # The project-row lock serialises normal writers; this is the final guard for a
+        # direct/concurrent insert. Report the actual state instead of a generic conflict.
         db.rollback()
+        current = code.latest_snapshot(db, project_id, path)
+        details = {"current_version": current.version} if current is not None else {}
+        if on_conflict == "exists":
+            raise ApiError(
+                409,
+                "code_file_exists",
+                "a file already uses this path",
+                details,
+            ) from None
         raise ApiError(
-            409, "code_version_conflict", "another member saved this file; refresh first"
+            409,
+            "code_version_conflict",
+            "another member saved this file; refresh first",
+            details,
         ) from None
     return row
 
@@ -185,6 +202,7 @@ def create_file(
         version=1,
         message=payload.message,
         source_url=payload.source_url,
+        on_conflict="exists",
     )
     response.headers["Cache-Control"] = PRIVATE
     return _content(row)
@@ -262,15 +280,24 @@ def restore_file(
     current = code.latest_snapshot(db, project_id, path)
     if current is None:
         raise not_found("code file")
-    source = code.scoped_snapshot(db, project_id, path, payload.version)
-    if source is None:
-        raise not_found("code file version")
     if current.version != payload.expected_version:
         raise ApiError(
             409,
             "code_version_conflict",
             "the file changed since it was opened",
             {"current_version": current.version},
+        )
+    source = code.scoped_snapshot(db, project_id, path, payload.version)
+    if source is None:
+        raise not_found("code file version")
+    missing = code.missing_version(db, project_id, path, 1, current.version)
+    if missing is not None:
+        # Restoring across a pruned parent would fabricate a lineage that never happened.
+        raise ApiError(
+            409,
+            "code_parent_missing",
+            "the version history has a gap; cannot restore safely",
+            {"path": path, "missing_version": missing, "current_version": current.version},
         )
     row = _new_version(
         db,
@@ -304,6 +331,8 @@ def diff_versions(
         raise not_found("code file version")
     unified, added, removed = code.make_diff(normalized, old, new)
     response.headers["Cache-Control"] = PRIVATE
+    if code.DIFF_TRUNCATION_MARKER in unified:
+        response.headers["X-ResearchOS-Truncated"] = "true"
     return CodeDiffOut(
         path=normalized,
         from_version=old.version,
@@ -381,16 +410,15 @@ def git_patch(
     if exported is None:
         raise not_found("code change set")
     patch, commit = exported
-    return Response(
-        patch,
-        media_type="text/x-diff; charset=utf-8",
-        headers={
-            "Cache-Control": PRIVATE,
-            "X-Content-Type-Options": "nosniff",
-            "X-ResearchOS-Commit": commit,
-            "Content-Disposition": f'attachment; filename="code-{change_set_id}.patch"',
-        },
-    )
+    headers = {
+        "Cache-Control": PRIVATE,
+        "X-Content-Type-Options": "nosniff",
+        "X-ResearchOS-Commit": commit,
+        "Content-Disposition": f'attachment; filename="code-{change_set_id}.patch"',
+    }
+    if code.PATCH_TRUNCATION_MARKER in patch:
+        headers["X-ResearchOS-Truncated"] = "true"
+    return Response(patch, media_type="text/x-diff; charset=utf-8", headers=headers)
 
 
 @router.post("/assist", response_model=CodeAssistOut)
@@ -459,7 +487,7 @@ def assist_code(
         version=snapshot.version,
         sha256=snapshot.sha256,
         answerable=result.answer.answerable,
-        summary=result.answer.summary.strip()[:4000],
+        summary=code.sanitize_text(result.answer.summary).strip()[:4000],
         suggestions=[CodeSuggestionOut(**item) for item in suggestions],
         proposed_content=proposed,
         caveats=[

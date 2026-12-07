@@ -136,7 +136,14 @@ def dataset_input(account: Account, project_id: str, name: str) -> dict:
     return response.json()
 
 
-def manuscript(account: Account, project_id: str, title: str) -> dict:
+def manuscript(
+    account: Account,
+    project_id: str,
+    title: str,
+    *,
+    draft: str = "A stored draft.",
+    outline: str = "",
+) -> dict:
     question = account.client.post(
         f"/api/v1/projects/{project_id}/research-questions",
         json={"question": "What is the next submission?"},
@@ -145,7 +152,12 @@ def manuscript(account: Account, project_id: str, title: str) -> dict:
     response = account.client.put(
         f"/api/v1/projects/{project_id}/research-questions/"
         f"{question.json()['id']}/manuscript",
-        json={"title": title, "draft": "A stored draft.", "expected_version": 0},
+        json={
+            "title": title,
+            "outline": outline,
+            "draft": draft,
+            "expected_version": 0,
+        },
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -595,6 +607,25 @@ def test_home13_reading_momentum_needs_three_recent_personal_marks(owner: Accoun
     absent(pulse(owner), "reading_momentum", project)
 
 
+def test_home13_reading_momentum_ignores_superseded_version_marks(owner: Account):
+    project = owner.new_project("Versioned reading")["id"]
+    papers = [upload(owner, project, f"versioned {index}") for index in range(3)]
+    for paper in papers:
+        mark_read(owner, project, paper)
+    only(pulse(owner), "reading_momentum", project)
+
+    # A new PDF becomes current; the mark left on v1 is historical and must stop counting.
+    response = owner.client.post(
+        f"/api/v1/projects/{project}/papers/{papers[0]['id']}/versions",
+        params={"filename": "replacement.pdf"},
+        content=text_pdf("versioned 0 replacement"),
+        headers={"Content-Type": "application/pdf"},
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["current_version"]["id"] != papers[0]["current_version"]["id"]
+    absent(pulse(owner), "reading_momentum", project)
+
+
 def test_home13_manuscript_submission_window_is_an_opportunity(owner: Account):
     project = owner.new_project("Writing")["id"]
     submission(owner, project, "in window", days=20)
@@ -610,6 +641,18 @@ def test_home13_manuscript_submission_window_is_an_opportunity(owner: Account):
     assert hit["facts"]["due_submissions"] == 1
     assert hit["facts"]["days_left"] == 20
     assert [ref["kind"] for ref in hit["evidence"]] == ["submission", "manuscript"]
+
+    # An outline-only manuscript is not a draft, so it is not a submission opportunity.
+    outline_only = owner.new_project("Outline only")["id"]
+    manuscript(
+        owner,
+        outline_only,
+        "Outline",
+        draft="",
+        outline="1. Introduction\n2. Methods",
+    )
+    submission(owner, outline_only, "in window", days=20)
+    absent(pulse(owner), "manuscript_submission_window", outline_only)
 
     # A manuscript without a near deadline is not an opportunity.
     later = owner.new_project("Later venue")["id"]

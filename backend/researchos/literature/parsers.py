@@ -16,6 +16,14 @@ from researchos.literature.ids import (
 )
 from researchos.literature.types import BadResponse, Record
 
+
+class ArxivErrorEntry(BadResponse):
+    """arXiv answered HTTP 200 with its own error entry. For an identifier lookup this means
+    the ID does not exist; search requests still treat it as a bad response (spec 002 F7)."""
+
+    lookup_not_found = True
+
+
 ATOM = "{http://www.w3.org/2005/Atom}"
 OPENSEARCH = "{http://a9.com/-/spec/opensearch/1.1/}"
 ARXIV = "{http://arxiv.org/schemas/atom}"
@@ -65,7 +73,7 @@ def parse_arxiv(body: bytes) -> tuple[list[Record], int | None]:
         entry_id = entry.findtext(f"{ATOM}id") or ""
         if "arxiv.org/api/errors" in entry_id:
             reason = plain(entry.findtext(f"{ATOM}summary")) or "unknown error"
-            raise BadResponse(f"arXiv rejected the request: {reason[:200]}")
+            raise ArxivErrorEntry(f"arXiv rejected the request: {reason[:200]}")
     total_text = root.findtext(f"{OPENSEARCH}totalResults")
     total = int(total_text) if total_text and total_text.strip().isdigit() else None
     records = [_arxiv_entry(entry) for entry in entries]
@@ -646,6 +654,10 @@ def parse_ieee_search(body: bytes, limit: int) -> tuple[list[Record], int | None
     total = _int(data.get("total_records"))
     if total is not None and total > 2_147_483_647:
         raise BadResponse("IEEE Xplore returned an invalid result count")
+    if total is not None and total > 0 and not articles:
+        raise BadResponse("IEEE Xplore returned an empty page for a positive result count")
+    if total is not None and len(articles) > total:
+        raise BadResponse("IEEE Xplore returned an inconsistent result count")
     records = [
         record
         for item in articles[:limit]
@@ -653,8 +665,6 @@ def parse_ieee_search(body: bytes, limit: int) -> tuple[list[Record], int | None
     ]
     if articles and not records:
         raise BadResponse("IEEE Xplore returned no usable publication records")
-    if total == 0 and articles:
-        raise BadResponse("IEEE Xplore returned an inconsistent result count")
     return records, total
 
 
@@ -725,7 +735,11 @@ def parse_github_search(body: bytes, limit: int) -> tuple[list[Record], int | No
         if name is None:
             continue
         created = item.get("created_at")
-        year = _year(int(created[:4])) if isinstance(created, str) and created[:4].isdigit() else None
+        year = (
+            _year(int(created[:4]))
+            if isinstance(created, str) and created[:4].isdigit()
+            else None
+        )
         records.append(
             Record(
                 source="github",

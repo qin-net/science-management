@@ -8,6 +8,7 @@ stores what the bridge reports. See specs/code-test-runs.md.
 import time
 import uuid
 from datetime import UTC
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import select
@@ -58,11 +59,14 @@ def _run_out(row: CodeTestRun) -> CodeTestRunOut:
         change_set_id=row.change_set_id,
         commit=row.commit,
         input_file_count=row.input_file_count,
-        command=row.command_label,
+        command=cast('Literal["pytest", "npm_test", "cargo_test", "go_test"]', row.command_label),
         command_text=row.command_text,
         language=row.language,
         timeout_seconds=row.timeout_seconds,
-        status=row.status,
+        status=cast(
+            'Literal["unavailable", "running", "succeeded", "failed", "timeout", "error"]',
+            row.status,
+        ),
         runner_name=row.runner_name,
         exit_code=row.exit_code,
         duration_ms=row.duration_ms,
@@ -131,7 +135,10 @@ def test_commands(
         commit=commit,
         items=[
             CodeTestCommandOut(
-                label=option.label,
+                label=cast(
+                    'Literal["pytest", "npm_test", "cargo_test", "go_test"]',
+                    option.label,
+                ),
                 command=option.command,
                 language=option.language,
                 available=option.available,
@@ -159,7 +166,13 @@ def start_run(
         db, project_id, payload.change_set_id
     )
     options = code_test.detect_commands([row.path for row in rows])
-    chosen = next(option for option in options if option.label == payload.command)
+    chosen = next((option for option in options if option.label == payload.command), None)
+    if chosen is None:
+        raise ApiError(
+            422,
+            "code_test_command_invalid",
+            "unknown test command label",
+        )
     if not chosen.available:
         raise ApiError(
             422,

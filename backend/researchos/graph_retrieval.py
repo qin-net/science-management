@@ -22,7 +22,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, undefer
 
 from researchos.models import (
@@ -48,6 +48,14 @@ DEFAULT_LIMIT = 24
 SIGNAL_BLOCKS_PER_PAPER = 2
 MAX_SIGNAL_PAPERS = 12
 MAX_SIGNAL_BLOCKS = 24
+# Per-source caps applied after a deterministic ORDER BY. A large project must not load
+# every method cell, question, manuscript draft or note before ranking; rows beyond a cap
+# are reported through :class:`RetrievalDiagnostics` instead of being silently ignored.
+MAX_SIGNAL_METHOD_CELLS = 500
+MAX_SIGNAL_QUESTIONS = 500
+MAX_SIGNAL_HYPOTHESES = 500
+MAX_SIGNAL_MANUSCRIPTS = 100
+MAX_SIGNAL_NOTES = 500
 
 _ASCII = re.compile(r"[0-9a-z_]+")
 _CJK = re.compile(r"[㐀-䶿一-鿿豈-﫿]+")
@@ -88,6 +96,48 @@ class _Signals:
     def add(self, weight: float, reason: str) -> None:
         self.weight += weight
         self.reasons.add(reason)
+
+
+@dataclass
+class RetrievalDiagnostics:
+    """Bounded-read accounting for one graph-relation retrieval call.
+
+    ``caps`` names the limit applied to each source and ``omitted`` counts the rows a cap
+    left out. ``truncated`` is true when at least one source was capped, so a caller can
+    distinguish a complete result from a bounded one without guessing.
+    """
+
+    truncated: bool = False
+    caps: dict[str, int] = field(default_factory=dict)
+    omitted: dict[str, int] = field(default_factory=dict)
+
+    def bounded(self, source: str, cap: int, omitted: int) -> None:
+        self.caps[source] = cap
+        if omitted > 0:
+            self.truncated = True
+            self.omitted[source] = self.omitted.get(source, 0) + omitted
+
+
+def _bounded_scalars(db: Session, stmt, cap: int) -> tuple[list, int]:
+    """Execute ``stmt`` with ``cap`` rows after its ORDER BY; count rows left out."""
+    rows = list(db.scalars(stmt.limit(cap + 1)))
+    if len(rows) <= cap:
+        return rows, 0
+    total = db.scalar(
+        select(func.count()).select_from(stmt.order_by(None).limit(None).subquery())
+    )
+    return rows[:cap], max(0, int(total or 0) - cap)
+
+
+def _bounded_rows(db: Session, stmt, cap: int) -> tuple[list, int]:
+    """Like :func:`_bounded_scalars` for multi-entity selects."""
+    rows = list(db.execute(stmt.limit(cap + 1)).all())
+    if len(rows) <= cap:
+        return rows, 0
+    total = db.scalar(
+        select(func.count()).select_from(stmt.order_by(None).limit(None).subquery())
+    )
+    return rows[:cap], max(0, int(total or 0) - cap)
 
 
 def query_terms(query: str) -> list[str]:
@@ -147,10 +197,22 @@ def _content_paper_ids(content: dict) -> list[uuid.UUID]:
 
 
 def _paper_signals(
-    db: Session, project_id: uuid.UUID, terms: list[str]
+    db: Session,
+    project_id: uuid.UUID,
+    terms: list[str],
+    diagnostics: RetrievalDiagnostics | None = None,
 ) -> dict[uuid.UUID, _Signals]:
-    """Boost papers reachable through stored relations whose own text matches a term."""
+    """Boost papers reachable through stored relations whose own text matches a term.
+
+    Every source is filtered in SQL by the query terms and then capped after a
+    deterministic order, so a long project cannot materialize thousands of rows. The
+    bound and the number of rows it omitted are recorded in ``diagnostics``.
+    """
     signals: dict[uuid.UUID, _Signals] = {}
+    if not terms:
+        return signals
+    diag = diagnostics if diagnostics is not None else RetrievalDiagnostics()
+    patterns = [f"%{_escape_like(term)}%" for term in terms]
 
     def bump(paper_id: uuid.UUID | None, weight: float, reason: str) -> None:
         if paper_id is None:
@@ -159,17 +221,23 @@ def _paper_signals(
 
     # Manually entered method cells: a method match directly marks its paper, and papers
     # sharing the same normalized method line are co-occurring evidence.
-    cells = list(
-        db.scalars(
-            select(LiteratureMatrixCell)
-            .join(Paper, Paper.id == LiteratureMatrixCell.paper_id)
-            .where(
-                Paper.project_id == project_id,
-                LiteratureMatrixCell.dimension == "method",
-            )
-            .order_by(LiteratureMatrixCell.paper_id, LiteratureMatrixCell.dimension)
+    cell_stmt = (
+        select(LiteratureMatrixCell)
+        .join(Paper, Paper.id == LiteratureMatrixCell.paper_id)
+        .where(
+            Paper.project_id == project_id,
+            LiteratureMatrixCell.dimension == "method",
+            or_(
+                *[
+                    LiteratureMatrixCell.text.ilike(pattern, escape="\\")
+                    for pattern in patterns
+                ]
+            ),
         )
+        .order_by(LiteratureMatrixCell.paper_id, LiteratureMatrixCell.dimension)
     )
+    cells, omitted = _bounded_scalars(db, cell_stmt, MAX_SIGNAL_METHOD_CELLS)
+    diag.bounded("method_cells", MAX_SIGNAL_METHOD_CELLS, omitted)
     method_lines: dict[str, set[uuid.UUID]] = {}
     for cell in cells:
         folded = cell.text.casefold()
@@ -180,42 +248,86 @@ def _paper_signals(
         line = next((part.strip() for part in cell.text.splitlines() if part.strip()), "")
         if line:
             method_lines.setdefault(line.casefold(), set()).add(cell.paper_id)
-    for line, paper_ids in method_lines.items():
-        if len(paper_ids) > 1 and any(term in line for term in terms):
-            for paper_id in paper_ids:
+    for line, cell_papers in method_lines.items():
+        if len(cell_papers) > 1 and any(term in line for term in terms):
+            for paper_id in cell_papers:
                 bump(paper_id, 0.5, "method_cooccurrence")
 
-    questions = list(
-        db.scalars(
-            select(ResearchQuestion)
-            .where(ResearchQuestion.project_id == project_id)
-            .order_by(ResearchQuestion.created_at, ResearchQuestion.id)
+    question_conditions = [
+        or_(
+            ResearchQuestion.question.ilike(pattern, escape="\\"),
+            ResearchQuestion.scope.ilike(pattern, escape="\\"),
         )
+        for pattern in patterns
+    ]
+    question_stmt = (
+        select(ResearchQuestion)
+        .where(ResearchQuestion.project_id == project_id, or_(*question_conditions))
+        .order_by(ResearchQuestion.created_at, ResearchQuestion.id)
     )
+    questions, omitted = _bounded_scalars(db, question_stmt, MAX_SIGNAL_QUESTIONS)
+    diag.bounded("questions", MAX_SIGNAL_QUESTIONS, omitted)
+
     linked: dict[uuid.UUID, list[uuid.UUID]] = {}
-    for question in questions:
-        linked[question.id] = [
+
+    def link(question: ResearchQuestion) -> list[uuid.UUID]:
+        paper_ids = [
             paper_id
             for paper_id in (_parse_uuid(value) for value in question.paper_ids or [])
             if paper_id is not None
         ]
+        linked[question.id] = paper_ids
+        return paper_ids
+
+    for question in questions:
+        paper_ids = link(question)
         folded = f"{question.question}\n{question.scope}".casefold()
         if any(term in folded for term in terms):
-            for paper_id in linked[question.id]:
+            for paper_id in paper_ids:
                 bump(paper_id, 2.0, "question")
 
-    question_ids = [question.id for question in questions]
-    hypotheses = (
-        list(
+    hypothesis_conditions = [
+        or_(
+            ResearchHypothesis.statement.ilike(pattern, escape="\\"),
+            ResearchHypothesis.falsification.ilike(pattern, escape="\\"),
+        )
+        for pattern in patterns
+    ]
+    hypothesis_stmt = (
+        select(ResearchHypothesis)
+        .join(ResearchQuestion, ResearchQuestion.id == ResearchHypothesis.question_id)
+        .where(
+            ResearchQuestion.project_id == project_id,
+            or_(*hypothesis_conditions),
+        )
+        .order_by(ResearchHypothesis.created_at, ResearchHypothesis.id)
+    )
+    hypotheses, omitted = _bounded_scalars(
+        db, hypothesis_stmt, MAX_SIGNAL_HYPOTHESES
+    )
+    diag.bounded("hypotheses", MAX_SIGNAL_HYPOTHESES, omitted)
+
+    # A matching hypothesis may belong to a question whose own text did not match; load
+    # only those bounded parents so the hypothesis still contributes its linked papers.
+    missing_question_ids = {
+        hypothesis.question_id
+        for hypothesis in hypotheses
+        if hypothesis.question_id not in linked
+    }
+    if missing_question_ids:
+        extra_questions = list(
             db.scalars(
-                select(ResearchHypothesis)
-                .where(ResearchHypothesis.question_id.in_(question_ids))
-                .order_by(ResearchHypothesis.created_at, ResearchHypothesis.id)
+                select(ResearchQuestion)
+                .where(ResearchQuestion.id.in_(missing_question_ids))
+                .order_by(ResearchQuestion.created_at, ResearchQuestion.id)
             )
         )
-        if question_ids
-        else []
-    )
+        for question in extra_questions:
+            paper_ids = link(question)
+            folded = f"{question.question}\n{question.scope}".casefold()
+            if any(term in folded for term in terms):
+                for paper_id in paper_ids:
+                    bump(paper_id, 2.0, "question")
     for hypothesis in hypotheses:
         folded = f"{hypothesis.statement}\n{hypothesis.falsification}".casefold()
         if not any(term in folded for term in terms):
@@ -223,7 +335,15 @@ def _paper_signals(
         for paper_id in linked.get(hypothesis.question_id, []):
             bump(paper_id, 2.0, "hypothesis")
 
-    manuscripts = db.execute(
+    # Only title/outline/draft participate in the match, the same fields the previous
+    # in-Python check used. Content is still fetched only for the capped candidate rows.
+    manuscript_text = func.concat_ws(
+        " ",
+        ManuscriptVersion.content["title"].astext,
+        ManuscriptVersion.content["outline"].astext,
+        ManuscriptVersion.content["draft"].astext,
+    )
+    manuscript_stmt = (
         select(Manuscript, ManuscriptVersion, ResearchQuestion)
         .join(ResearchQuestion, ResearchQuestion.id == Manuscript.question_id)
         .join(
@@ -231,12 +351,42 @@ def _paper_signals(
             (ManuscriptVersion.manuscript_id == Manuscript.id)
             & (ManuscriptVersion.version_no == Manuscript.latest_version),
         )
-        .where(ResearchQuestion.project_id == project_id)
-        .options(undefer(ManuscriptVersion.content))
+        .where(
+            ResearchQuestion.project_id == project_id,
+            or_(
+                *[
+                    manuscript_text.ilike(pattern, escape="\\")
+                    for pattern in patterns
+                ]
+            ),
+        )
         .order_by(Manuscript.question_id, Manuscript.id)
-    ).all()
+    )
+    manuscripts, omitted = _bounded_rows(
+        db, manuscript_stmt, MAX_SIGNAL_MANUSCRIPTS
+    )
+    diag.bounded("manuscripts", MAX_SIGNAL_MANUSCRIPTS, omitted)
+    contents: dict[uuid.UUID, dict] = {}
+    version_ids = [version.id for _manuscript, version, _question in manuscripts]
+    if version_ids:
+        for version in db.scalars(
+            select(ManuscriptVersion)
+            .where(ManuscriptVersion.id.in_(version_ids))
+            .options(undefer(ManuscriptVersion.content))
+        ):
+            contents[version.id] = (
+                version.content if isinstance(version.content, dict) else {}
+            )
     for _manuscript, version, question in manuscripts:
-        content = version.content if isinstance(version.content, dict) else {}
+        # The question joined by the manuscript may sit outside the capped question
+        # candidates; its stored paper links are still required for draft_question.
+        if question.id not in linked:
+            paper_ids = link(question)
+            folded = f"{question.question}\n{question.scope}".casefold()
+            if any(term in folded for term in terms):
+                for paper_id in paper_ids:
+                    bump(paper_id, 2.0, "question")
+        content = contents.get(version.id, {})
         text = "\n".join(
             str(content.get(key) or "") for key in ("title", "outline", "draft")
         )
@@ -247,13 +397,26 @@ def _paper_signals(
         for paper_id in linked.get(question.id, []):
             bump(paper_id, 1.0, "draft_question")
 
-    notes = list(
-        db.scalars(
-            select(Note)
-            .where(Note.project_id == project_id)
-            .order_by(Note.created_at, Note.id)
+    note_conditions: list = []
+    for pattern in patterns:
+        note_conditions.extend(
+            (
+                Note.body.ilike(pattern, escape="\\"),
+                Note.anchor["quote"].astext.ilike(pattern, escape="\\"),
+                Note.anchor["text"].astext.ilike(pattern, escape="\\"),
+            )
         )
+    note_stmt = (
+        select(Note)
+        .where(
+            Note.project_id == project_id,
+            Note.paper_id.is_not(None),
+            or_(*note_conditions),
+        )
+        .order_by(Note.created_at, Note.id)
     )
+    notes, omitted = _bounded_scalars(db, note_stmt, MAX_SIGNAL_NOTES)
+    diag.bounded("notes", MAX_SIGNAL_NOTES, omitted)
     for note in notes:
         anchor = note.anchor if isinstance(note.anchor, dict) else {}
         quote = anchor.get("quote") or anchor.get("text") or ""
@@ -289,6 +452,7 @@ def rank_blocks(
     *,
     budget: int,
     limit: int = DEFAULT_LIMIT,
+    diagnostics: RetrievalDiagnostics | None = None,
 ) -> list[GraphHit]:
     """Rank parsed blocks of ``usable`` versions with stored graph relations.
 
@@ -296,11 +460,13 @@ def rank_blocks(
     note reference matches may also contribute a bounded block prefix when none of
     their blocks repeat the term. Ordering is fully deterministic: descending score,
     then the caller's paper order, block sequence and span start. Hits are returned
-    only while they fit ``budget`` characters.
+    only while they fit ``budget`` characters. Every source query is capped and its
+    omitted row count is reported through ``diagnostics`` when supplied.
     """
     terms = query_terms(query)
     if not terms or budget <= 0 or limit <= 0:
         return []
+    diag = diagnostics if diagnostics is not None else RetrievalDiagnostics()
 
     scoped = [(paper, version) for paper, version in usable if version.current_parse_job_id]
     if not scoped:
@@ -312,20 +478,19 @@ def rank_blocks(
     conditions = [
         PaperBlock.text.ilike(f"%{_escape_like(term)}%", escape="\\") for term in terms
     ]
-    candidates = list(
-        db.scalars(
-            select(PaperBlock)
-            .where(
-                PaperBlock.project_id == project_id,
-                PaperBlock.paper_version_id.in_(list(order)),
-                PaperBlock.parse_job_id.in_(list(jobs)),
-                or_(*conditions),
-            )
-            .order_by(PaperBlock.paper_version_id, PaperBlock.seq)
-            .limit(MAX_CANDIDATE_BLOCKS)
+    block_stmt = (
+        select(PaperBlock)
+        .where(
+            PaperBlock.project_id == project_id,
+            PaperBlock.paper_version_id.in_(list(order)),
+            PaperBlock.parse_job_id.in_(list(jobs)),
+            or_(*conditions),
         )
+        .order_by(PaperBlock.paper_version_id, PaperBlock.seq)
     )
-    signals = _paper_signals(db, project_id, terms)
+    candidates, omitted = _bounded_scalars(db, block_stmt, MAX_CANDIDATE_BLOCKS)
+    diag.bounded("blocks", MAX_CANDIDATE_BLOCKS, omitted)
+    signals = _paper_signals(db, project_id, terms, diag)
     if not candidates and not signals:
         return []
 
@@ -368,7 +533,7 @@ def rank_blocks(
     # none of its blocks repeats the query term. Draw a small, deterministic prefix of
     # those blocks; the reason names the stored relation and never claims a text match.
     version_of_paper = {paper.id: version for paper, version in scoped}
-    signal_papers = sorted(
+    relation_only_papers = sorted(
         (
             paper_id
             for paper_id in signals
@@ -379,7 +544,13 @@ def rank_blocks(
             order[version_of_paper[paper_id].id],
             str(paper_id),
         ),
-    )[:MAX_SIGNAL_PAPERS]
+    )
+    signal_papers = relation_only_papers[:MAX_SIGNAL_PAPERS]
+    diag.bounded(
+        "signal_papers",
+        MAX_SIGNAL_PAPERS,
+        len(relation_only_papers) - len(signal_papers),
+    )
     extra = 0
     for paper_id in signal_papers:
         if extra >= MAX_SIGNAL_BLOCKS:

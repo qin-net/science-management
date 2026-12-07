@@ -62,7 +62,8 @@ def test_archive_versions_and_access(owner, outsider):
         owner.client.post(archive, content=_bundle(pid, report, b"wrong report")).status_code == 422
     )
     assert (
-        owner.client.post(archive, content=_bundle(pid, report, txt, artifacts=[])).status_code == 422
+        owner.client.post(archive, content=_bundle(pid, report, txt, artifacts=[])).status_code
+        == 422
     )
     assert owner.client.post(archive, content=b"x" * (2 * 1024 * 1024 + 1)).status_code == 413
     assert viewer.client.post(archive, content=blob).status_code == 403

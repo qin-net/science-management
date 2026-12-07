@@ -6,20 +6,23 @@ objects; no table, migration, model call or network request is added.
 
 import uuid
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import Uuid, and_, func, literal, or_, select, union_all
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from researchos import collaboration, team_roles
 from researchos.db import get_db
 from researchos.errors import ApiError
 from researchos.models import (
+    OPEN_TASK_STATUSES,
     Decision,
     DeliveryArchive,
     ExperimentArtifact,
@@ -27,16 +30,15 @@ from researchos.models import (
     ExperimentInputVersion,
     ExperimentRun,
     GlossaryTerm,
+    LiteratureMatrixCell,
     Manuscript,
     ManuscriptVersion,
     MatrixDimension,
     Meeting,
     MeetingOccurrence,
     Milestone,
-    LiteratureMatrixCell,
     MilestoneVersion,
     Note,
-    OPEN_TASK_STATUSES,
     Paper,
     PaperVersion,
     Project,
@@ -150,6 +152,16 @@ EVENT_LABELS = {
     "meeting.created": "新建组会",
     "meeting.updated": "修改组会",
     "meeting.deleted": "删除组会",
+    "meeting.cancelled": "取消组会",
+    "meeting.imported": "导入组会",
+    "meeting.consent_granted": "记录组会同意",
+    "meeting.consent_revoked": "撤销组会同意",
+    "meeting.recording_started": "开始录音",
+    "meeting.recording_stopped": "停止录音",
+    "meeting.speaker_named": "命名发言人",
+    "meeting.speaker_unnamed": "恢复匿名发言人",
+    "meeting.minutes_drafted": "保存会议纪要草稿",
+    "meeting.minutes_finalized": "定稿会议纪要",
     "milestone.created": "新建里程碑",
     "milestone.updated": "修改里程碑",
     "milestone.accept": "验收里程碑",
@@ -159,6 +171,7 @@ EVENT_LABELS = {
     "glossary.created": "添加术语",
     "glossary.updated": "修改术语",
     "glossary.deleted": "删除术语",
+    "glossary.imported": "导入术语",
     "submission.create": "登记投稿",
     "submission.update": "修改投稿",
     "submission.delete": "删除投稿",
@@ -170,10 +183,47 @@ EVENT_LABELS = {
     "decision.delete": "删除决策",
     "experiment.created": "登记实验",
     "experiment.updated": "更新实验",
+    "experiment_run.rerun": "重新运行实验",
     "experiment_input.created": "登记实验输入",
     "experiment_input.deleted": "删除实验输入",
     "experiment_artifact.created": "上传结果附件",
     "experiment_artifact.deleted": "删除结果附件",
+    "project.update_proposed": "提交项目更新提议",
+    "project.update_applied": "应用项目更新",
+    "project.update_confirmed": "确认项目更新",
+    "project.update_rejected": "拒绝项目更新",
+    "project.update_policy_changed": "修改项目更新策略",
+    "project.policy_changed": "修改项目更新策略",
+}
+
+# Chinese names by event-type prefix, so a known object with an unlisted verb still gets a
+# readable label instead of leaking the raw English event type into the team report.
+OBJECT_LABELS = {
+    "project": "项目",
+    "paper": "文献",
+    "paper_version": "文献版本",
+    "note": "笔记",
+    "task": "任务",
+    "meeting": "组会",
+    "submission": "投稿",
+    "milestone": "里程碑",
+    "glossary": "术语",
+    "glossary_term": "术语",
+    "memory": "项目记忆",
+    "decision": "决策",
+    "experiment": "实验",
+    "experiment_run": "实验运行",
+    "experiment_input": "实验输入",
+    "experiment_artifact": "结果附件",
+    "member": "成员",
+    "workspace": "工作区",
+    "workspace_member": "成员",
+    "shared_literature": "共享文献",
+    "outcome": "成果",
+    "manuscript": "稿件",
+    "experiment_protocol": "实验协议",
+    "reading": "阅读",
+    "user_memory": "个人记忆",
 }
 
 TeamStatus = Literal["active", "archived"]
@@ -181,14 +231,19 @@ ReportZone = Literal["UTC", "Asia/Shanghai"]
 
 
 def _event_label(event_type: str) -> str:
-    return EVENT_LABELS.get(event_type, event_type)
+    label = EVENT_LABELS.get(event_type)
+    if label is not None:
+        return label
+    prefix = event_type.split(".", 1)[0]
+    name = OBJECT_LABELS.get(prefix)
+    return f"{name}更新" if name is not None else "活动更新"
 
 
 def _short(value: str, limit: int) -> tuple[str, bool]:
     text = " ".join(value.split())
     if len(text) <= limit:
         return text, False
-    return text[:limit] + "…", True
+    return text[: limit - 1] + "…", True
 
 
 def _utc(value: datetime) -> datetime:
@@ -228,12 +283,16 @@ def _titles(
         by_type[object_type].add(object_id)
     titles: dict[tuple[str, uuid.UUID], str | None] = {}
 
-    simple = {
+    simple: dict[str, tuple[type[Any], Any, Any]] = {
         "project": (Project, Project.name, Project.workspace_id),
         "paper": (Paper, Paper.title, Paper.workspace_id),
         "task": (Task, Task.title, Task.workspace_id),
         "meeting": (Meeting, Meeting.title, Meeting.workspace_id),
-        "submission": (SubmissionDeadline, SubmissionDeadline.venue, SubmissionDeadline.workspace_id),
+        "submission": (
+            SubmissionDeadline,
+            SubmissionDeadline.venue,
+            SubmissionDeadline.workspace_id,
+        ),
         "glossary_term": (GlossaryTerm, GlossaryTerm.source, GlossaryTerm.workspace_id),
         "memory": (ProjectMemory, ProjectMemory.title, ProjectMemory.workspace_id),
         "decision": (Decision, Decision.title, Decision.workspace_id),
@@ -243,9 +302,7 @@ def _titles(
         if not ids:
             continue
         rows = db.execute(
-            select(table.id, column).where(
-                table.id.in_(ids), workspace_column == workspace_id
-            )
+            select(table.id, column).where(table.id.in_(ids), workspace_column == workspace_id)
         ).all()
         for object_id, title in rows:
             titles[object_type, object_id] = title
@@ -439,9 +496,7 @@ def _project_scope(
         statement = statement.where(Project.status == status)
     rows = list(
         db.scalars(
-            statement.order_by(Project.created_at.desc(), Project.id).limit(
-                PROJECT_SCAN_LIMIT + 1
-            )
+            statement.order_by(Project.created_at.desc(), Project.id).limit(PROJECT_SCAN_LIMIT + 1)
         )
     )
     truncated = len(rows) > PROJECT_SCAN_LIMIT
@@ -523,7 +578,7 @@ def _meeting_items(
             title=title,
             project_id=project_id,
             project_name=project_name,
-            project_status=project_status,
+            project_status=cast(TeamStatus, project_status),
             starts_at=_utc(starts_at),
             href=f"/projects/{project_id}#project-meetings",
         )
@@ -577,7 +632,7 @@ def _manuscript_outcomes(
             detail=None,
             project_id=project_id,
             project_name=project_name,
-            project_status=project_status,
+            project_status=cast(TeamStatus, project_status),
             at=_utc(created_at),
             version=version_no,
             href=f"/projects/{project_id}#project-questions",
@@ -626,7 +681,7 @@ def _delivery_outcomes(
             detail=f"{start_date} 至 {end_date}（{timezone}）",
             project_id=project_id,
             project_name=project_name,
-            project_status=project_status,
+            project_status=cast(TeamStatus, project_status),
             at=_utc(created_at),
             version=version,
             href=f"/projects/{project_id}#project-reports",
@@ -673,7 +728,7 @@ def _submission_outcomes(
             detail=timezone,
             project_id=project_id,
             project_name=project_name,
-            project_status=project_status,
+            project_status=cast(TeamStatus, project_status),
             at=_utc(deadline_at),
             version=None,
             href=f"/projects/{project_id}#project-submissions",
@@ -741,7 +796,7 @@ def _feedback_items(
         select(WeeklyReportVersion, Project.name, Project.status)
         .join(Project, Project.id == WeeklyReportVersion.project_id)
         .where(WeeklyReportVersion.project_id.in_(project_ids))
-        .distinct(WeeklyReportVersion.project_id)
+        .ext(distinct_on(WeeklyReportVersion.project_id))
         .order_by(
             WeeklyReportVersion.project_id,
             WeeklyReportVersion.created_at.desc(),
@@ -750,8 +805,10 @@ def _feedback_items(
     ).all()
     collected: list[HubFeedbackItem] = []
     for report, project_name, project_status in rows:
-        content = report.content if isinstance(report.content, dict) else {}
-        sections = content.get("sections") if isinstance(content.get("sections"), dict) else {}
+        raw_content = report.content
+        content: dict = raw_content if isinstance(raw_content, dict) else {}
+        raw_sections = content.get("sections")
+        sections: dict = raw_sections if isinstance(raw_sections, dict) else {}
         for kind, label in (("problems", "问题"), ("discussion", "待讨论事项")):
             raw = sections.get(kind)
             if not isinstance(raw, str) or not raw.strip():
@@ -765,7 +822,7 @@ def _feedback_items(
                     text_truncated=cut,
                     project_id=report.project_id,
                     project_name=project_name,
-                    project_status=project_status,
+                    project_status=cast(TeamStatus, project_status),
                     report_id=report.id,
                     period_start=report.start_date,
                     period_end=report.end_date,
@@ -825,7 +882,7 @@ def team_hub(
             HubResourceItem(
                 project_id=project_id,
                 project_name=project_map[project_id].name,
-                project_status=project_map[project_id].status,
+                project_status=cast(TeamStatus, project_map[project_id].status),
                 datasets=counts_for_project["datasets"],
                 environments=counts_for_project["environments"],
                 artifacts=counts_for_project["artifacts"],
@@ -859,7 +916,7 @@ def team_hub(
                 HubProjectItem(
                     id=project.id,
                     name=project.name,
-                    status=project.status,
+                    status=cast(TeamStatus, project.status),
                     updated_at=_utc(project.updated_at),
                     read_only=project.status == "archived",
                     href=f"/projects/{project.id}",
@@ -1033,26 +1090,28 @@ def team_daily_report(
     project_meta: dict[uuid.UUID, tuple[str, TeamStatus]] = {}
     for event, actor_name, project_name, project_status in rows:
         name = actor_name or "未知成员"
+        event_project_id = cast(uuid.UUID, event.project_id)
+        status = cast(TeamStatus, project_status)
         item = TeamReportItem(
             event_id=event.id,
             event_type=event.event_type,
             label=_event_label(event.event_type),
             title=titles.get((event.object_type, event.object_id)),
-            project_id=event.project_id,
+            project_id=event_project_id,
             project_name=project_name,
-            project_status=project_status,
+            project_status=status,
             actor_id=event.actor_id,
             actor_name=name,
             object_type=event.object_type,
             object_id=event.object_id,
-            href=_object_href(event.project_id, event.object_type, event.object_id),
+            href=_object_href(event_project_id, event.object_type, event.object_id),
             created_at=_utc(event.created_at),
         )
         items.append(item)
         member_groups[event.actor_id].append(item)
         member_names[event.actor_id] = name
-        project_groups[event.project_id].append(item)
-        project_meta[event.project_id] = (project_name, project_status)
+        project_groups[event_project_id].append(item)
+        project_meta[event_project_id] = (project_name, status)
 
     by_member = sorted(
         (
@@ -1064,7 +1123,11 @@ def team_daily_report(
             )
             for actor_id, group in member_groups.items()
         ),
-        key=lambda group: (-group.event_count, group.actor_name.casefold(), str(group.actor_id or "")),
+        key=lambda group: (
+            -group.event_count,
+            group.actor_name.casefold(),
+            str(group.actor_id or ""),
+        ),
     )
     by_project = sorted(
         (
@@ -1077,7 +1140,11 @@ def team_daily_report(
             )
             for project_id, group in project_groups.items()
         ),
-        key=lambda group: (-group.event_count, group.project_name.casefold(), str(group.project_id)),
+        key=lambda group: (
+            -group.event_count,
+            group.project_name.casefold(),
+            str(group.project_id),
+        ),
     )
 
     days = (last - first).days + 1
@@ -1216,18 +1283,14 @@ class LabViewOut(BaseModel):
     privacy_note: str
 
 
-def _lab_shared_resources(
-    db: Session, project_ids: set[uuid.UUID]
-) -> LabSharedResources:
+def _lab_shared_resources(db: Session, project_ids: set[uuid.UUID]) -> LabSharedResources:
     empty = LabSharedResources(
         papers=0, datasets=0, environments=0, artifacts=0, manuscripts=0, meetings=0
     )
     if not project_ids:
         return empty
     papers = (
-        db.scalar(
-            select(func.count()).select_from(Paper).where(Paper.project_id.in_(project_ids))
-        )
+        db.scalar(select(func.count()).select_from(Paper).where(Paper.project_id.in_(project_ids)))
         or 0
     )
     datasets = environments = 0
@@ -1306,7 +1369,8 @@ def _lab_member_load(
             .group_by(ExperimentFlowRun.created_by)
         ).all()
     )
-    return tasks, experiments
+    # assignee_id is filtered as NOT NULL above, but the aggregate key stays optional.
+    return cast("dict[uuid.UUID, int]", tasks), experiments
 
 
 @router.get("/{workspace_id}/lab-view", response_model=LabViewOut)
@@ -1339,7 +1403,6 @@ def lab_view(
     counts, projects, scan_truncated = _project_scope(db, workspace_id, "all")
     project_ids = {project.id for project in projects}
     active_project_ids = {project.id for project in projects if project.status == "active"}
-    project_map = {project.id: project for project in projects}
     task_load, experiment_load = _lab_member_load(db, active_project_ids)
 
     members = [
@@ -1365,7 +1428,7 @@ def lab_view(
         LabProjectItem(
             id=project.id,
             name=project.name,
-            status=project.status,
+            status=cast(TeamStatus, project.status),
             updated_at=_utc(project.updated_at),
             read_only=project.status == "archived",
             href=f"/projects/{project.id}",
@@ -1397,14 +1460,16 @@ def lab_view(
             event_type=event.event_type,
             label=_event_label(event.event_type),
             title=titles.get((event.object_type, event.object_id)),
-            project_id=event.project_id,
+            project_id=cast(uuid.UUID, event.project_id),
             project_name=project_name,
-            project_status=project_status,
+            project_status=cast(TeamStatus, project_status),
             actor_id=event.actor_id,
             actor_name=actor_name or "未知成员",
             object_type=event.object_type,
             object_id=event.object_id,
-            href=_object_href(event.project_id, event.object_type, event.object_id),
+            href=_object_href(
+                cast(uuid.UUID, event.project_id), event.object_type, event.object_id
+            ),
             created_at=_utc(event.created_at),
         )
         for event, actor_name, project_name, project_status in activity_rows
@@ -1600,12 +1665,14 @@ def _recommendation_signals(db: Session, workspace_id: uuid.UUID) -> _Signals:
     )
     truncated = truncated or len(project_rows) > PROJECT_SCAN_LIMIT
     projects = project_rows[:PROJECT_SCAN_LIMIT]
-    project_map = {project.id: (project.name, project.status) for project in projects}
+    project_map = {
+        project.id: (project.name, cast(TeamStatus, project.status)) for project in projects
+    }
     project_ids = set(project_map)
     for project in projects:
         _add_member_project(involved, member_ids, project.created_by, project.id)
 
-    paper_rows = []
+    paper_rows: Sequence[Any] = []
     if project_ids:
         paper_rows = db.execute(
             select(Paper.id, Paper.project_id, Paper.title, Paper.created_by)
@@ -1687,8 +1754,12 @@ def _recommendation_signals(db: Session, workspace_id: uuid.UUID) -> _Signals:
             _add_member_project(involved, member_ids, created_by, project_id)
 
         dimension_rows = db.execute(
-            select(MatrixDimension.id, MatrixDimension.project_id, MatrixDimension.name,
-                   MatrixDimension.created_by)
+            select(
+                MatrixDimension.id,
+                MatrixDimension.project_id,
+                MatrixDimension.name,
+                MatrixDimension.created_by,
+            )
             .where(MatrixDimension.project_id.in_(project_ids))
             .order_by(MatrixDimension.project_id, MatrixDimension.position, MatrixDimension.id)
             .limit(OBJECT_SIGNAL_LIMIT + 1)
@@ -1838,8 +1909,9 @@ def _shared_methods(
     mine, theirs = signals.methods.get(viewer, {}), signals.methods.get(member, {})
     items: list[OverlapMethod] = []
     for dimension, term in sorted(set(mine) & set(theirs)):
-        mine_items, their_items = _unique_evidence(mine[(dimension, term)]), _unique_evidence(
-            theirs[(dimension, term)]
+        mine_items, their_items = (
+            _unique_evidence(mine[(dimension, term)]),
+            _unique_evidence(theirs[(dimension, term)]),
         )
         if mine_items and their_items:
             items.append(
@@ -1924,37 +1996,34 @@ def collaboration_recommendations(
         topics = _shared_topics(user.id, member_id, signals)
         papers = _shared_papers(user.id, member_id, signals)
         methods = _shared_methods(user.id, member_id, signals)
-        total_shared = (
-            len(signals.involved.get(user.id, set()) & signals.involved.get(member_id, set()))
-            + len(set(signals.topics.get(user.id, {})) & set(signals.topics.get(member_id, {})))
-            + len(
-                set(signals.paper_titles.get(user.id, {}))
-                & set(signals.paper_titles.get(member_id, {}))
-            )
-            + len(
-                set(signals.methods.get(user.id, {}))
-                & set(signals.methods.get(member_id, {}))
-            )
+        # Score the full key-set intersection, not the display lists: those are truncated to
+        # 8 topics/papers and 6 methods for the response, which would flatten the ranking.
+        shared_projects = len(
+            signals.involved.get(user.id, set()) & signals.involved.get(member_id, set())
         )
+        shared_topics = len(
+            set(signals.topics.get(user.id, {})) & set(signals.topics.get(member_id, {}))
+        )
+        shared_papers = len(
+            set(signals.paper_titles.get(user.id, {}))
+            & set(signals.paper_titles.get(member_id, {}))
+        )
+        shared_methods = len(
+            set(signals.methods.get(user.id, {})) & set(signals.methods.get(member_id, {}))
+        )
+        total_shared = shared_projects + shared_topics + shared_papers + shared_methods
         if total_shared == 0:
             continue
         dimensions = sorted({item.dimension for item in methods})
         reason = _reason(projects, topics, papers, methods)
         if not reason:
             continue
-        score = (
-            3 * len(topics)
-            + 3 * len(papers)
-            + 2 * len(methods)
-            + len(projects)
-        )
+        score = 3 * shared_topics + 3 * shared_papers + 2 * shared_methods + shared_projects
         candidates.append(
             CollaborationCandidate(
                 viewer_id=user.id,
                 member_id=member_id,
-                member=RecommendationMember(
-                    user_id=member_id, display_name=member_name
-                ),
+                member=RecommendationMember(user_id=member_id, display_name=member_name),
                 score=score,
                 overlap=RecommendationOverlap(
                     projects=projects,
@@ -1978,20 +2047,20 @@ def collaboration_recommendations(
     truncated = len(candidates) > limit
     items = candidates[:limit]
     if len(signals.members) < 2:
-        reason: Literal["no_members", "no_overlap"] | None = "no_members"
+        empty_reason: Literal["no_members", "no_overlap"] | None = "no_members"
     elif not items:
-        reason = "no_overlap"
+        empty_reason = "no_overlap"
     else:
-        reason = None
+        empty_reason = None
     return CollaborationOut(
         workspace_id=workspace_id,
         viewer=RecommendationMember(user_id=user.id, display_name=viewer_name),
         generated_at=datetime.now(UTC),
         status="ok" if items else "empty",
-        reason=reason,
+        reason=empty_reason,
         items=items,
         limit=limit,
         truncated=truncated,
         signals_truncated=signals.truncated,
-        privacy=RecommendationPrivacy(**RECOMMENDATION_PRIVACY),
+        privacy=RecommendationPrivacy(**cast("dict[str, Any]", RECOMMENDATION_PRIVACY)),
     )

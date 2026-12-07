@@ -21,9 +21,14 @@ type Citation = Anchor & {
 };
 type Chapter = { title: string; status: "planned" | "confirmed" };
 type ChapterDraft = Chapter & { id: number };
+// WRITE-06: derived on every read from the saved outline/draft; never stored.
+type Section = {
+  source: "outline" | "draft"; level: number; title: string; line: number; offset: number;
+};
 type Version = {
   manuscript_id: string; version_no: number; title: string; outline: string; draft: string;
   plan_version: number | null; citations: Citation[]; chapters?: Chapter[] | null;
+  structure?: Section[] | null;
 };
 type Listing = { latest: Version | null; versions: { version_no: number }[]; has_more: boolean };
 type Diff = { lines: string[]; truncated: boolean };
@@ -125,6 +130,15 @@ function Content({ version, projectId, base }: { version: Version; projectId: st
     {version.plan_version && <p>研究方案版本：{version.plan_version}</p>}
     <div><strong>大纲</strong><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{version.outline || "未填写"}</p></div>
     <div><strong>草稿</strong><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{version.draft || "未填写"}</p></div>
+    <div>
+      <strong>章节结构</strong>
+      {version.structure?.length ? <ul>{version.structure.map((section) => (
+        <li key={`${section.source}:${section.offset}`} style={{ marginLeft: `${(section.level - 1) * 12}px` }}>
+          <span className="muted small">{section.source === "draft" ? "草稿" : "大纲"} · 第 {section.line} 行</span>{" "}
+          <span>{section.title}</span>
+        </li>
+      ))}</ul> : <p className="muted small">未从大纲或草稿中识别到 ATX 标题。</p>}
+    </div>
     <div>
       <strong>章节确认</strong>
       {version.chapters?.length ? <ul>{version.chapters.map((chapter) => (

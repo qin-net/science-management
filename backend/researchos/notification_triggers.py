@@ -10,7 +10,7 @@ The worker calls ``scan`` before each delivery cycle; repeated scans are safe be
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, literal, select
 from sqlalchemy.orm import Session
 
 from researchos import notifications
@@ -18,6 +18,7 @@ from researchos.models import (
     OPEN_TASK_STATUSES,
     Meeting,
     MeetingOccurrence,
+    NotificationOutbox,
     Task,
 )
 
@@ -70,7 +71,6 @@ def scan_meeting_reminders(
             Meeting.cancelled_at.is_(None),
         )
         .order_by(MeetingOccurrence.starts_at, MeetingOccurrence.id)
-        .limit(SCAN_LIMIT)
     ).all()
     inserted = 0
     for occurrence, meeting in rows:
@@ -93,7 +93,6 @@ def scan_meeting_reminders(
             Meeting.starts_at <= horizon,
         )
         .order_by(Meeting.starts_at, Meeting.id)
-        .limit(SCAN_LIMIT)
     )
     for meeting in one_off:
         starts = meeting.starts_at.astimezone(UTC)
@@ -112,6 +111,25 @@ def scan_task_deadlines(
 ) -> int:
     today = now.astimezone(UTC).date()
     horizon = today + timedelta(days=max(0, due_days))
+    # The outbox dedupe key is deterministic, so skip rows that already have their notification.
+    # The limit then applies to *unnotified* work: later scans continue past the first 500
+    # instead of re-reading the same oldest rows and starving the rest of the backlog.
+    dedupe_key = (
+        literal("task:")
+        + cast(Task.id, String)
+        + literal(":deadline:")
+        + cast(Task.assignee_id, String)
+        + literal(":")
+        + cast(Task.due_date, String)
+    )
+    already_notified = (
+        select(NotificationOutbox.id)
+        .where(
+            NotificationOutbox.recipient_id == Task.assignee_id,
+            NotificationOutbox.dedupe_key == dedupe_key,
+        )
+        .exists()
+    )
     tasks = db.scalars(
         select(Task)
         .where(
@@ -119,6 +137,7 @@ def scan_task_deadlines(
             Task.assignee_id.is_not(None),
             Task.due_date.is_not(None),
             Task.due_date <= horizon,
+            ~already_notified,
         )
         .order_by(Task.due_date, Task.id)
         .limit(SCAN_LIMIT)

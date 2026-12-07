@@ -38,9 +38,18 @@ DUE_SOON_DAYS = 14
 SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
 
 # PROJ-08: deterministic duplicate-title detection. No embeddings, no external calls.
-DUPLICATE_PAPER_LIMIT = 200
+# The scan is bounded so one request cannot walk an unbounded pairwise matrix; the response
+# reports ``scanned``/``truncated`` so callers know when the window was exhausted.
+DUPLICATE_PAPER_LIMIT = 1000
 DUPLICATE_JACCARD_PERCENT = 80  # Jaccard >= 0.80 means intersection * 100 >= union * 80.
 DUPLICATE_MIN_TOKENS = 3
+
+# Titles are tokenized locally: Latin/Cyrillic/etc. words stay whole, while CJK runs become
+# character bigrams. A single Chinese title otherwise collapses to one token and is dropped by
+# the minimum-token rule. Bigrams keep the check lexical and dependency-free.
+_CJK_RANGES = "㐀-䶿一-鿿豈-﫿"
+_CJK_RUN = re.compile(f"[{_CJK_RANGES}]+")
+_TOKEN_RUN = re.compile(f"[{_CJK_RANGES}]+|[^\\W_{_CJK_RANGES}]+", re.UNICODE)
 
 # PROJ-08: documented storage quota for the deterministic resource rule. Paper versions and
 # experiment artifacts already carry size_bytes, so the rule uses those real columns.
@@ -116,6 +125,24 @@ class AnalyticsRisk(BaseModel):
     count: int
     message_zh: str
     examples: list[AnalyticsRiskExample]
+    # Additive and only meaningful for rules that compare objects pairwise. ``count`` stays the
+    # number of distinct matching pairs; this reports how many distinct papers those pairs touch.
+    affected_papers: int | None = None
+
+
+class ProjectAnalyticsBounds(BaseModel):
+    """How much source material each deterministic rule scanned, and whether it was capped.
+
+    Counts are SQL aggregates over every row, so the task/milestone groups are never truncated.
+    Example lists and duplicate-title comparison are bounded; their flags say so explicitly.
+    """
+
+    tasks_scanned: int
+    tasks_truncated: bool
+    milestones_scanned: int
+    milestones_truncated: bool
+    duplicate_papers_scanned: int
+    duplicate_papers_truncated: bool
 
 
 class ProjectAnalytics(BaseModel):
@@ -130,6 +157,8 @@ class ProjectAnalytics(BaseModel):
     experiments: AnalyticsExperiments
     risks: list[AnalyticsRisk]
     risks_empty_reason: Literal["no_risks"] | None
+    # Additive: existing clients can ignore it, while new ones can warn about a capped scan.
+    bounds: ProjectAnalyticsBounds
 
 
 class TaskFacts(NamedTuple):
@@ -138,6 +167,7 @@ class TaskFacts(NamedTuple):
     blocked_examples: list[AnalyticsRiskExample]
     cancelled_prerequisite_examples: list[AnalyticsRiskExample]
     cancelled_examples: list[AnalyticsRiskExample]
+    scanned: int
 
 
 def _days_left(deadline_at: datetime, today: date) -> int:
@@ -145,88 +175,106 @@ def _days_left(deadline_at: datetime, today: date) -> int:
     return (deadline_at.astimezone(UTC).date() - today).days
 
 
-def _task_query(project_id: uuid.UUID):
-    """Task rows plus both dependency flags, correlated so one statement answers everything."""
-    prerequisite = aliased(Task)
-
-    def prerequisite_exists(condition):
-        return (
-            select(TaskDependency.task_id)
-            .join(
-                prerequisite,
-                and_(
-                    prerequisite.id == TaskDependency.prerequisite_id,
-                    prerequisite.project_id == TaskDependency.project_id,
-                ),
-            )
-            .where(
-                TaskDependency.project_id == project_id,
-                TaskDependency.task_id == Task.id,
-                condition,
-            )
-            .correlate(Task)
-            .exists()
-        )
-
+def _prerequisite_exists(project_id: uuid.UUID, prerequisite, condition):
+    """Correlated EXISTS for tasks that have at least one matching prerequisite."""
     return (
-        select(
-            Task.id,
-            Task.title,
-            Task.status,
-            Task.due_date,
-            Task.created_at,
-            prerequisite_exists(prerequisite.status != "done").label(
-                "has_unfinished_prerequisite"
-            ),
-            prerequisite_exists(prerequisite.status == "cancelled").label(
-                "has_cancelled_prerequisite"
+        select(TaskDependency.task_id)
+        .join(
+            prerequisite,
+            and_(
+                prerequisite.id == TaskDependency.prerequisite_id,
+                prerequisite.project_id == TaskDependency.project_id,
             ),
         )
-        .where(Task.project_id == project_id)
-        .order_by(Task.created_at.desc(), Task.id)
+        .where(
+            TaskDependency.project_id == project_id,
+            TaskDependency.task_id == Task.id,
+            condition,
+        )
+        .correlate(Task)
+        .exists()
     )
 
 
-def _task_facts(project_id: uuid.UUID, today: date, db: Session) -> TaskFacts:
-    """One read of the project's task rows, so counts and examples describe one snapshot."""
-    rows = db.execute(_task_query(project_id)).all()
+def _overdue_condition(today: date):
+    return and_(
+        Task.status.in_(OPEN_TASK_STATUSES),
+        Task.due_date.is_not(None),
+        Task.due_date < today,
+    )
+
+
+def _task_aggregates(
+    project_id: uuid.UUID, today: date, db: Session
+) -> tuple[dict[str, int], int, int, int]:
+    """Count tasks in SQL instead of loading every row just to count and sort it.
+
+    One grouped statement also returns the overdue, waiting and cancelled-prerequisite totals,
+    so the counts describe one server-side snapshot. ``FILTER`` keeps each task counted once.
+    """
+    unfinished = aliased(Task)
+    cancelled = aliased(Task)
+    rows = db.execute(
+        select(
+            Task.status,
+            func.count(),
+            func.count().filter(_overdue_condition(today)),
+            func.count().filter(
+                Task.status.in_(OPEN_TASK_STATUSES),
+                _prerequisite_exists(project_id, unfinished, unfinished.status != "done"),
+            ),
+            func.count().filter(
+                Task.status.in_(OPEN_TASK_STATUSES),
+                _prerequisite_exists(project_id, cancelled, cancelled.status == "cancelled"),
+            ),
+        )
+        .where(Task.project_id == project_id)
+        .group_by(Task.status)
+    ).all()
 
     counts = {status: 0 for status in TASK_STATUSES}
-    for row in rows:
-        counts[row.status] += 1
+    overdue = waiting = cancelled_waiting = 0
+    for status, total, overdue_count, waiting_count, cancelled_count in rows:
+        counts[status] = int(total)
+        overdue += int(overdue_count)
+        waiting += int(waiting_count)
+        cancelled_waiting += int(cancelled_count)
+    return counts, overdue, waiting, cancelled_waiting
+
+
+def _task_examples(
+    project_id: uuid.UUID, db: Session, *conditions, order_by
+) -> list[AnalyticsRiskExample]:
+    """Only the five examples are ever read; ordering and the LIMIT happen in SQL."""
+    return [
+        AnalyticsRiskExample(id=row.id, name=row.title)
+        for row in db.execute(
+            select(Task.id, Task.title)
+            .where(Task.project_id == project_id, *conditions)
+            .order_by(*order_by)
+            .limit(EXAMPLE_LIMIT)
+        ).all()
+    ]
+
+
+def _task_facts(project_id: uuid.UUID, today: date, db: Session) -> TaskFacts:
+    """SQL aggregates for counts and bounded SQL reads for examples."""
+    counts, overdue_count, waiting_count, cancelled_waiting_count = _task_aggregates(
+        project_id, today, db
+    )
     open_count = sum(counts[status] for status in OPEN_TASK_STATUSES)
-    # The overview treats every prerequisite that is not done as still unmet, so a task with
-    # one done and one unfinished prerequisite is still waiting.
-    waiting = [
-        row
-        for row in rows
-        if row.status in OPEN_TASK_STATUSES and row.has_unfinished_prerequisite
-    ]
-    cancelled_waiting = [
-        row
-        for row in rows
-        if row.status in OPEN_TASK_STATUSES and row.has_cancelled_prerequisite
-    ]
-    overdue = [
-        row
-        for row in rows
-        if row.status in OPEN_TASK_STATUSES
-        and row.due_date is not None
-        and row.due_date < today
-    ]
-    overdue.sort(key=lambda row: (row.due_date, str(row.id)))
-    blocked = [row for row in rows if row.status == "blocked"]
-    cancelled = [row for row in rows if row.status == "cancelled"]
+    overdue_conditions = _overdue_condition(today)
+    created_order = (Task.created_at.desc(), Task.id)
 
     done = counts["done"]
     eligible = done + open_count
     stats = AnalyticsTasks(
         **counts,
         open=open_count,
-        overdue=len(overdue),
+        overdue=overdue_count,
         blocked_count=counts["blocked"],
-        waiting_prerequisite=len(waiting),
-        cancelled_prerequisite=len(cancelled_waiting),
+        waiting_prerequisite=waiting_count,
+        cancelled_prerequisite=cancelled_waiting_count,
         completed_tasks=done,
         eligible_tasks=eligible,
         percent=done * 100 // eligible if eligible else None,
@@ -234,33 +282,71 @@ def _task_facts(project_id: uuid.UUID, today: date, db: Session) -> TaskFacts:
             None if eligible else ("all_cancelled" if counts["cancelled"] else "no_tasks")
         ),
     )
+    cancelled = aliased(Task)
     return TaskFacts(
         stats=stats,
-        overdue_examples=_examples(overdue),
-        blocked_examples=_examples(blocked),
-        cancelled_prerequisite_examples=_examples(cancelled_waiting),
-        cancelled_examples=_examples(cancelled),
+        overdue_examples=_task_examples(
+            project_id, db, overdue_conditions, order_by=(Task.due_date, Task.id)
+        ),
+        blocked_examples=_task_examples(
+            project_id, db, Task.status == "blocked", order_by=created_order
+        ),
+        cancelled_prerequisite_examples=_task_examples(
+            project_id,
+            db,
+            Task.status.in_(OPEN_TASK_STATUSES),
+            _prerequisite_exists(project_id, cancelled, cancelled.status == "cancelled"),
+            order_by=created_order,
+        ),
+        cancelled_examples=_task_examples(
+            project_id, db, Task.status == "cancelled", order_by=created_order
+        ),
+        scanned=sum(counts.values()),
     )
 
 
-def _examples(rows: list) -> list[AnalyticsRiskExample]:
-    return [
-        AnalyticsRiskExample(id=row.id, name=row.title)
-        for row in rows[:EXAMPLE_LIMIT]
-    ]
-
-
 def _title_tokens(title: str) -> set[str]:
-    """Lowercased word tokens; punctuation and spacing do not create a match by themselves."""
-    return set(re.findall(r"\w+", title.casefold()))
+    """Lowercased lexical tokens; CJK runs expand to character bigrams.
+
+    A plain ``\\w+`` match treats an entire Chinese title as one token, which the minimum-token
+    rule then discards. Bigrams give CJK titles a comparable token set while Latin words stay
+    whole. Punctuation and spacing still do not create matches by themselves.
+    """
+    tokens: set[str] = set()
+    for match in _TOKEN_RUN.finditer(title.casefold()):
+        text = match.group()
+        if _CJK_RUN.fullmatch(text):
+            if len(text) == 1:
+                tokens.add(text)
+            else:
+                tokens.update(text[index : index + 2] for index in range(len(text) - 1))
+        else:
+            tokens.add(text)
+    return tokens
 
 
-def _duplicate_research(db: Session, project_id: uuid.UUID) -> AnalyticsRisk | None:
-    """Pairwise normalized-title Jaccard over at most the documented number of papers.
+class DuplicateFindings(NamedTuple):
+    risk: AnalyticsRisk | None
+    scanned: int
+    truncated: bool
+
+
+def _duplicate_research(db: Session, project_id: uuid.UUID) -> DuplicateFindings:
+    """Pairwise normalized-title Jaccard over a bounded, deterministically ordered window.
 
     This is a lexical fact, not a semantic judgement: it only says that two stored titles share
     enough normalized tokens that a person may want to check whether they are duplicates.
+    ``count`` is the number of distinct matching pairs; ``affected_papers`` is the number of
+    distinct papers those pairs touch.
     """
+    total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(Paper)
+            .where(Paper.project_id == project_id, Paper.title.is_not(None))
+        )
+        or 0
+    )
     papers = db.execute(
         select(Paper.id, Paper.title)
         .where(
@@ -270,37 +356,67 @@ def _duplicate_research(db: Session, project_id: uuid.UUID) -> AnalyticsRisk | N
         .order_by(Paper.created_at, Paper.id)
         .limit(DUPLICATE_PAPER_LIMIT)
     ).all()
-    tokenized = [
-        (row.id, row.title.strip(), _title_tokens(row.title))
-        for row in papers
-        if row.title and row.title.strip() and len(_title_tokens(row.title)) >= DUPLICATE_MIN_TOKENS
-    ]
+
+    tokenized: list[tuple] = []
+    for row in papers:
+        title = (row.title or "").strip()
+        if not title:
+            continue
+        tokens = _title_tokens(title)
+        # CJK-only titles become character bigrams; a two- or three-character title yields
+        # fewer than the minimum token count but can still be an exact duplicate. Keep it.
+        cjk_only = bool(tokens) and all(_CJK_RUN.fullmatch(token) for token in tokens)
+        if len(tokens) >= DUPLICATE_MIN_TOKENS or cjk_only:
+            tokenized.append((row.id, title, tokens))
+
+    # A pair below the threshold cannot share no tokens, so only same-token candidates need a
+    # Jaccard check. A set of index pairs deduplicates the report: each distinct pair appears
+    # once regardless of how many tokens it shares.
+    by_token: dict[str, list[int]] = {}
+    for position, (_, _, tokens) in enumerate(tokenized):
+        for token in tokens:
+            by_token.setdefault(token, []).append(position)
+    candidates: set[tuple[int, int]] = set()
+    for positions in by_token.values():
+        for left in range(len(positions)):
+            for right in range(left + 1, len(positions)):
+                candidates.add((positions[left], positions[right]))
+
     pairs: list[tuple] = []
-    for left in range(len(tokenized)):
-        for right in range(left + 1, len(tokenized)):
-            left_paper, right_paper = tokenized[left], tokenized[right]
-            intersection = left_paper[2] & right_paper[2]
-            union = left_paper[2] | right_paper[2]
-            if union and len(intersection) * 100 >= len(union) * DUPLICATE_JACCARD_PERCENT:
-                pairs.append((left_paper, right_paper))
+    for left_index, right_index in sorted(candidates):
+        left_paper, right_paper = tokenized[left_index], tokenized[right_index]
+        intersection = left_paper[2] & right_paper[2]
+        union = left_paper[2] | right_paper[2]
+        if union and len(intersection) * 100 >= len(union) * DUPLICATE_JACCARD_PERCENT:
+            pairs.append((left_paper, right_paper))
+
+    scanned = len(papers)
+    truncated = total > scanned
     if not pairs:
-        return None
-    return AnalyticsRisk(
-        id="duplicate_research",
-        severity="warning",
-        count=len(pairs),
-        message_zh=(
-            f"发现 {len(pairs)} 对标题高度相似的论文"
-            f"（Jaccard ≥ 0.{DUPLICATE_JACCARD_PERCENT}，至少 {DUPLICATE_MIN_TOKENS} 个词元），"
-            "请人工确认是否为重复研究。"
+        return DuplicateFindings(risk=None, scanned=scanned, truncated=truncated)
+
+    affected = {paper[0] for pair in pairs for paper in pair}
+    return DuplicateFindings(
+        risk=AnalyticsRisk(
+            id="duplicate_research",
+            severity="warning",
+            count=len(pairs),
+            message_zh=(
+                f"发现 {len(pairs)} 对标题高度相似的论文，涉及 {len(affected)} 篇不同论文"
+                f"（Jaccard ≥ 0.{DUPLICATE_JACCARD_PERCENT}，"
+                f"至少 {DUPLICATE_MIN_TOKENS} 个词元），请人工确认是否为重复研究。"
+            ),
+            examples=[
+                AnalyticsRiskExample(
+                    id=left[0],
+                    name=f"{left[1]} ↔ {right[1]}",
+                )
+                for left, right in pairs[:EXAMPLE_LIMIT]
+            ],
+            affected_papers=len(affected),
         ),
-        examples=[
-            AnalyticsRiskExample(
-                id=left[0],
-                name=f"{left[1]} ↔ {right[1]}",
-            )
-            for left, right in pairs[:EXAMPLE_LIMIT]
-        ],
+        scanned=scanned,
+        truncated=truncated,
     )
 
 
@@ -430,7 +546,7 @@ def project_analytics(
     )
 
     outcome = ExperimentRun.record["outcome"].astext
-    outcome_counts = dict(
+    outcome_counts: dict[str, int] = dict(
         db.execute(
             select(outcome, func.count())
             .where(ExperimentRun.project_id == project.id)
@@ -439,10 +555,15 @@ def project_analytics(
     )
     completed_runs = outcome_counts.get("completed", 0)
     failed_runs = outcome_counts.get("failed", 0)
+    # Pending reruns have an outcome but no observation; analytics only reports recorded
+    # trials, so they must not appear as the latest completed/failed example.
     latest_runs = list(
         db.scalars(
             select(ExperimentRun)
-            .where(ExperimentRun.project_id == project.id)
+            .where(
+                ExperimentRun.project_id == project.id,
+                outcome.in_(["completed", "failed"]),
+            )
             .order_by(ExperimentRun.created_at.desc(), ExperimentRun.id.desc())
             .limit(EXAMPLE_LIMIT)
         )
@@ -555,15 +676,15 @@ def project_analytics(
                 examples=facts.cancelled_examples,
             )
         )
-    risks.sort(key=lambda risk: (SEVERITY_ORDER[risk.severity], risk.id))
-
-    # PROJ-08 risks are appended after the established rules, never woven into their order.
+    # PROJ-08 rules are added to the same list, then the whole list is sorted once so the
+    # documented order holds for every rule: severity first, then rule ID.
     duplicate = _duplicate_research(db, project.id)
-    if duplicate is not None:
-        risks.append(duplicate)
+    if duplicate.risk is not None:
+        risks.append(duplicate.risk)
     resource = _resource_insufficiency(db, project.id)
     if resource is not None:
         risks.append(resource)
+    risks.sort(key=lambda risk: (SEVERITY_ORDER[risk.severity], risk.id))
 
     return ProjectAnalytics(
         project_id=project.id,
@@ -577,4 +698,13 @@ def project_analytics(
         experiments=experiments,
         risks=risks,
         risks_empty_reason=None if risks else "no_risks",
+        bounds=ProjectAnalyticsBounds(
+            tasks_scanned=facts.scanned,
+            # Counts come from SQL aggregates over every task, so nothing is truncated here.
+            tasks_truncated=False,
+            milestones_scanned=len(milestone_rows),
+            milestones_truncated=False,
+            duplicate_papers_scanned=duplicate.scanned,
+            duplicate_papers_truncated=duplicate.truncated,
+        ),
     )

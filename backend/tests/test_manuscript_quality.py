@@ -113,13 +113,29 @@ def test_numeric_cross_references_cover_figures_and_sections():
     assert messages(okay, "numeric_cross_reference") == []
 
     section = assess_manuscript("稿件", "", "见第 4 节。")
-    assert any("没有该编号的标题" in message for message in messages(section, "numeric_cross_reference"))
+    assert any(
+        "没有该编号的标题" in message
+        for message in messages(section, "numeric_cross_reference")
+    )
 
     numbered = assess_manuscript("稿件", "", "# 4 方法\n见第 4 节。")
     assert messages(numbered, "numeric_cross_reference") == []
 
     nothing = assess_manuscript("稿件", "", "没有引用的普通正文。")
     assert coverage(nothing)["numeric_cross_reference"].status == "not_checkable"
+
+
+def test_terminology_whitespace_variants_use_the_glossary_term():
+    terms = [{"source": "machine learning", "source_key": "machine-learning"}]
+    result = assess_manuscript(
+        "稿件", "", "machine  learning 是一种方法。", glossary_terms=terms
+    )
+    found = messages(result, "terminology_inconsistency")
+    assert len(found) == 1
+    assert "machine learning" in found[0]
+    issue = next(item for item in result.issues if item.rule == "terminology_inconsistency")
+    assert issue.evidence[0].quote == "machine  learning"
+    assert issue.evidence[0].note == "当前写法"
 
 
 def test_heading_and_terminology_inconsistency():

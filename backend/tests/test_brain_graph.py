@@ -6,11 +6,11 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select, text
 
-from researchos import graph_retrieval
+from researchos import collaboration, graph_retrieval
 from researchos.api import brain_graph
 from researchos.db import get_engine, session_factory
 from researchos.models import Paper, PaperVersion
-from tests.conftest import Account, add_member, sign_up
+from tests.conftest import Account, add_member
 from tests.pdf_samples import text_pdf
 from tests.test_ask import parsed_paper
 
@@ -22,7 +22,7 @@ ALLOWED_RELATIONS = {
 }
 ALLOWED_TYPES = {
     "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
-    "question", "hypothesis", "technique", "draft",
+    "question", "hypothesis", "technique", "draft", "author", "direction",
 }
 
 
@@ -165,7 +165,7 @@ def test_entities_edges_provenance_and_table_use_only_stored_objects(owner, outs
     assert body["expansion"] is None
     assert [item["type"] for item in body["node_types"]] == [
         "paper", "method", "experiment", "dataset", "note", "decision", "meeting",
-        "question", "hypothesis", "technique", "draft",
+        "question", "hypothesis", "technique", "draft", "author", "direction",
     ]
     assert {item["relation"] for item in body["relation_types"]} == ALLOWED_RELATIONS
     assert {node["type"] for node in body["nodes"]} <= ALLOWED_TYPES
@@ -242,6 +242,59 @@ def test_entities_edges_provenance_and_table_use_only_stored_objects(owner, outs
     assert outsider.client.get(GRAPH_PATH.format(project_id=project_id)).status_code == 404
 
 
+def test_author_and_direction_nodes_derive_from_stored_metadata(owner):
+    project = owner.new_project("Direction project")
+    project_id = project["id"]
+    patched = owner.client.patch(
+        f"/api/v1/projects/{project_id}",
+        json={"goal": "Causal inference", "expected_version": project["version"]},
+    )
+    assert patched.status_code == 200, patched.text
+    first, _first_blocks = parsed_paper(owner, project_id, "author alpha", title="Causal Inference")
+    second, _second_blocks = parsed_paper(owner, project_id, "author beta")
+    blank, _blank_blocks = parsed_paper(owner, project_id, "author gamma")
+    for paper_id, authors in ((first, ["Jane Doe"]), (second, [" jane   doe ", ""])):
+        response = owner.client.patch(
+            f"/api/v1/projects/{project_id}/papers/{paper_id}",
+            json={"authors": authors},
+        )
+        assert response.status_code == 200, response.text
+    # Blank names may also be stored directly; they must not become junk nodes.
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE papers SET authors = CAST(:value AS jsonb) WHERE id = :id"),
+            {"value": json.dumps(["", "   "]), "id": blank},
+        )
+
+    body = graph(owner, project_id).json()
+    authors = [node for node in body["nodes"] if node["type"] == "author"]
+    assert len(authors) == 1
+    author = authors[0]
+    assert author["type_label"] == "作者"
+    assert collaboration.normalize(author["title"]) == "jane doe"
+    assert {item["object_id"] for item in author["provenance"]} == {first, second}
+    assert all(item["field"] == "authors" for item in author["provenance"])
+    assert author["link"] == (
+        f"/projects/{project_id}/papers/{author['provenance'][0]['object_id']}"
+    )
+
+    directions = {
+        node["title"]: node for node in body["nodes"] if node["type"] == "direction"
+    }
+    assert "causal" in directions and "inference" in directions
+    causal = directions["causal"]
+    assert causal["type_label"] == "方向"
+    sources = {
+        (item["object_type"], item["object_id"], item["field"])
+        for item in causal["provenance"]
+    }
+    assert ("project", project_id, "goal") in sources
+    assert ("paper", first, "title") in sources
+    # Provenance names the real stored source and the derived nodes are bounded by that data.
+    assert body["coverage"]["source_objects"]["author_names"] == 1
+    assert body["coverage"]["source_objects"]["direction_terms"] == len(directions)
+
+
 def test_dropped_weak_evidence_dedupe_and_caps(owner, monkeypatch):
     project_id = owner.new_project()["id"]
     ids = seeded(owner, project_id)
@@ -306,7 +359,7 @@ def test_expansion_is_bounded_cycle_safe_and_404_for_unknown_or_foreign(owner):
     assert first["counts"]["nodes"] == 3
 
     depth_two = graph(owner, project_id, node_id=root, depth=2).json()
-    assert f"method:" in str([node["id"] for node in depth_two["nodes"]])
+    assert "method:" in str([node["id"] for node in depth_two["nodes"]])
     assert len({node["id"] for node in depth_two["nodes"]}) == len(depth_two["nodes"])
 
     # Cycles (or diamonds) cannot visit a node twice, and repeated calls are byte-stable apart
@@ -474,6 +527,37 @@ def test_experiment_explicit_record_refs_draw_only_resolvable_edges(owner):
     assert invalid["coverage"]["dropped_by_reason"]["invalid_reference"] >= 1
 
 
+def test_method_nodes_dedupe_full_width_and_spacing_variants(owner):
+    project_id = owner.new_project()["id"]
+    first = owner.upload(project_id, text_pdf("first method")).json()
+    second = owner.upload(project_id, text_pdf("second method")).json()
+    for paper, method in (
+        (first, "Transformer  Model"),
+        (second, "Ｔｒａｎｓｆｏｒｍｅｒ Model"),
+    ):
+        saved = owner.client.put(
+            f"/api/v1/projects/{project_id}/literature-matrix/{paper['id']}/method",
+            json={"text": method, "expected_version": 0},
+        )
+        assert saved.status_code == 200, saved.text
+    body = graph(owner, project_id).json()
+    methods = [node for node in body["nodes"] if node["type"] == "method"]
+    assert len(methods) == 1
+    # The first line is normalized only for the id, never for display.
+    assert methods[0]["title"] in {"Transformer Model", "Ｔｒａｎｓｆｏｒｍｅｒ Model"}
+
+
+def test_dropped_pairs_are_counted_once_independent_of_reason():
+    builder = brain_graph._Builder(uuid.uuid4())
+    builder.drop("missing_target", "paper:a", "paper:b")
+    builder.drop("unsupported_entity_type", "paper:a", "paper:b")
+    assert builder.dropped_pairs() == {("paper:a", "paper:b")}
+    assert builder.candidate_pairs() == {("paper:a", "paper:b")}
+    # Both reasons remain visible for the coverage breakdown.
+    assert builder.dropped["missing_target"] == 1
+    assert builder.dropped["unsupported_entity_type"] == 1
+
+
 # --- BRAIN-04: bounded graph search ----------------------------------------------------------
 
 
@@ -607,9 +691,108 @@ def test_graph_relations_endpoint_returns_stored_evidence(owner, outsider):
     assert "text" in hit["reason"]
     assert 0 <= hit["start"] < hit["end"] <= len(hit["text"])
     assert body["counts"]["papers"] == 1
+    # A small project is complete, but the per-source caps are still reported so a caller
+    # can tell the difference between "no more evidence" and "bounded away".
+    assert body["candidates"]["truncated"] is False
+    assert body["candidates"]["omitted"] == {}
+    assert body["candidates"]["caps"]["blocks"] == graph_retrieval.MAX_CANDIDATE_BLOCKS
+    assert body["candidates"]["caps"]["papers"] == brain_graph.RELATION_PAPER_CAP
     assert outsider.client.get(
         RELATIONS_PATH.format(project_id=project_id), params={"q": "evidence"}
     ).status_code == 404
     assert viewer.client.get(
         RELATIONS_PATH.format(project_id=project_id), params={"q": "   "}
     ).status_code == 422
+
+
+def test_graph_retrieval_caps_signal_sources_and_reports_omitted(owner, monkeypatch):
+    project_id = owner.new_project()["id"]
+    first, _first_blocks = parsed_paper(owner, project_id, "baseline alpha")
+    second, _second_blocks = parsed_paper(owner, project_id, "baseline beta")
+    for paper in (first, second):
+        cell = owner.client.put(
+            f"/api/v1/projects/{project_id}/literature-matrix/{paper}/method",
+            json={"text": "Shared baseline approach", "expected_version": 0},
+        )
+        assert cell.status_code == 200, cell.text
+    for suffix in ("one", "two"):
+        question = owner.client.post(
+            f"/api/v1/projects/{project_id}/research-questions",
+            json={"question": f"Treatment question {suffix}"},
+        ).json()
+        saved = save_manuscript(
+            owner, project_id, question["id"], draft=f"Treatment draft {suffix}"
+        )
+        assert saved.status_code == 200, saved.text
+
+    with session_factory()() as db:
+        usable = list(
+            db.execute(
+                select(Paper, PaperVersion)
+                .join(PaperVersion, PaperVersion.id == Paper.current_version_id)
+                .where(
+                    Paper.project_id == uuid.UUID(project_id),
+                    PaperVersion.current_parse_job_id.is_not(None),
+                )
+                .order_by(Paper.created_at, Paper.id)
+            ).all()
+        )
+        monkeypatch.setattr(graph_retrieval, "MAX_SIGNAL_METHOD_CELLS", 1)
+        monkeypatch.setattr(graph_retrieval, "MAX_SIGNAL_MANUSCRIPTS", 1)
+        diagnostics = graph_retrieval.RetrievalDiagnostics()
+        graph_retrieval.rank_blocks(
+            db,
+            uuid.UUID(project_id),
+            usable,
+            "treatment baseline",
+            budget=10000,
+            diagnostics=diagnostics,
+        )
+
+    assert diagnostics.truncated is True
+    assert diagnostics.caps["method_cells"] == 1
+    assert diagnostics.caps["manuscripts"] == 1
+    assert diagnostics.omitted["method_cells"] == 1
+    assert diagnostics.omitted["manuscripts"] == 1
+    assert "questions" not in diagnostics.omitted
+    assert "notes" not in diagnostics.omitted
+
+
+def test_brain_graph_caps_source_reads_and_reports_omitted(owner, monkeypatch):
+    project_id = owner.new_project()["id"]
+    first, _first_blocks = parsed_paper(owner, project_id, "first cap paper")
+    second, _second_blocks = parsed_paper(owner, project_id, "second cap paper")
+    assert first != second
+    for index in range(2):
+        note = owner.client.post(
+            f"/api/v1/projects/{project_id}/notes",
+            json={"body": f"Cap note {index}", "paper_id": first},
+        )
+        assert note.status_code == 201, note.text
+        question = owner.client.post(
+            f"/api/v1/projects/{project_id}/research-questions",
+            json={"question": f"Cap question {index}"},
+        ).json()
+        saved = save_manuscript(owner, project_id, question["id"])
+        assert saved.status_code == 200, saved.text
+
+    monkeypatch.setattr(brain_graph, "PAPER_CAP", 1)
+    monkeypatch.setattr(brain_graph, "NOTE_CAP", 1)
+    monkeypatch.setattr(brain_graph, "MANUSCRIPT_CAP", 1)
+    body = graph(owner, project_id).json()
+    coverage = body["coverage"]
+
+    assert coverage["truncated"] is True
+    assert coverage["source_caps"]["papers"] == 1
+    assert coverage["source_caps"]["notes"] == 1
+    assert coverage["source_caps"]["manuscripts"] == 1
+    assert coverage["omitted_by_source"] == {
+        "papers": 1,
+        "notes": 1,
+        "manuscripts": 1,
+    }
+    assert coverage["source_objects"]["papers"] == 1
+    assert coverage["source_objects"]["notes"] == 1
+    assert coverage["source_objects"]["manuscripts"] == 1
+    # Only the capped manuscript contributes a draft node; no row was invented.
+    assert sum(node["type"] == "draft" for node in body["nodes"]) == 1

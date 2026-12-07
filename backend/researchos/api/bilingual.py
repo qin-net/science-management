@@ -94,7 +94,7 @@ def _payload(
     db: Session,
     project_id: uuid.UUID,
     version: PaperVersion,
-    language: str,
+    language: Literal["zh", "en"],
     offset: int,
     limit: int,
     *,

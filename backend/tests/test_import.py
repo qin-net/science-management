@@ -6,10 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from sqlalchemy import event as sql_event
 from sqlalchemy import func, select
 
 from researchos.config import get_settings
-from researchos.db import session_factory
+from researchos.db import get_engine, session_factory
 from researchos.models import Job, Paper, PaperVersion, ResearchEvent
 from researchos.worker import Worker
 from tests.conftest import MAX_UPLOAD_MB, sign_up
@@ -236,6 +237,37 @@ def test_listing_filters_by_status_and_reports_worker_absence(owner):
     assert page["worker_online"] is True
     assert owner.client.get(base, params={"status": "succeeded"}).json()["total"] == 1
     assert owner.client.get(base, params={"status": "queued"}).json()["total"] == 0
+
+
+def count_statements(call):
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, _params, _context, _executemany):
+        statements.append(statement)
+
+    engine = get_engine()
+    sql_event.listen(engine, "before_cursor_execute", record)
+    try:
+        result = call()
+    finally:
+        sql_event.remove(engine, "before_cursor_execute", record)
+    return len(statements), result
+
+
+def test_listing_query_count_does_not_grow_with_papers(owner):
+    project = owner.new_project()
+    base = f"/api/v1/projects/{project['id']}/papers"
+    owner.upload(project["id"], text_pdf(title="First"))
+    first, response = count_statements(lambda: owner.client.get(base, params={"limit": 50}))
+    assert response.status_code == 200
+
+    for index in range(6):
+        owner.upload(project["id"], text_pdf(title=f"Paper {index}"))
+    second, response = count_statements(lambda: owner.client.get(base, params={"limit": 50}))
+    assert response.status_code == 200
+    assert response.json()["total"] == 7
+    # Version and latest-parse-job rows are loaded in bulk, not once per paper.
+    assert second <= first + 1
 
 
 def test_delete_refuses_active_jobs_then_removes_rows_and_file(owner):

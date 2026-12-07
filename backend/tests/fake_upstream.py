@@ -188,7 +188,10 @@ def default_pubmed(seen: Seen) -> Reply:
 
 def default_dblp(seen: Seen) -> Reply:
     if seen.path == "/dblp/search/publ/api":
-        return Reply(body=_fixture("dblp-search.json"), headers={"Content-Type": "application/json"})
+        return Reply(
+            body=_fixture("dblp-search.json"),
+            headers={"Content-Type": "application/json"},
+        )
     return _json_404("not found")
 
 
@@ -229,7 +232,10 @@ def default_zenodo(seen: Seen) -> Reply:
 
 def default_conference(seen: Seen) -> Reply:
     # The conference view uses the OpenAlex endpoint, so this branch is normally unreachable.
-    return Reply(body=b'{"results": [], "meta": {"count": 0}}', headers={"Content-Type": "application/json"})
+    return Reply(
+        body=b'{"results": [], "meta": {"count": 0}}',
+        headers={"Content-Type": "application/json"},
+    )
 
 
 Handler = Callable[[Seen], Reply]

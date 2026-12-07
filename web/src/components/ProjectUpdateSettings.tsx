@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { ErrorNotice, formatTime, Loading } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
@@ -168,13 +168,27 @@ export function ProjectUpdateSettings({
     () => api<ProjectUpdateSettings>(`/projects/${projectId}/update-settings`),
     projectId,
   );
+  const PAGE = 50;
+  const [proposalOffset, setProposalOffset] = useState(0);
+  const [proposalItems, setProposalItems] = useState<ProjectUpdateProposal[]>([]);
   const proposals = useResource(
     () =>
       api<ProjectUpdateProposals>(
-        `/projects/${projectId}/update-proposals?status=pending_confirmation`,
+        `/projects/${projectId}/update-proposals?status=pending_confirmation&limit=${PAGE}&offset=${proposalOffset}`,
       ),
-    projectId,
+    `${projectId}:${proposalOffset}`,
   );
+  useEffect(() => {
+    if (!proposals.data) return;
+    setProposalItems((previous) => {
+      if (proposalOffset === 0) return proposals.data!.items;
+      const seen = new Set(previous.map((item) => item.id));
+      return [...previous, ...proposals.data!.items.filter((item) => !seen.has(item.id))];
+    });
+  }, [proposals.data, proposalOffset]);
+  useEffect(() => {
+    setProposalOffset(0);
+  }, [projectId]);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -186,7 +200,8 @@ export function ProjectUpdateSettings({
     try {
       setNotice(await action());
       await settings.reload();
-      await proposals.reload();
+      if (proposalOffset === 0) await proposals.reload();
+      else setProposalOffset(0);
       await onChanged();
     } catch (failure) {
       setError(failure as ApiFailure);
@@ -367,13 +382,13 @@ export function ProjectUpdateSettings({
         {proposals.error && (
           <ErrorNotice error={proposals.error} onRetry={proposals.reload} />
         )}
-        {proposals.data && proposals.data.items.length === 0 && (
+        {proposals.data && proposalItems.length === 0 && (
           <div className="empty" data-testid="project-update-proposals-empty">
             没有待确认的提议。
           </div>
         )}
         <ul className="list">
-          {proposals.data?.items.map((proposal) => (
+          {proposalItems.map((proposal) => (
             <ProposalItem
               key={proposal.id}
               proposal={proposal}
@@ -382,12 +397,28 @@ export function ProjectUpdateSettings({
               canWrite={canWrite && !readOnly}
               onChanged={async () => {
                 await settings.reload();
-                await proposals.reload();
+                if (proposalOffset === 0) await proposals.reload();
+                else setProposalOffset(0);
                 await onChanged();
               }}
             />
           ))}
         </ul>
+        {proposals.data && proposals.data.total > proposalItems.length && (
+          <div className="row small" data-testid="project-update-proposals-truncated">
+            <span className="muted">
+              已显示 {proposalItems.length} / {proposals.data.total} 条待确认提议。
+            </span>
+            <button
+              type="button"
+              data-testid="project-update-proposals-load-more"
+              disabled={proposals.loading}
+              onClick={() => setProposalOffset(proposalItems.length)}
+            >
+              {proposals.loading ? "加载中…" : "加载更多"}
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

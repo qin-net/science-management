@@ -109,8 +109,8 @@ def test_s1_viewers_read_strangers_do_not_and_an_empty_workspace_is_explicit(
 def test_s2_overdue_and_due_soon_follow_the_overview_boundary(owner: Account):
     project = owner.new_project("Dates")["id"]
     overdue = task(owner, project, "late", due_date=day(-1))
-    due_today = task(owner, project, "today", due_date=day(0))
-    edge = task(owner, project, "edge", due_date=day(3))
+    task(owner, project, "today", due_date=day(0))
+    task(owner, project, "edge", due_date=day(3))
     task(owner, project, "far", due_date=day(4))
     done = task(owner, project, "done", due_date=day(-5))
     move(owner, project, done, status="done")

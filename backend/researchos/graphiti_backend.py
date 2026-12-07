@@ -86,14 +86,16 @@ def availability(settings: Settings, project_id: uuid.UUID) -> dict[str, Any]:
     }
     if not settings.graphiti_enabled:
         return {**base, "reason": "disabled"}
-    try:
-        _require_graphiti()
-    except ApiError:
-        return {**base, "reason": "graphiti_not_installed"}
+    # Configuration is checked before the optional import: an operator who has not enabled
+    # or configured the backend should see that, not a missing-extra message.
     if not settings.graphiti_neo4j_uri:
         return {**base, "reason": "neo4j_not_configured"}
     if not _secret(settings.graphiti_neo4j_password):
         return {**base, "reason": "neo4j_password_not_configured"}
+    try:
+        _require_graphiti()
+    except ApiError:
+        return {**base, "reason": "graphiti_not_installed"}
     if not settings.anthropic_api_key:
         return {**base, "reason": "llm_not_configured"}
     if not settings.private_embedding_model_dir:
@@ -217,9 +219,6 @@ def build_client(
     cross_encoder: Any = None,
     graph_driver: Any = None,
 ):
-    Graphiti, GatewayLLMClient, LocalE5Embedder, LexicalCrossEncoder, _EpisodeType = (
-        _client_classes()
-    )
     if not settings.graphiti_enabled:
         raise ApiError(503, "graphiti_disabled", "the Graphiti temporal graph is disabled")
     if graph_driver is None:
@@ -233,6 +232,9 @@ def build_client(
                 "graphiti_not_configured",
                 "set GRAPHITI_NEO4J_PASSWORD to authenticate to Neo4j",
             )
+    Graphiti, GatewayLLMClient, LocalE5Embedder, LexicalCrossEncoder, _EpisodeType = (
+        _client_classes()
+    )
     if llm_client is None:
         if not settings.anthropic_api_key:
             raise ApiError(
@@ -311,7 +313,13 @@ def episode_for_object(
         )
         if note is None:
             raise not_found("note")
-        quote = note.anchor.get("text") if isinstance(note.anchor, dict) else None
+        # The anchored excerpt is the quote; ``text`` is the whole source block and is only a
+        # fallback for legacy anchors stored before quotes were captured (spec 4).
+        quote = (
+            (note.anchor.get("quote") or note.anchor.get("text"))
+            if isinstance(note.anchor, dict)
+            else None
+        )
         body = "\n".join(
             part
             for part in (

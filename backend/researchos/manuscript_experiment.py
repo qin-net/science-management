@@ -13,10 +13,10 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
-from typing import Sequence
 
 MAX_FINDINGS = 200
 MAX_CLAIMS = 200
@@ -54,7 +54,7 @@ _SAMPLE_PATTERNS = (
     re.compile(r"([0-9][0-9,]*)\s*个?\s*样本"),
 )
 
-_SEPARATOR = re.compile(r"\s*(?:为|是|等于|达到|达到了|约为|大约为|约|[:：=＝])\s*")
+_SEPARATOR = re.compile(r"\s*(?:为|是|等于|达到|达到了|[:：=＝])\s*")
 _DELTA = re.compile(
     r"^\s*(?:提升|降低|增加|减少|提高|上升|下降|improve[sd]?|increase[sd]?|decrease[sd]?)",
     re.IGNORECASE,
@@ -80,7 +80,10 @@ _RANGE = re.compile(
 )
 
 _ORDER_TERMS = (
-    (re.compile(r"优于|好于|强于|胜过|outperform\w*|better\s+than|surpass\w*|beat\w*", re.I), "better"),
+    (
+        re.compile(r"优于|好于|强于|胜过|outperform\w*|better\s+than|surpass\w*|beat\w*", re.I),
+        "better",
+    ),
     (re.compile(r"差于|不如|弱于|underperform\w*|worse\s+than", re.I), "worse"),
     (re.compile(r"高于|大于|超过|多于|greater\s+than|higher\s+than", re.I), "greater"),
     (re.compile(r"低于|小于|少于|less\s+than|lower\s+than", re.I), "less"),
@@ -237,6 +240,7 @@ class Claim:
     left_method: str | None = None
     right_method: str | None = None
     dataset_key: str | None = None
+    ambiguous_method: bool = False
 
 
 @dataclass(frozen=True)
@@ -421,7 +425,10 @@ def _metric_variants(runs: Sequence[Run]) -> list[tuple[str, str]]:
             key = _norm(name)
             if key and key not in variants and key not in SAMPLE_METRIC_NAMES:
                 variants[key] = name
-    return sorted(((name, key) for key, name in variants.items()), key=lambda item: (-len(item[0]), item[0]))
+    return sorted(
+        ((name, key) for key, name in variants.items()),
+        key=lambda item: (-len(item[0]), item[0]),
+    )
 
 
 def _find_metrics(sentence: str, variants: Sequence[tuple[str, str]]) -> list[tuple[int, int, str]]:
@@ -455,24 +462,22 @@ def _number_at(sentence: str, index: int) -> tuple[float, int, str, int] | None:
 
 def _extract_numeric_claims(
     lines: Sequence[_Line], variants: Sequence[tuple[str, str]], table_lines: set[tuple[str, int]]
-) -> tuple[list[Claim], int]:
+) -> tuple[list[Claim], bool]:
     claims: list[Claim] = []
     for line in lines:
         if (line.section, line.index) in table_lines:
             continue
         for start, end, sentence in _sentences(line) or ():
-            if len(claims) >= MAX_CLAIMS:
-                return claims, 0
             location = _location(line, start, end, sentence)
-            for name_start, name_end, name in _find_metrics(sentence, variants):
-                if len(claims) >= MAX_CLAIMS:
-                    return claims, 0
+            for _name_start, name_end, name in _find_metrics(sentence, variants):
                 tail = sentence[name_end : name_end + 80]
                 leading = len(tail) - len(tail.lstrip())
                 window = tail.lstrip()
                 between = _BETWEEN.match(window)
                 if between:
                     a, b = between.group("a"), between.group("b")
+                    if len(claims) >= MAX_CLAIMS:
+                        return claims, True
                     claims.append(
                         Claim(
                             kind="metric",
@@ -486,12 +491,32 @@ def _extract_numeric_claims(
                         )
                     )
                     continue
+                range_match = _RANGE.match(window)
+                if range_match:
+                    a, b = range_match.group("a"), range_match.group("b")
+                    if len(claims) >= MAX_CLAIMS:
+                        return claims, True
+                    claims.append(
+                        Claim(
+                            kind="metric",
+                            metric_name=name,
+                            metric_unit=_unit_after(
+                                sentence, name_end + leading + range_match.end()
+                            ),
+                            operator="between",
+                            value=_number(a),
+                            value_end=_number(b),
+                            precision=max(_precision(a), _precision(b)),
+                            location=location,
+                        )
+                    )
+                    continue
                 if _DELTA.match(window):
                     continue
                 separator = _SEPARATOR.match(window)
                 offset = separator.end() if separator else 0
                 operator_match = _OPERATOR.match(window[offset:])
-                operator = "="
+                operator: str | None = "="
                 number_offset = offset
                 if operator_match:
                     raw = operator_match.group("op")
@@ -512,12 +537,16 @@ def _extract_numeric_claims(
                     if operator is None:
                         continue
                     number_offset = offset + operator_match.end()
-                    # A bare "约" before a number is an approximation, not a value separator.
+                    # Approximation markers are matched by _OPERATOR, not _SEPARATOR, so
+                    # "约等于"/"约为" become approx instead of being consumed as separators.
+                assert operator is not None
                 number = _number_at(window, number_offset)
                 if number is None:
                     continue
                 value, precision, token, number_start = number
                 unit = _unit_after(window, number_start + len(token))
+                if len(claims) >= MAX_CLAIMS:
+                    return claims, True
                 claims.append(
                     Claim(
                         kind="metric",
@@ -531,12 +560,12 @@ def _extract_numeric_claims(
                     )
                 )
             for pattern in _SAMPLE_PATTERNS:
-                if len(claims) >= MAX_CLAIMS:
-                    return claims, 0
                 found = pattern.search(sentence)
                 if not found:
                     continue
                 token = found.group(1)
+                if len(claims) >= MAX_CLAIMS:
+                    return claims, True
                 claims.append(
                     Claim(
                         kind="sample_size",
@@ -550,7 +579,7 @@ def _extract_numeric_claims(
                     )
                 )
                 break
-    return claims, MAX_CLAIMS - len(claims)
+    return claims, False
 
 
 def _method_aliases(runs: Sequence[Run]) -> list[tuple[str, str]]:
@@ -566,7 +595,10 @@ def _method_aliases(runs: Sequence[Run]) -> list[tuple[str, str]]:
         for alias in candidates:
             if len(alias) >= 2:
                 aliases.setdefault(alias, key)
-    return sorted(((alias, key) for alias, key in aliases.items()), key=lambda item: (-len(item[0]), item[0]))
+    return sorted(
+        ((alias, key) for alias, key in aliases.items()),
+        key=lambda item: (-len(item[0]), item[0]),
+    )
 
 
 def _deictic_keys(runs: Sequence[Run], kind: str) -> set[str]:
@@ -627,7 +659,10 @@ def _dataset_aliases(runs: Sequence[Run]) -> list[tuple[str, str]]:
         label = _norm(run.dataset)
         if len(label) >= 2:
             aliases.setdefault(label, run.dataset_key)
-    return sorted(((alias, key) for alias, key in aliases.items()), key=lambda item: (-len(item[0]), item[0]))
+    return sorted(
+        ((alias, key) for alias, key in aliases.items()),
+        key=lambda item: (-len(item[0]), item[0]),
+    )
 
 
 def _extract_ordering_claims(
@@ -635,7 +670,7 @@ def _extract_ordering_claims(
     runs: Sequence[Run],
     variants: Sequence[tuple[str, str]],
     table_lines: set[tuple[str, int]],
-) -> tuple[list[Claim], int]:
+) -> tuple[list[Claim], bool]:
     claims: list[Claim] = []
     completed = [run for run in runs if run.outcome == "completed"]
     datasets = _dataset_aliases(completed)
@@ -643,8 +678,6 @@ def _extract_ordering_claims(
         if (line.section, line.index) in table_lines:
             continue
         for start, end, sentence in _sentences(line) or ():
-            if len(claims) >= MAX_CLAIMS:
-                return claims, 0
             metrics = _find_metrics(sentence, variants)
             if not metrics:
                 continue
@@ -658,11 +691,18 @@ def _extract_ordering_claims(
             for pattern, relation in _ORDER_TERMS:
                 for match in pattern.finditer(sentence):
                     events.append((match.start(), match.end(), relation))
+            ambiguous_relation: str | None = None
             for match_start, match_end, relation in sorted(events):
                 left = _resolve_entity(sentence[max(0, match_start - 40) : match_start], completed)
                 right = _resolve_entity(sentence[match_end : match_end + 40], completed)
                 if left is None or right is None or left[0] == right[0]:
+                    # A bare number after the relation is a numeric comparison, already handled
+                    # by the numeric rules; only a method-like operand is an ordering ambiguity.
+                    if ambiguous_relation is None and _number_at(sentence, match_end) is None:
+                        ambiguous_relation = relation
                     continue
+                if len(claims) >= MAX_CLAIMS:
+                    return claims, True
                 claims.append(
                     Claim(
                         kind="metric",
@@ -680,8 +720,28 @@ def _extract_ordering_claims(
                         dataset_key=dataset_key,
                     )
                 )
+                ambiguous_relation = None
                 break
-    return claims, MAX_CLAIMS - len(claims)
+            if ambiguous_relation is not None:
+                if len(claims) >= MAX_CLAIMS:
+                    return claims, True
+                claims.append(
+                    Claim(
+                        kind="metric",
+                        metric_name=name,
+                        metric_unit=unit,
+                        operator=ambiguous_relation,
+                        value=0.0,
+                        value_end=None,
+                        precision=0,
+                        location=_location(line, start, end, sentence),
+                        left_method="",
+                        right_method="",
+                        dataset_key=dataset_key,
+                        ambiguous_method=True,
+                    )
+                )
+    return claims, False
 
 
 # --- comparison ---------------------------------------------------------------------
@@ -778,7 +838,12 @@ def _satisfied(operator: str, recorded: float, claim: Claim) -> bool:
         return abs(recorded - value) <= max(0.5 * 10 ** (-claim.precision), abs(value) * 1e-3)
     if operator == "between":
         low, high = sorted((value, claim.value_end if claim.value_end is not None else value))
-        return low - tolerance <= recorded <= high + tolerance
+        rounded = _round_places(recorded, claim.precision)
+        return (
+            _round_places(low, claim.precision)
+            <= rounded
+            <= _round_places(high, claim.precision)
+        )
     if operator in {"better", "worse"}:
         direction = _metric_direction(claim.metric_name)
         if direction is None:
@@ -957,6 +1022,20 @@ def _evaluate_ordering(version_id: str, claim: Claim, runs: Sequence[Run]) -> Fi
         "ordering", _norm(claim.metric_name), claim.left_method, claim.right_method, claim.operator,
     )
     label = claim.metric_name
+    if claim.ambiguous_method:
+        return _finding(
+            ident=ident,
+            source="rule",
+            category="numeric",
+            type_="metric_comparison",
+            status="unverifiable",
+            severity="warning",
+            message=f"无法核对「{label}」的方法比较：无法唯一确定比较双方的方法。",
+            why="方法不唯一时不猜测比较对象；请写明方法名或使用 ours/基线 指代。",
+            location=claim.location,
+            claim=claim,
+            reasons=["method_ambiguous"],
+        )
     if _unknown_direction(claim):
         return _finding(
             ident=ident,
@@ -1105,9 +1184,12 @@ def _looks_like_reference(remainder: str) -> bool:
     return folded.startswith(_REFERENCE_VERBS)
 
 
-def _parse_tables(lines: Sequence[_Line]) -> tuple[list[_Table], set[tuple[str, int]]]:
+def _parse_tables(
+    lines: Sequence[_Line],
+) -> tuple[list[_Table], set[tuple[str, int]], bool]:
     tables: list[_Table] = []
     table_lines: set[tuple[str, int]] = set()
+    truncated = False
     index = 0
     position = 0
     by_position = {(line.section, line.index): line for line in lines}
@@ -1131,6 +1213,7 @@ def _parse_tables(lines: Sequence[_Line]) -> tuple[list[_Table], set[tuple[str, 
             body.append(candidate)
             cursor += 1
         if len(tables) >= MAX_TABLES:
+            truncated = True
             break
         index += 1
         caption_line = by_position.get((line.section, line.index - 1))
@@ -1157,7 +1240,7 @@ def _parse_tables(lines: Sequence[_Line]) -> tuple[list[_Table], set[tuple[str, 
         for row in body:
             table_lines.add((row.section, row.index))
         position = cursor
-    return tables, table_lines
+    return tables, table_lines, truncated
 
 
 def _header_metric(header: str) -> tuple[str, str | None]:
@@ -1332,7 +1415,10 @@ def _evaluate_tables(
                         _finding(
                             ident=ident, source="rule", category="table", type_="table_cell",
                             status="unverifiable", severity="warning",
-                            message=f"表格单元格「{row_label} / {metric_name}」引用了未登记的数据集。",
+                            message=(
+                                f"表格单元格「{row_label} / {metric_name}」"
+                                "引用了未登记的数据集。"
+                            ),
                             why="没有对应数据集记录时不补值。",
                             location=_table_location(table, row_line, row_line.text),
                             table=ref, reasons=["dataset_no_record"],
@@ -1352,20 +1438,30 @@ def _evaluate_tables(
                         _finding(
                             ident=ident, source="rule", category="table", type_="table_cell",
                             status="unverifiable", severity="warning",
-                            message=f"表格单元格「{row_label} / {metric_name}」没有已完成的同指标记录。",
+                            message=(
+                                f"表格单元格「{row_label} / {metric_name}」"
+                                "没有已完成的同指标记录。"
+                            ),
                             why="没有记录时不补值、不猜来源。",
                             location=_table_location(table, row_line, row_line.text),
                             table=ref, reasons=["no_completed_run"],
                         )
                     )
                     continue
-                units = {_norm_unit(item.metric_unit) for item in records if item.metric_unit.strip()}
+                units = {
+                    _norm_unit(item.metric_unit)
+                    for item in records
+                    if item.metric_unit.strip()
+                }
                 if unit is None and len(units) > 1:
                     findings.append(
                         _finding(
                             ident=ident, source="rule", category="table", type_="table_cell",
                             status="unverifiable", severity="warning",
-                            message=f"表格单元格「{row_label} / {metric_name}」没有写单位，登记值有多个单位。",
+                            message=(
+                                f"表格单元格「{row_label} / {metric_name}」"
+                                "没有写单位，登记值有多个单位。"
+                            ),
                             why="单位不明确时不比较。",
                             location=_table_location(table, row_line, row_line.text),
                             table=ref, reasons=["unit_ambiguous"],
@@ -1383,7 +1479,10 @@ def _evaluate_tables(
                             _finding(
                                 ident=ident, source="rule", category="table", type_="table_cell",
                                 status="unverifiable", severity="warning",
-                                message=f"表格单元格「{row_label} / {metric_name}」的单位与登记记录不一致。",
+                                message=(
+                                    f"表格单元格「{row_label} / {metric_name}」"
+                                    "的单位与登记记录不一致。"
+                                ),
                                 why="单位不一致时不做换算。",
                                 location=_table_location(table, row_line, row_line.text),
                                 table=ref, reasons=["unit_mismatch"],
@@ -1397,7 +1496,10 @@ def _evaluate_tables(
                             _finding(
                                 ident=ident, source="rule", category="table", type_="table_cell",
                                 status="unverifiable", severity="warning",
-                                message=f"表格单元格「{row_label} / {metric_name}」在多个数据集上都有记录。",
+                                message=(
+                                    f"表格单元格「{row_label} / {metric_name}」"
+                                    "在多个数据集上都有记录。"
+                                ),
                                 why="数据集有歧义时不比较单元格数值。",
                                 location=_table_location(table, row_line, row_line.text),
                                 table=ref, recorded=_recorded(records),
@@ -1411,7 +1513,10 @@ def _evaluate_tables(
                             _finding(
                                 ident=ident, source="rule", category="table", type_="table_cell",
                                 status="unverifiable", severity="warning",
-                                message=f"表格单元格「{row_label} / {metric_name}」没有可确认的数据集标识。",
+                                message=(
+                                    f"表格单元格「{row_label} / {metric_name}」"
+                                    "没有可确认的数据集标识。"
+                                ),
                                 why="无法确认是否同一数据集时不比较。",
                                 location=_table_location(table, row_line, row_line.text),
                                 table=ref, recorded=_recorded(records),
@@ -1476,7 +1581,7 @@ def _evaluate_tables(
                 metric_name = metric_columns[sort_column][0]
                 order: list[tuple[int, float]] = []
                 sortable = True
-                for row_number, (row_line, cells) in enumerate(table.rows, start=1):
+                for row_number, (_row_line, cells) in enumerate(table.rows, start=1):
                     if sort_column >= len(cells):
                         sortable = False
                         break
@@ -1503,7 +1608,9 @@ def _evaluate_tables(
                             message=f"表格声明按「{metric_name}」排序，但无法唯一核对每行的记录值。",
                             why="行或记录有歧义时不判断排序是否正确。",
                             location=_table_location(table, table.header, table.header.text),
-                            table=_table_ref(table, 0, sort_column, "", table.columns[sort_column], None),
+                            table=_table_ref(
+                                table, 0, sort_column, "", table.columns[sort_column], None
+                            ),
                             reasons=["sort_unverifiable"],
                         )
                     )
@@ -1514,7 +1621,9 @@ def _evaluate_tables(
                     if actual_rows != expected_rows:
                         first = next(
                             index
-                            for index, (actual, wanted) in enumerate(zip(actual_rows, expected_rows))
+                            for index, (actual, wanted) in enumerate(
+                                zip(actual_rows, expected_rows, strict=False)
+                            )
                             if actual != wanted
                         )
                         row_number, cell_value = order[first]
@@ -1527,7 +1636,8 @@ def _evaluate_tables(
                                 status="mismatch", severity="warning",
                                 message=(
                                     f"表格声明按「{metric_name}」"
-                                    f"{'升序' if ascending else '降序'}排序，但与登记记录顺序不一致。"
+                                    f"{'升序' if ascending else '降序'}"
+                                    "排序，但与登记记录顺序不一致。"
                                 ),
                                 why="排序断言必须与已登记值一致；这里不判断差异是否显著。",
                                 location=_table_location(table, row_line, row_line.text),
@@ -1560,7 +1670,9 @@ def _evaluate_tables(
 
 
 def _section_title(location: Location) -> str:
-    return location.path[-1] if location.path else ("草稿" if location.section == "draft" else "大纲")
+    if location.path:
+        return location.path[-1]
+    return "草稿" if location.section == "draft" else "大纲"
 
 
 def _evaluate_cross_section(version_id: str, claims: Sequence[Claim]) -> list[Finding]:
@@ -1952,12 +2064,16 @@ def assess(
         *_parse_source("outline", "大纲", outline),
         *_parse_source("draft", "草稿", draft),
     ]
-    tables, table_lines = _parse_tables(lines)
+    tables, table_lines, tables_truncated = _parse_tables(lines)
     variants = _metric_variants(runs)
-    numeric_claims, _remaining = _extract_numeric_claims(lines, variants, table_lines)
-    ordering_claims, _remaining = _extract_ordering_claims(lines, runs, variants, table_lines)
+    numeric_claims, numeric_truncated = _extract_numeric_claims(lines, variants, table_lines)
+    ordering_claims, ordering_truncated = _extract_ordering_claims(
+        lines, runs, variants, table_lines
+    )
     claims = numeric_claims + ordering_claims
-    truncated_claims = len(claims) >= MAX_CLAIMS
+    truncated_claims = (
+        numeric_truncated or ordering_truncated or len(claims) > MAX_CLAIMS
+    )
     claims = claims[:MAX_CLAIMS]
 
     findings: list[Finding] = []
@@ -1999,8 +2115,7 @@ def assess(
         total_findings > MAX_FINDINGS
         or truncated_claims
         or model_truncated
-        or len(tables) >= MAX_TABLES
-        or len(runs) >= MAX_RUNS
+        or tables_truncated
     )
     output = deduped[:MAX_FINDINGS]
 

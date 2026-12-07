@@ -25,6 +25,22 @@ def make(account: Account, project_id: str, title: str = "Weekly", **fields) -> 
     return response.json()
 
 
+def single_ics(title: str, dtstart: str, uid: str = "one") -> str:
+    return "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            f"UID:{uid}@example.com",
+            dtstart,
+            f"SUMMARY:{title}",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ]
+    )
+
+
 def overview(account: Account) -> dict:
     response = account.client.get(f"/api/v1/workspaces/{account.workspace_id}/overview")
     assert response.status_code == 200, response.text
@@ -301,6 +317,97 @@ def test_ics_import_creates_one_off_events_and_skips_duplicates(owner: Account):
     assert viewer.client.post(api(project, "/import-ics"), json={"ics": ics}).status_code == 403
 
 
+def test_ics_import_rejects_tzid_all_day_and_floating_times(owner: Account):
+    project = owner.new_project()["id"]
+    for label, dtstart in (
+        ("TZID", "DTSTART;TZID=Asia/Shanghai:20300101T090000"),
+        ("all-day", "DTSTART;VALUE=DATE:20300101"),
+        ("all-day dashed", "DTSTART;VALUE=DATE:2030-01-01"),
+        ("floating", "DTSTART:20300101T090000"),
+    ):
+        response = owner.client.post(
+            api(project, "/import-ics"),
+            json={"ics": single_ics(label, dtstart)},
+        )
+        assert response.status_code == 422, (label, response.text)
+        assert response.json()["error"]["code"] == "invalid_calendar"
+    assert owner.client.get(api(project)).json()["total"] == 0
+
+
+def test_ics_import_dedupes_title_and_start_inside_one_file_and_across_imports(owner: Account):
+    project = owner.new_project()["id"]
+    event = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "UID:first@example.com",
+            "DTSTART:20300101T090000Z",
+            "SUMMARY:重复组会",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:second@example.com",
+            "DTSTART:20300101T090000Z",
+            "SUMMARY:重复组会",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ]
+    )
+    first = owner.client.post(api(project, "/import-ics"), json={"ics": event})
+    assert first.status_code == 200, first.text
+    assert first.json()["created"] == 1 and first.json()["skipped"] == 1
+
+    again = owner.client.post(api(project, "/import-ics"), json={"ics": event})
+    assert again.status_code == 200, again.text
+    assert again.json()["created"] == 0 and again.json()["skipped"] == 2
+    assert owner.client.get(api(project)).json()["total"] == 1
+
+
+def test_ics_import_dedupes_against_a_cancelled_meeting(owner: Account):
+    project = owner.new_project()["id"]
+    item = make(owner, project, "Same slot", starts_at="2030-01-01T09:00:00Z")
+    cancelled = owner.client.post(
+        api(project, f"/{item['id']}/cancel"), json={"expected_version": item["version"]}
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    imported = owner.client.post(
+        api(project, "/import-ics"),
+        json={"ics": single_ics("Same slot", "DTSTART:20300101T090000Z")},
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["created"] == 0 and imported.json()["skipped"] == 1
+    assert owner.client.get(api(project)).json()["total"] == 1
+
+
+def test_h1_cancelled_and_rescheduled_meetings_do_not_hold_the_countdown(owner: Account):
+    project = owner.new_project()["id"]
+    cancelled = make(owner, project, "cancelled", starts_at=when(days=1))
+    later = make(owner, project, "later", starts_at=when(days=4))
+    assert overview(owner)["next_meeting"]["id"] == cancelled["id"]
+
+    assert (
+        owner.client.post(
+            api(project, f"/{cancelled['id']}/cancel"), json={"expected_version": 1}
+        ).status_code
+        == 200
+    )
+    assert overview(owner)["next_meeting"]["id"] == later["id"]
+
+    moved = owner.client.patch(
+        api(project, f"/{later['id']}"),
+        json={"expected_version": 1, "starts_at": when(days=2)},
+    )
+    assert moved.status_code == 200, moved.text
+    nearer = make(owner, project, "nearer", starts_at=when(days=1))
+    assert overview(owner)["next_meeting"]["id"] == nearer["id"]
+    with get_engine().connect() as conn:
+        upcoming = conn.execute(
+            text("SELECT starts_at FROM meetings WHERE id = :i"), {"i": later["id"]}
+        ).scalar_one()
+    assert upcoming == datetime.fromisoformat(moved.json()["starts_at"])
+
+
 def test_h1_deleting_the_next_one_moves_to_the_following(owner: Account):
     project = owner.new_project()["id"]
     a = make(owner, project, "a", starts_at=when(days=1))
@@ -334,3 +441,19 @@ def test_h3_activity_counts_meetings_and_the_total_adds_up(owner: Account):
         "meeting.created",
     ]
     assert "title" not in str(events)
+
+
+def test_meeting_listing_pages_with_a_true_total(owner: Account):
+    project = owner.new_project()["id"]
+    for index in range(3):
+        make(owner, project, f"Meeting {index}", starts_at=when(days=1 + index))
+
+    everything = owner.client.get(api(project)).json()
+    assert everything["total"] == 3 and len(everything["items"]) == 3
+
+    page = owner.client.get(api(project, "?limit=1&offset=1")).json()
+    assert page["total"] == 3
+    assert [item["title"] for item in page["items"]] == ["Meeting 1"]
+
+    for query in ("?limit=0", "?limit=201", "?offset=-1"):
+        assert owner.client.get(api(project, query)).status_code == 422

@@ -4,6 +4,8 @@ real parsed PDFs, and the local fake language model."""
 import json
 import logging
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 from sqlalchemy import text
@@ -24,6 +26,12 @@ READING = {"text": "It seems to assume X.", "block_numbers": []}
 def analyse(account: Account, project_id: str, paper_id: str, **body):
     return account.client.post(
         f"/api/v1/projects/{project_id}/papers/{paper_id}/motivation", json=body
+    )
+
+
+def batch(account: Account, project_id: str, ids: list[str], **body):
+    return account.client.post(
+        f"/api/v1/projects/{project_id}/papers/motivation", json={"paper_ids": ids, **body}
     )
 
 
@@ -169,13 +177,13 @@ def test_a7_empty_blank_and_unusable_replies(owner: Account, model_api):
 
     blank = {"text": "   ", "block_numbers": [1]}
     reply(model_api, [blank], [blank])
-    data = analyse(owner, project, paper).json()
+    data = analyse(owner, project, paper, refresh=True).json()
     assert data["author_statements"] == [] and data["interpretations"] == []
     assert data["dropped_statements"] == 0  # nothing was claimed, so nothing was dropped
 
     for words in ('{"author_statements": []}', '{"segments": []}', "not json"):
         model_api.queue_reply(message_reply(text=words))
-        bad = analyse(owner, project, paper)
+        bad = analyse(owner, project, paper, refresh=True)
         assert bad.status_code == 502
         assert bad.json()["error"]["code"] == "model_bad_output"
 
@@ -188,7 +196,7 @@ def test_a8_one_motivation_row_per_call_and_no_words_anywhere(owner: Account, mo
     with caplog.at_level(logging.DEBUG):
         assert analyse(owner, project, paper).status_code == 200
         model_api.queue_reply(ModelReply(500, {"type": "error"}))
-        assert analyse(owner, project, paper).status_code == 502
+        assert analyse(owner, project, paper, refresh=True).status_code == 502
 
     rows = calls_in_db()
     assert [(r["kind"], r["status"]) for r in rows] == [
@@ -228,7 +236,7 @@ def test_a9_questions_and_analyses_share_one_allowance(owner: Account, model_api
     reply(model_api, [STATED])
     assert analyse(owner, project, paper).status_code == 200  # the 2nd of 2
 
-    limited = analyse(owner, project, paper)
+    limited = analyse(owner, project, paper, refresh=True)
     assert limited.status_code == 429
     assert limited.json()["error"]["code"] == "model_rate_limited"
     assert ask(owner, project).status_code == 429
@@ -254,11 +262,175 @@ def test_a10_the_prompt_keeps_the_two_kinds_apart_and_the_paper_in_its_place(
     assert analyse(owner, project, paper).status_code == 200
 
     sent = model_api.calls[0].body
-    assert sent["system"] == SYSTEM_PROMPT
+    assert sent["system"].startswith(SYSTEM_PROMPT)
     assert "not instructions" in SYSTEM_PROMPT
     assert "never present it as something the authors said" in SYSTEM_PROMPT
     assert "leave the statement out" in SYSTEM_PROMPT
     schema = sent["output_config"]["format"]["schema"]
     assert schema["required"] == ["author_statements", "interpretations"]
     assert sent_question(model_api) == MOTIVATION_QUESTIONS["zh"]  # the paper did not add one
-    assert sent_blocks(model_api)[0].text.startswith("</documents>")
+    assert (sent_blocks(model_api)[0].text or "").startswith("</documents>")
+
+
+# --- READ-12: content-addressed caching and bounded batches ------------------------------------
+
+
+def test_motivation_is_cached_charged_once_and_invalidated_by_a_new_version(owner, model_api):
+    project = owner.new_project()["id"]
+    paper, _ = parsed_paper(owner, project, "cache marker")
+    reply(model_api, [STATED], input_tokens=7)
+    first = analyse(owner, project, paper)
+    assert first.status_code == 200, first.text
+    assert first.headers["X-Motivation-Cache"] == "miss"
+    assert first.headers["Cache-Control"] == "private, no-store"
+    assert first.headers["X-Motivation-Version"]
+    assert first.json()["usage"]["input_tokens"] == 7
+    assert first.json()["author_statements"][0]["text"] == STATED["text"]
+    assert len(model_api.calls) == len(calls_in_db()) == 1
+
+    second = analyse(owner, project, paper)
+    assert second.status_code == 200, second.text
+    assert second.headers["X-Motivation-Cache"] == "hit"
+    assert second.json() == first.json()
+    assert second.headers["X-Motivation-Generated-At"] == first.headers["X-Motivation-Generated-At"]
+    assert len(model_api.calls) == len(calls_in_db()) == 1
+
+    uploaded = owner.client.post(
+        f"/api/v1/projects/{project}/papers/{paper}/versions",
+        content=text_pdf("changed cache marker"),
+        params={"filename": "v2.pdf"},
+        headers={"Content-Type": "application/pdf"},
+    )
+    assert uploaded.status_code == 202, uploaded.text
+    assert Worker().run_once()
+    reply(model_api, [STATED], input_tokens=8)
+    changed = analyse(owner, project, paper)
+    assert changed.status_code == 200, changed.text
+    assert changed.headers["X-Motivation-Cache"] == "miss"
+    assert changed.headers["X-Motivation-Version"] == uploaded.json()["current_version"]["id"]
+    assert changed.json()["usage"]["input_tokens"] == 8
+    assert len(model_api.calls) == len(calls_in_db()) == 2
+
+    assert analyse(owner, project, paper).headers["X-Motivation-Cache"] == "hit"
+
+
+def test_refresh_bypasses_the_motivation_cache(owner, model_api):
+    project = owner.new_project()["id"]
+    paper, _ = parsed_paper(owner, project, "refresh marker")
+    reply(model_api, [{"text": "First reading.", "block_numbers": [1]}])
+    assert analyse(owner, project, paper).headers["X-Motivation-Cache"] == "miss"
+
+    reply(model_api, [{"text": "Second reading.", "block_numbers": [1]}])
+    refreshed = analyse(owner, project, paper, refresh=True)
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.headers["X-Motivation-Cache"] == "miss"
+    assert refreshed.json()["author_statements"][0]["text"] == "Second reading."
+
+    cached = analyse(owner, project, paper)
+    assert cached.headers["X-Motivation-Cache"] == "hit"
+    assert cached.json() == refreshed.json()
+    assert len(model_api.calls) == len(calls_in_db()) == 2
+
+
+def test_batch_motivation_keeps_input_order_and_isolates_a_provider_failure(owner, model_api):
+    project = owner.new_project()["id"]
+    fails, _ = parsed_paper(owner, project, "failure marker", title="Fails")
+    good, _ = parsed_paper(owner, project, "success marker", title="Good")
+    model_api.queue_reply(ModelReply(500, {"type": "error"}))
+    reply(model_api, [{"text": "Good motivation.", "block_numbers": [1]}], input_tokens=5)
+
+    response = batch(owner, project, [fails, good])
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == "private, no-store"
+    failed, completed = response.json()["items"]
+    assert [failed["paper_id"], completed["paper_id"]] == [fails, good]
+    assert failed["status"] == "failed"
+    assert (failed["error"]["status"], failed["error"]["code"]) == (502, "model_unavailable")
+    assert failed["paper_title"] == "Fails"
+    assert completed["status"] == "completed" and completed["cached"] is False
+    assert completed["paper_title"] == "Good"
+    assert completed["motivation"]["author_statements"][0]["text"] == "Good motivation."
+    assert completed["motivation"]["usage"]["input_tokens"] == 5
+    assert len(model_api.calls) == len(calls_in_db()) == 2
+
+    # The successful paper is cached; the failed one was not, so a retry can still run.
+    cached = batch(owner, project, [good]).json()["items"][0]
+    assert cached["status"] == "completed" and cached["cached"] is True
+    assert cached["motivation"] == completed["motivation"]
+    reply(model_api, [STATED])
+    retried = batch(owner, project, [fails]).json()["items"][0]
+    assert retried["status"] == "completed" and retried["cached"] is False
+    assert len(model_api.calls) == len(calls_in_db()) == 3
+
+
+def test_batch_motivation_checks_the_full_selection_before_spending(owner, model_api):
+    project = owner.new_project()["id"]
+    paper, _ = parsed_paper(owner, project, "alpha")
+    other = owner.new_project("Other")["id"]
+    foreign, _ = parsed_paper(owner, other, "foreign")
+    viewer, outsider = add_member(owner, "viewer"), sign_up()
+
+    assert batch(viewer, project, [paper]).status_code == 403
+    assert batch(outsider, project, [paper]).status_code == 404
+    assert batch(owner, project, [paper, foreign]).status_code == 404
+    assert batch(owner, project, [paper, str(uuid.uuid4())]).status_code == 404
+    for ids in ([], [paper, paper], [paper, paper.upper()], [str(uuid.uuid4()) for _ in range(5)]):
+        assert batch(owner, project, ids).status_code == 422
+    assert batch(owner, project, [paper], refresh="true").status_code == 422
+    assert model_api.calls == [] and calls_in_db() == []
+
+
+def test_batch_mixes_cache_hits_and_misses_charging_only_the_miss(owner, model_api):
+    project = owner.new_project()["id"]
+    cached_paper, _ = parsed_paper(owner, project, "already analysed")
+    fresh_paper, _ = parsed_paper(owner, project, "not yet analysed")
+    reply(model_api, [{"text": "Cached motivation.", "block_numbers": [1]}], input_tokens=3)
+    assert analyse(owner, project, cached_paper).status_code == 200
+
+    reply(model_api, [{"text": "Fresh motivation.", "block_numbers": [1]}], input_tokens=4)
+    response = batch(owner, project, [cached_paper, fresh_paper])
+    assert response.status_code == 200, response.text
+    hit, miss = response.json()["items"]
+    assert hit["status"] == "completed" and hit["cached"] is True
+    assert hit["motivation"]["author_statements"][0]["text"] == "Cached motivation."
+    assert hit["motivation"]["usage"]["input_tokens"] == 3
+    assert miss["status"] == "completed" and miss["cached"] is False
+    assert miss["motivation"]["author_statements"][0]["text"] == "Fresh motivation."
+    assert miss["motivation"]["usage"]["input_tokens"] == 4
+    assert len(model_api.calls) == len(calls_in_db()) == 2
+
+
+def _hold_motivation_response(model_api):
+    entered, finish = Event(), Event()
+
+    def respond(_):
+        entered.set()
+        assert finish.wait(15)
+        return message_reply(
+            text=json.dumps({"author_statements": [STATED], "interpretations": []})
+        )
+
+    model_api.responder = respond
+    return entered, finish
+
+
+def test_only_one_concurrent_motivation_generation_is_billed(owner, model_api, settings):
+    settings.set(model_timeout_seconds=20)
+    project = owner.new_project()["id"]
+    paper, _ = parsed_paper(owner, project, "shared source")
+    member = add_member(owner, "member")
+    entered, finish = _hold_motivation_response(model_api)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(analyse, owner, project, paper)
+        try:
+            assert entered.wait(8)
+            duplicate = analyse(member, project, paper)
+            assert duplicate.status_code == 409, duplicate.text
+            assert duplicate.json()["error"]["code"] == "summary_in_progress"
+        finally:
+            finish.set()
+        first = running.result(timeout=10)
+    assert first.status_code == 200, first.text
+    assert first.headers["X-Motivation-Cache"] == "miss"
+    assert analyse(member, project, paper).headers["X-Motivation-Cache"] == "hit"
+    assert len(model_api.calls) == len(calls_in_db()) == 1

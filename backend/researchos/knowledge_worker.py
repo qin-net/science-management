@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import timedelta
 from itertools import batched
-from typing import TextIO
+from typing import TextIO, cast
 
 from sqlalchemy import func, insert, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -110,7 +110,7 @@ def index_one(db: Session, model_dir: str) -> bool:
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as spool:
             status = "ready"
             try:
-                _build(db, parse_job_id, model_dir, spool)
+                _build(db, parse_job_id, model_dir, cast("TextIO", spool))
             except IndexTooLarge:
                 status = "too_large"
             except (ImportError, OSError, RuntimeError, ValueError) as error:
@@ -132,7 +132,7 @@ def index_one(db: Session, model_dir: str) -> bool:
                 delay = 30 * 2 ** min(state.attempts, 7)
                 state.next_attempt_at = utcnow() + timedelta(seconds=delay)
             elif status == "ready":
-                _publish(db, parse_job_id, spool)
+                _publish(db, parse_job_id, cast("TextIO", spool))
         return True
 
 

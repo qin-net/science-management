@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from researchos.db import get_engine
 from tests.conftest import Account, sign_up
-from tests.fake_upstream import Reply, default_crossref, default_openalex
+from tests.fake_upstream import ARXIV_ERROR, Reply, default_crossref, default_openalex
 from tests.pdf_samples import text_pdf
 
 
@@ -143,11 +143,20 @@ def test_i3_unknown_and_malformed_ids(owner, project, upstream):
     assert upstream.count("arxiv") == 1  # only the well-formed unknown ID reached the source
 
 
-def test_i3_arxiv_error_entry_is_unavailable_not_not_found(owner, project, upstream):
+def test_i3_malformed_arxiv_xml_is_unavailable_not_not_found(owner, project, upstream):
     upstream.set("arxiv", Reply(body="<feed"))
     response = do_import(owner, project["id"], arxiv_id="1706.03762")
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "sources_unavailable"
+
+
+def test_i3_arxiv_error_entry_for_a_missing_id_is_not_found(owner, project, upstream):
+    # arXiv answers HTTP 200 with an error entry for an ID it cannot resolve (spec 002 2.5).
+    upstream.set("arxiv", Reply(body=ARXIV_ERROR, headers={"Content-Type": "application/xml"}))
+    response = do_import(owner, project["id"], arxiv_id="2001.00001")
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["code"] == "arxiv_not_found"
+    assert owner.client.get(f"/api/v1/projects/{project['id']}/papers").json()["total"] == 0
 
 
 @pytest.mark.parametrize(

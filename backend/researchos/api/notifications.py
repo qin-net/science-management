@@ -7,9 +7,10 @@ leaking its title or body.
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.orm import Session
 
 from researchos import notifications
@@ -40,7 +41,7 @@ def _output(db: Session, row: NotificationOutbox) -> NotificationOut:
     )
     return NotificationOut(
         id=row.id,
-        channel=row.channel,
+        channel=cast('Literal["inapp", "email"]', row.channel),
         event_type=row.event_type,
         event_id=row.event_id,
         object_type=row.object_type,
@@ -50,7 +51,7 @@ def _output(db: Session, row: NotificationOutbox) -> NotificationOut:
         project_id=row.project_id,
         title=row.title if available else "内容不可用",
         body=row.body if available else "",
-        status=row.status,
+        status=cast('Literal["pending", "sent", "failed", "suppressed", "read"]', row.status),
         created_at=row.created_at.astimezone(UTC),
         sent_at=_utc(row.sent_at),
         retry_at=_utc(row.retry_at),
@@ -179,7 +180,9 @@ def mark_all_read(
         .values(status="read", read_at=now)
     )
     db.commit()
-    return NotificationReadAllOut(updated=int(result.rowcount or 0))
+    return NotificationReadAllOut(
+        updated=int(cast(CursorResult[Any], result).rowcount or 0)
+    )
 
 
 @router.post("/{notification_id}/read", response_model=NotificationOut)

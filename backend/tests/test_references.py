@@ -13,14 +13,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from sqlalchemy import delete
 
 from researchos import grobid
 from researchos import reference_analysis as ra
 from researchos.api import references as references_api
+from researchos.db import get_engine
+from researchos.models import PaperBlock
 from researchos.worker import Worker
 from tests.conftest import Account, add_member
 from tests.pdf_samples import text_pdf
-
 
 # --- pure analysis ----------------------------------------------------------------------------
 
@@ -115,10 +117,14 @@ def test_author_year_matching_high_medium_and_ambiguous():
     ]
     result = ra.analyse(blocks)
     by_marker = {citation.raw_marker: citation for citation in result.citations}
-    assert by_marker["(Smith, 2020)"].confidence == "high"
+    # Several entries share 2020, so a single surname hit is a low-confidence, ambiguous match.
+    assert by_marker["(Smith, 2020)"].confidence == "low"
     assert by_marker["(Smith, 2020)"].reference_indices == [1]
-    assert by_marker["(Doe, 2020)"].confidence == "high"
+    assert by_marker["(Smith, 2020)"].ambiguous is True
+    assert by_marker["(Doe, 2020)"].confidence == "low"
     assert by_marker["(Doe, 2020)"].reference_indices == [2]
+    assert by_marker["(Doe, 2020)"].ambiguous is True
+    assert any("多个同年" in warning for warning in result.warnings)
     # The year is unique but the parsed author list has no matching surname.
     assert by_marker["Someone (2018)"].confidence == "medium"
     assert by_marker["Someone (2018)"].reference_indices == [3]
@@ -196,6 +202,80 @@ def test_analysis_is_deterministic():
     assert _snapshot(ra.analyse(reference_blocks())) == _snapshot(ra.analyse(reference_blocks()))
 
 
+def test_reference_list_without_heading_is_inferred_from_a_second_half_run():
+    blocks = [
+        B(None, 0, 1, "text_line", "1. Introduction"),
+        B(None, 1, 1, "text_line", "Ordinary body text."),
+        B(None, 2, 1, "text_line", "2. A numbered section heading"),
+        B(None, 3, 2, "text_line", "More body text."),
+        B(None, 4, 2, "text_line", "[4] Doe, A. Data pipelines. Tests Conference, 2019."),
+        B(None, 5, 2, "text_line", "[5] Roe, B. Evaluation. Tests Press, 2021."),
+    ]
+    result = ra.analyse(blocks)
+    assert [entry.number for entry in result.references] == [4, 5]
+    assert result.reference_heading_found is False
+    assert any("未找到参考文献标题" in warning for warning in result.warnings)
+
+
+def test_docling_reference_blocks_are_one_entry_each():
+    first = "[1] Smith, J. Scaling laws. Tests Journal, 2020.\n[2] Doe, A. Data pipelines."
+    blocks = [
+        B(None, 0, 1, "reference", first),
+        B(None, 1, 1, "reference", "[3] Roe, B. Evaluation. Tests Press, 2021."),
+    ]
+    result = ra.analyse(blocks)
+    assert len(result.references) == 2
+    assert [entry.number for entry in result.references] == [1, 3]
+    assert result.references[0].raw_text == first
+
+
+def test_numeric_range_cap_counts_inclusive_numbers():
+    result = ra.analyse([B(None, 0, 1, "text_line", "Fifty [1-50], too many [1-51].")])
+    by_marker = {citation.raw_marker: citation for citation in result.citations}
+    assert by_marker["[1-50]"].numbers == list(range(1, 51))
+    assert "[1-51]" not in by_marker
+
+
+def test_citation_marker_cap_truncates_only_beyond_1000():
+    exact = " ".join("[1]" for _ in range(ra.MAX_CITATION_MARKERS))
+    at_cap = ra.analyse([B(None, 0, 1, "text_line", exact)])
+    assert len(at_cap.citations) == ra.MAX_CITATION_MARKERS
+    assert at_cap.truncated is False
+
+    over = " ".join("[1]" for _ in range(ra.MAX_CITATION_MARKERS + 1))
+    capped = ra.analyse([B(None, 0, 1, "text_line", over)])
+    assert len(capped.citations) == ra.MAX_CITATION_MARKERS
+    assert capped.truncated is True
+    assert any("正文引文标记过多" in warning for warning in capped.warnings)
+
+
+def _numbered_reference_list(count: int) -> list[ra.Block]:
+    blocks = [B(None, 0, 1, "section_header", "References")]
+    for number in range(1, count + 1):
+        blocks.append(
+            B(
+                None,
+                number,
+                1,
+                "text_line",
+                f"[{number}] Author, A. Title {number}. Venue, 2020.",
+            )
+        )
+    return blocks
+
+
+def test_exactly_300_reference_entries_is_not_truncation_but_301_is():
+    at_cap = ra.analyse(_numbered_reference_list(300))
+    assert len(at_cap.references) == ra.MAX_REFERENCE_ENTRIES
+    assert at_cap.truncated is False
+    assert not any("参考文献条目过多" in warning for warning in at_cap.warnings)
+
+    over = ra.analyse(_numbered_reference_list(301))
+    assert len(over.references) == ra.MAX_REFERENCE_ENTRIES
+    assert over.truncated is True
+    assert any("参考文献条目过多" in warning for warning in over.warnings)
+
+
 # --- GROBID normalisation and fallback --------------------------------------------------------
 
 TEI_REFERENCES = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -234,6 +314,35 @@ def test_grobid_tei_is_normalised_without_inventing_fields():
 def test_grobid_malformed_xml_is_an_error_not_a_partial_result():
     with pytest.raises(grobid.GrobidError):
         grobid.parse_tei(b"<TEI><broken>")
+
+
+def test_grobid_dtd_and_entities_are_an_error_not_a_partial_result():
+    payload = b'<!DOCTYPE TEI [<!ENTITY boom "x">]><TEI>&boom;</TEI>'
+    with pytest.raises(grobid.GrobidError):
+        grobid.parse_tei(payload)
+
+
+def test_grobid_overflow_beyond_300_is_flagged_after_normalisation():
+    items = "".join(
+        f"<bibl><title>Title {index}</title><note>[{index + 1}]</note></bibl>"
+        for index in range(grobid.MAX_GROBID_REFERENCES + 1)
+    )
+    payload = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><back><div><listBibl>'
+        + items
+        + "</listBibl></div></back></text></TEI>"
+    ).encode()
+    entries = grobid.parse_tei(payload)
+    assert len(entries) == grobid.MAX_GROBID_REFERENCES + 1
+
+    result = ra.analyse(
+        [B(None, 0, 1, "text_line", "Body text.")],
+        [entry.to_entry() for entry in entries],
+    )
+    assert len(result.references) == ra.MAX_REFERENCE_ENTRIES
+    assert result.truncated is True
+    assert any("参考文献条目过多" in warning for warning in result.warnings)
 
 
 # --- API helpers -----------------------------------------------------------------------------
@@ -382,6 +491,25 @@ def test_no_references_found_is_an_explicit_state(owner: Account):
     assert data["citations"] == []
     assert data["empty_reason"] == "no_references"
     assert data["counts"]["references"] == 0
+
+
+def test_no_text_response_still_labels_mode_and_grobid_headers(
+    owner: Account, tmp_path: Path, settings
+):
+    project = owner.new_project()["id"]
+    paper, version = parse_with_docling(owner, project, api_blocks(), tmp_path, settings)
+    with get_engine().begin() as db:
+        db.execute(
+            delete(PaperBlock).where(PaperBlock.paper_version_id == uuid.UUID(version))
+        )
+
+    response = references(owner, project, paper["id"], version)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["empty_reason"] == "no_text"
+    assert response.headers["X-References-Mode"] == "parsed_blocks"
+    assert response.headers["X-References-Grobid"] in {"not_configured", "empty"}
+    assert response.headers["Cache-Control"] == "private, no-store"
 
 
 def test_oversized_parsed_document_is_bounded(

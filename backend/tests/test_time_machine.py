@@ -49,9 +49,7 @@ def seed(
 
 
 def project_events(account: Account, project_id: str) -> list[dict]:
-    response = account.client.get(
-        f"/api/v1/projects/{project_id}/events", params={"limit": 200}
-    )
+    response = account.client.get(f"/api/v1/projects/{project_id}/events", params={"limit": 200})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -83,11 +81,17 @@ def test_range_includes_both_boundaries_and_serializes_utc(owner: Account):
         for at in (since, since + timedelta(minutes=1), until)
     }
     seed(
-        owner.workspace_id, project, owner.user["id"], "task.created",
+        owner.workspace_id,
+        project,
+        owner.user["id"],
+        "task.created",
         created_at=since - timedelta(seconds=1),
     )
     seed(
-        owner.workspace_id, project, owner.user["id"], "task.created",
+        owner.workspace_id,
+        project,
+        owner.user["id"],
+        "task.created",
         created_at=until + timedelta(seconds=1),
     )
 
@@ -106,15 +110,41 @@ def test_range_includes_both_boundaries_and_serializes_utc(owner: Account):
         assert "nan" not in item["created_at"].lower()
 
 
+def test_emitted_event_types_get_chinese_labels(owner: Account):
+    project = owner.new_project()["id"]
+    since = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+    until = since + timedelta(hours=1)
+    expected = {
+        "submission.create": "登记投稿",
+        "submission.update": "修改投稿",
+        "submission.delete": "删除投稿",
+        "meeting.cancelled": "取消组会",
+    }
+    for offset, event_type in enumerate(expected):
+        seed(
+            owner.workspace_id,
+            project,
+            owner.user["id"],
+            event_type,
+            object_type=event_type.split(".", 1)[0],
+            created_at=since + timedelta(minutes=offset),
+        )
+
+    data = tm(owner, since, until).json()
+    labels = {item["event_type"]: item["label"] for item in data["items"]}
+    assert labels == expected
+
+
 def test_empty_range_returns_no_items(owner: Account):
     project = owner.new_project()["id"]
     seed(
-        owner.workspace_id, project, owner.user["id"], "task.created",
+        owner.workspace_id,
+        project,
+        owner.user["id"],
+        "task.created",
         created_at=datetime(2025, 1, 1, tzinfo=UTC),
     )
-    data = tm(
-        owner, datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
-    ).json()
+    data = tm(owner, datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)).json()
     assert data["items"] == []
     assert data["has_more"] is False and data["next_cursor"] is None
 
@@ -128,20 +158,36 @@ def test_kind_prefix_project_and_actor_filters(owner: Account):
     viewer = add_member(owner, "viewer")
     at = datetime(2026, 5, 1, 9, 0, tzinfo=UTC)
     paper = seed(
-        owner.workspace_id, project, owner.user["id"], "paper.imported",
-        object_type="paper", created_at=at,
+        owner.workspace_id,
+        project,
+        owner.user["id"],
+        "paper.imported",
+        object_type="paper",
+        created_at=at,
     )
     note = seed(
-        owner.workspace_id, project, viewer.user["id"], "note.created",
-        object_type="note", created_at=at + timedelta(minutes=1),
+        owner.workspace_id,
+        project,
+        viewer.user["id"],
+        "note.created",
+        object_type="note",
+        created_at=at + timedelta(minutes=1),
     )
     task = seed(
-        owner.workspace_id, project, viewer.user["id"], "task.created",
-        object_type="task", created_at=at + timedelta(minutes=2),
+        owner.workspace_id,
+        project,
+        viewer.user["id"],
+        "task.created",
+        object_type="task",
+        created_at=at + timedelta(minutes=2),
     )
     elsewhere = seed(
-        owner.workspace_id, other_project, owner.user["id"], "task.created",
-        object_type="task", created_at=at + timedelta(minutes=3),
+        owner.workspace_id,
+        other_project,
+        owner.user["id"],
+        "task.created",
+        object_type="task",
+        created_at=at + timedelta(minutes=3),
     )
     since, until = at - timedelta(hours=1), at + timedelta(hours=1)
 
@@ -173,8 +219,11 @@ def test_cursor_pagination_is_stable_with_equal_timestamps(owner: Account):
     cursor = None
     for _ in range(10):
         response = tm(
-            owner, at - timedelta(hours=1), at + timedelta(hours=1),
-            limit=2, cursor=cursor,
+            owner,
+            at - timedelta(hours=1),
+            at + timedelta(hours=1),
+            limit=2,
+            cursor=cursor,
         )
         assert response.status_code == 200, response.text
         data = response.json()
@@ -194,9 +243,7 @@ def test_invalid_cursor_is_rejected(owner: Account):
     project = owner.new_project()["id"]
     now = datetime.now(UTC)
     seed(owner.workspace_id, project, owner.user["id"], "task.created", created_at=now)
-    response = tm(
-        owner, now - timedelta(hours=1), now + timedelta(hours=1), cursor="not-a-cursor"
-    )
+    response = tm(owner, now - timedelta(hours=1), now + timedelta(hours=1), cursor="not-a-cursor")
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_cursor"
 
@@ -209,12 +256,13 @@ def test_cross_workspace_isolation_and_foreign_project_are_hidden(
 ):
     project = owner.new_project()["id"]
     now = datetime.now(UTC)
-    secret = seed(
-        owner.workspace_id, project, owner.user["id"], "task.created", created_at=now
-    )
+    secret = seed(owner.workspace_id, project, owner.user["id"], "task.created", created_at=now)
     foreign_project = outsider.new_project("Foreign")["id"]
     seed(
-        outsider.workspace_id, foreign_project, outsider.user["id"], "task.created",
+        outsider.workspace_id,
+        foreign_project,
+        outsider.user["id"],
+        "task.created",
         created_at=now,
     )
 
@@ -223,7 +271,9 @@ def test_cross_workspace_isolation_and_foreign_project_are_hidden(
     assert secret not in {uuid.UUID(item["id"]) for item in own.json()["items"]}
 
     foreign = tm(
-        owner, now - timedelta(hours=1), now + timedelta(hours=1),
+        owner,
+        now - timedelta(hours=1),
+        now + timedelta(hours=1),
         project_id=foreign_project,
     )
     assert foreign.status_code == 404
@@ -249,13 +299,16 @@ def test_archived_project_stays_in_history_but_is_read_only(owner: Account):
     assert item["project_archived"] is True
     assert item["object_route"].startswith(f"/projects/{project}")
     # The time machine has no write path at all.
-    assert owner.client.post(
-        f"/api/v1/workspaces/{owner.workspace_id}/time-machine",
-        params={
-            "since": (now - timedelta(hours=1)).isoformat(),
-            "until": (now + timedelta(hours=1)).isoformat(),
-        },
-    ).status_code == 405
+    assert (
+        owner.client.post(
+            f"/api/v1/workspaces/{owner.workspace_id}/time-machine",
+            params={
+                "since": (now - timedelta(hours=1)).isoformat(),
+                "until": (now + timedelta(hours=1)).isoformat(),
+            },
+        ).status_code
+        == 405
+    )
 
 
 # --- Invalid input ---------------------------------------------------------------------------
@@ -264,12 +317,15 @@ def test_archived_project_stays_in_history_but_is_read_only(owner: Account):
 def test_invalid_ranges_and_params_are_422(owner: Account):
     now = datetime.now(UTC)
     cases = [
-        ({"since": now.isoformat(), "until": (now - timedelta(seconds=1)).isoformat()},
-         "invalid_time_range"),
-        ({"since": now.isoformat(), "until": (now + timedelta(days=367)).isoformat()},
-         "time_range_too_large"),
-        ({"since": "2026-01-01T00:00:00", "until": now.isoformat()},
-         "invalid_time_range"),
+        (
+            {"since": now.isoformat(), "until": (now - timedelta(seconds=1)).isoformat()},
+            "invalid_time_range",
+        ),
+        (
+            {"since": now.isoformat(), "until": (now + timedelta(days=367)).isoformat()},
+            "time_range_too_large",
+        ),
+        ({"since": "2026-01-01T00:00:00", "until": now.isoformat()}, "invalid_time_range"),
     ]
     for query, code in cases:
         response = owner.client.get(
@@ -310,14 +366,18 @@ def test_snapshot_reports_paper_version_and_milestone_at_the_event(owner: Accoun
     imported = next(e for e in events if e["event_type"] == "paper.imported")
     now = datetime.now(UTC)
     listed = tm(
-        owner, now - timedelta(hours=1), now + timedelta(hours=1),
-        kind="paper", project_id=project,
+        owner,
+        now - timedelta(hours=1),
+        now + timedelta(hours=1),
+        kind="paper",
+        project_id=project,
     ).json()["items"]
     imported_row = next(item for item in listed if item["id"] == imported["id"])
     assert imported_row["object_route"] == f"/projects/{project}/papers/{paper['id']}"
     published = next(
-        e for e in events if e["event_type"] == "milestone.created"
-        and e["object_id"] == milestone_id
+        e
+        for e in events
+        if e["event_type"] == "milestone.created" and e["object_id"] == milestone_id
     )
 
     paper_snapshot = snapshot(owner, event_id=imported["id"])
@@ -341,9 +401,7 @@ def test_snapshot_reports_paper_version_and_milestone_at_the_event(owner: Accoun
 
 def test_snapshot_reports_task_state_and_keeps_older_events_immutable(owner: Account):
     project = owner.new_project()["id"]
-    task = owner.client.post(
-        f"/api/v1/projects/{project}/tasks", json={"title": "No history"}
-    )
+    task = owner.client.post(f"/api/v1/projects/{project}/tasks", json={"title": "No history"})
     assert task.status_code == 201, task.text
     created_task = task.json()
     updated = owner.client.patch(
@@ -365,17 +423,11 @@ def test_snapshot_reports_task_state_and_keeps_older_events_immutable(owner: Acc
     newer = snapshot(owner, event_id=changed["id"]).json()["items"][0]
     assert newer["version"] == 2 and newer["details"]["status"] == "doing"
     # The created event still returns the old state, not today's row.
-    assert snapshot(owner, event_id=created["id"]).json()["items"][0]["details"][
-        "status"
-    ] == "todo"
+    assert snapshot(owner, event_id=created["id"]).json()["items"][0]["details"]["status"] == "todo"
 
-    before = snapshot(
-        owner, event_id=created["id"], at=datetime.now(UTC).isoformat()
-    )
+    before = snapshot(owner, event_id=created["id"], at=datetime.now(UTC).isoformat())
     assert before.status_code == 422
-    unknown = snapshot(
-        owner, event_id=str(uuid.uuid4())
-    )
+    unknown = snapshot(owner, event_id=str(uuid.uuid4()))
     assert unknown.status_code == 404
 
 
@@ -427,3 +479,46 @@ def test_snapshot_object_mode_checks_workspace_and_time(owner: Account, outsider
     )
     assert unsupported.status_code == 422
     assert unsupported.json()["error"]["code"] == "unsupported_snapshot_object"
+
+
+def test_snapshot_keeps_meeting_state_after_update_and_delete(owner: Account):
+    project = owner.new_project()["id"]
+    created = owner.client.post(
+        f"/api/v1/projects/{project}/meetings",
+        json={"title": "Original title", "starts_at": "2030-01-01T09:00:00Z", "location": "Room A"},
+    )
+    assert created.status_code == 201, created.text
+    meeting = created.json()
+    updated = owner.client.patch(
+        f"/api/v1/projects/{project}/meetings/{meeting['id']}",
+        json={"expected_version": 1, "title": "Renamed title", "location": "Room B"},
+    )
+    assert updated.status_code == 200, updated.text
+    events = project_events(owner, project)
+    event_id = {
+        event["event_type"]: event["id"]
+        for event in events
+        if event["event_type"] in {"meeting.created", "meeting.updated"}
+    }
+    original = snapshot(owner, event_id=event_id["meeting.created"]).json()["items"][0]
+    assert original["label"] == "组会当时版本" and original["version"] == 1
+    assert original["details"]["title"] == "Original title"
+    assert original["details"]["location"] == "Room A"
+
+    renamed = snapshot(owner, event_id=event_id["meeting.updated"]).json()["items"][0]
+    assert renamed["version"] == 2 and renamed["details"]["title"] == "Renamed title"
+
+    assert (
+        owner.client.delete(f"/api/v1/projects/{project}/meetings/{meeting['id']}").status_code
+        == 204
+    )
+    deleted_event = next(
+        event
+        for event in project_events(owner, project)
+        if event["event_type"] == "meeting.deleted"
+    )
+    deleted = snapshot(owner, event_id=deleted_event["id"]).json()["items"][0]
+    assert deleted["details"]["title"] == "Renamed title"
+    # Deleting the row does not rewrite the earlier snapshots.
+    again = snapshot(owner, event_id=event_id["meeting.created"]).json()["items"][0]
+    assert again["details"]["title"] == "Original title" and again["version"] == 1

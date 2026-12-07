@@ -30,13 +30,18 @@ TEST_TEMPORAL_HOST = os.environ.get("TEST_TEMPORAL_HOST", "")
 
 
 def _activity_worker(client, task_queue: str):
+    from concurrent.futures import ThreadPoolExecutor
+
     from temporalio.worker import Worker
 
+    # The activities are synchronous and blocking; the SDK requires an executor for them,
+    # and production uses the same bounded pool (specs/temporal-workflows.md 3.3).
     return Worker(
         client,
         task_queue=task_queue,
         workflows=[NotificationWorkflow],
         activities=[scan_notifications, deliver_notifications],
+        activity_executor=ThreadPoolExecutor(max_workers=4),
     )
 
 
@@ -180,3 +185,21 @@ def test_workflow_against_local_temporal_server(owner):
             )
         )
         assert row is not None
+
+
+def test_activities_are_synchronous_for_the_bounded_executor():
+    # specs/temporal-workflows.md 3.3: blocking activities run on the worker's fixed pool.
+    import inspect
+
+    assert not inspect.iscoroutinefunction(scan_notifications)
+    assert not inspect.iscoroutinefunction(deliver_notifications)
+
+
+def test_client_cli_defaults_to_the_durable_instance():
+    # specs/temporal-workflows.md: the no-argument command is the durable single instance.
+    from researchos.temporal_client import build_parser
+
+    parser = build_parser()
+    assert parser.parse_args([]).max_cycles is None
+    assert parser.parse_args(["--once"]).max_cycles is None
+    assert parser.parse_args(["--max-cycles", "3"]).max_cycles == 3

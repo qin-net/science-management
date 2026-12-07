@@ -334,7 +334,11 @@ export async function api<T>(
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, init);
-  } catch {
+  } catch (error) {
+    // A caller cancelling a stale request is not a backend failure.
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
     throw new ApiFailure(0, "backend_unreachable", "network error");
   }
   if (!response.ok) {

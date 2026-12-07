@@ -20,6 +20,10 @@ const STATUS_LABELS: Record<DecisionStatus, string> = {
 
 const STATUSES = Object.keys(STATUS_LABELS) as DecisionStatus[];
 
+// The list endpoint accepts offset/limit; the server also caps limit at 500.
+const PAGE_SIZE = 50;
+const MAX_LIMIT = 500;
+
 type Fields = {
   title: string;
   decision: string;
@@ -391,9 +395,12 @@ function DecisionItem({
 /** Decisions, their review dates and reminders (specs BRAIN-10). Reminders come from a query;
  * nothing is sent as a notification. */
 export function Decisions({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
+  // Load more grows the limit from the first page; the server keeps the sort order, so the
+  // previously visible rows stay first and mutations reload the same window.
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const decisions = useResource(
-    () => api<DecisionsPage>(`/projects/${projectId}/decisions`),
-    `${projectId}:${canWrite}`,
+    () => api<DecisionsPage>(`/projects/${projectId}/decisions?offset=0&limit=${limit}`),
+    `${projectId}:${canWrite}:${limit}`,
   );
   const reminders = useResource(
     () => api<RemindersPage>(`/projects/${projectId}/decisions/reminders?horizon_days=30`),
@@ -471,6 +478,27 @@ export function Decisions({ projectId, canWrite }: { projectId: string; canWrite
             />
           ))}
         </ul>
+      )}
+      {decisions.data && items.length < decisions.data.total && (
+        <div className="row" data-testid="decisions-pagination">
+          <span className="muted small" data-testid="decisions-count">
+            已显示 {items.length} / {decisions.data.total} 条
+          </span>
+          {limit < MAX_LIMIT ? (
+            <button
+              type="button"
+              data-testid="decisions-load-more"
+              disabled={decisions.loading}
+              onClick={() => setLimit((value) => Math.min(MAX_LIMIT, value + PAGE_SIZE))}
+            >
+              加载更多
+            </button>
+          ) : (
+            <span className="muted small" data-testid="decisions-truncated">
+              单次最多显示 {MAX_LIMIT} 条，其余决策未显示。
+            </span>
+          )}
+        </div>
       )}
     </section>
   );

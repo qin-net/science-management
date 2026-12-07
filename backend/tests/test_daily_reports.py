@@ -133,6 +133,26 @@ def test_d3_source_events_carry_database_titles_and_utc_times(owner: Account, mo
     assert created == AT and created.utcoffset() == timedelta(0)
 
 
+def test_d3b_imported_and_cancelled_meetings_have_chinese_labels(owner: Account, model_api):
+    project = owner.new_project("Meetings")["id"]
+    imported = event(
+        owner, project, event_type="meeting.imported", object_type="meeting"
+    )
+    cancelled = event(
+        owner,
+        project,
+        at=AT + timedelta(minutes=1),
+        event_type="meeting.cancelled",
+        object_type="meeting",
+    )
+    generated(model_api)
+
+    data = fetch(owner).json()
+    labels = {source["event_type"]: source["label"] for source in data["sources"]}
+    assert labels == {"meeting.imported": "导入组会", "meeting.cancelled": "取消组会"}
+    assert [source["id"] for source in data["sources"]] == [imported, cancelled]
+
+
 def test_d4_the_prompt_holds_only_server_events_and_the_date(owner: Account, model_api):
     project = owner.new_project("Alpha")["id"]
     first = event(owner, project, event_type="paper.imported", object_type="paper")
@@ -143,7 +163,7 @@ def test_d4_the_prompt_holds_only_server_events_and_the_date(owner: Account, mod
     data = fetch(owner, events=injected)
     assert data.status_code == 200
     sent = prompt(model_api)
-    assert daily_reports.SYSTEM_PROMPT == model_api.calls[0].body["system"]
+    assert model_api.calls[0].body["system"].startswith(daily_reports.SYSTEM_PROMPT)
     assert "中文" in daily_reports.SYSTEM_PROMPT
     assert "Do not invent" in daily_reports.SYSTEM_PROMPT
     assert "<workspace name=" in sent and "Alpha" in sent
@@ -189,6 +209,44 @@ def test_d5_invalid_source_ids_are_dropped_and_items_without_sources_disappear(
     assert report["dropped_items"] == 2
     assert "编造的活动" not in response.text and "也没有来源" not in response.text
     assert [source["id"] for source in data["sources"]] == [first, second]
+
+
+def test_d5b_all_valid_sources_are_kept_and_an_empty_heading_stays_empty(
+    owner: Account, model_api
+):
+    project = owner.new_project("Alpha")["id"]
+    sources = [
+        event(owner, project, at=AT + timedelta(minutes=index)) for index in range(9)
+    ]
+    model_api.queue_reply(
+        message_reply(
+            text=json.dumps(
+                {
+                    "summary": "摘要",
+                    "sections": [
+                        {
+                            "heading": "   ",
+                            "items": [
+                                {
+                                    "text": "推进了多项任务。",
+                                    "source_ids": [*sources, sources[0], "not-a-uuid"],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            )
+        )
+    )
+
+    report = fetch(owner).json()["report"]
+    # The previous per-item cap silently dropped the ninth valid source; all are kept now.
+    assert report["sections"][0]["items"][0]["source_ids"] == sources
+    # The duplicate is de-duplicated, not dropped; only the invalid id is counted.
+    assert report["dropped_sources"] == 1
+    assert report["dropped_items"] == 0
+    # An empty heading is preserved as an empty string instead of being invented.
+    assert report["sections"][0]["heading"] == ""
 
 
 def test_d6_an_empty_period_returns_no_events_and_never_calls_the_model(

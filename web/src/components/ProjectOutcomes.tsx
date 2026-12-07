@@ -510,6 +510,11 @@ export function ProjectOutcomes({ projectId, canWrite }: {
       {page.data && items.length === 0 && (
         <div className="empty" data-testid="outcomes-empty">还没有论文成果。</div>
       )}
+      {page.data?.truncated && (
+        <p className="muted small" data-testid="outcomes-truncated">
+          仅显示最近 {items.length} 条，共 {page.data.total} 条；更早的成果暂未列出。
+        </p>
+      )}
       {page.data && items.length > 0 && (
         <ul className="list">
           {items.map((item) => (

@@ -8,7 +8,7 @@ recorded trial ledger. Optuna is an optional engine behind ``researchos.lab_auto
 import math
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import (
@@ -525,8 +525,8 @@ def _budget_state(
 def _alert_out(row: LabBudgetAlert) -> AlertOut:
     return AlertOut(
         id=row.id,
-        resource=row.resource,
-        severity=row.severity,
+        resource=cast("Literal['trials', 'seconds', 'tokens', 'gpu_seconds']", row.resource),
+        severity=cast("Literal['warning', 'critical']", row.severity),
         measured=row.measured,
         limit_value=row.limit_value,
         ratio=row.ratio,
@@ -553,8 +553,8 @@ def _trial_out(row: LabSearchTrial) -> TrialOut:
         params=row.params,
         readings=row.readings,
         run_id=row.run_id,
-        source=row.source,
-        status=row.status,
+        source=cast("Literal['injected', 'experiment_run']", row.source),
+        status=cast("Literal['completed', 'failed']", row.status),
         failure_reason=row.failure_reason,
         duration_seconds=row.duration_seconds,
         tokens=row.tokens,
@@ -573,8 +573,8 @@ def _study_out(db: Session, study: LabSearchStudy) -> StudyOut:
     return StudyOut(
         id=study.id,
         name=study.name,
-        engine=study.engine,
-        status=study.status,
+        engine=cast("Literal['optuna', 'fallback']", study.engine),
+        status=cast("Literal['ready', 'completed']", study.status),
         seed=study.seed,
         created_at=study.created_at.astimezone(UTC),
         created_by=study.created_by,
@@ -663,7 +663,8 @@ def _prepare_evaluation(
             raise ApiError(422, "lab_trial_reading_invalid", "readings must be finite")
         supplied[name] = value
     if evaluation.run_id is not None:
-        metrics = run.record.get("metrics") or []  # type: ignore[name-defined]
+        assert run is not None
+        metrics = run.record.get("metrics") or []
         for objective in objectives:
             matches = [
                 metric
@@ -734,8 +735,8 @@ def list_studies(
             StudySummary(
                 id=study.id,
                 name=study.name,
-                engine=study.engine,
-                status=study.status,
+                engine=cast("Literal['optuna', 'fallback']", study.engine),
+                status=cast("Literal['ready', 'completed']", study.status),
                 created_at=study.created_at.astimezone(UTC),
                 trial_count=len(trials),
                 best_trial_number=engine.best_number(objectives, trials),

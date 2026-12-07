@@ -8,15 +8,15 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import text
 
 from researchos.api.meeting_intelligence import PRIVATE
+from researchos.db import get_engine
 from researchos.meeting_intelligence import (
-    DISCLAIMER,
     DIAGNOSIS_PROMPT_VERSION,
     DIMENSION_LABELS,
+    DISCLAIMER,
     EXTRACTION_PROMPT_VERSION,
     RUBRIC_VERSION,
     TRANSCRIPT_MAX_CHARS,
 )
-from researchos.db import get_engine
 from tests.conftest import Account, add_member, sign_up
 from tests.fake_model import ModelReply, message_reply
 
@@ -429,7 +429,10 @@ def test_m13_structured_qa_pairs(owner: Account, model_api):
         project["id"],
         meeting["id"],
         qa_pairs=[
-            {"question": "你的方法在哪些数据集上验证过？", "answer": "我们只做了自建数据，没有与公开基准比较。"},
+            {
+                "question": "你的方法在哪些数据集上验证过？",
+                "answer": "我们只做了自建数据，没有与公开基准比较。",
+            },
         ],
     )
     assert response.status_code == 200, response.text
@@ -438,6 +441,18 @@ def test_m13_structured_qa_pairs(owner: Account, model_api):
     assert body["findings_by_dimension"]["missing_comparison"] == 1
     prompt = model_api.calls[0].body["messages"][0]["content"]
     assert "<qa>" in prompt and "<pair n=\"1\">" in prompt
+
+    # A quote that only exists by joining the question and answer is not evidence from either.
+    reply_diagnose(model_api, [finding(quote="beta\ngamma")])
+    spanning = diagnose(
+        owner,
+        project["id"],
+        meeting["id"],
+        qa_pairs=[{"question": "alpha beta", "answer": "gamma delta"}],
+    )
+    assert spanning.status_code == 200, spanning.text
+    assert spanning.json()["findings"] == []
+    assert spanning.json()["dropped_unsupported"] == 1
 
     for bad in (
         {"transcript": QA_TRANSCRIPT, "qa_pairs": [{"question": "q", "answer": "a"}]},

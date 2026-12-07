@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from pathlib import Path
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
@@ -113,7 +114,7 @@ def _evidence(
     block: reference_analysis.Block, paper: Paper, version: PaperVersion
 ) -> EvidenceOut:
     return EvidenceOut(
-        block_id=block.id,
+        block_id=cast(uuid.UUID, block.id),
         paper_id=paper.id,
         paper_title=paper.title,
         version_id=version.id,
@@ -133,7 +134,7 @@ def _entry_out(
 ) -> ReferenceEntryOut:
     evidence = [
         EvidenceOut(
-            block_id=item.block.id,
+            block_id=cast(uuid.UUID, item.block.id),
             paper_id=paper.id,
             paper_title=paper.title,
             version_id=version.id,
@@ -178,7 +179,7 @@ def _citation_out(
     }
     item = citation.slice
     evidence = EvidenceOut(
-        block_id=item.block.id,
+        block_id=cast(uuid.UUID, item.block.id),
         paper_id=paper.id,
         paper_title=paper.title,
         version_id=version.id,
@@ -199,7 +200,9 @@ def _citation_out(
         ambiguous=citation.ambiguous,
         reference_indices=citation.reference_indices,
         reference_labels=[
-            labels[index] for index in citation.reference_indices if labels.get(index)
+            label
+            for index in citation.reference_indices
+            if (label := labels.get(index)) is not None
         ],
         unresolved_numbers=citation.unresolved_numbers,
         evidence=[evidence],
@@ -233,7 +236,7 @@ def _unmatched(
                 unresolved_numbers=citation.unresolved_numbers,
                 evidence=[
                     EvidenceOut(
-                        block_id=item.block.id,
+                        block_id=cast(uuid.UUID, item.block.id),
                         paper_id=paper.id,
                         paper_title=paper.title,
                         version_id=version.id,
@@ -274,7 +277,7 @@ def _load_blocks(
     ]
 
 
-def _pdf_path(version: PaperVersion) -> tuple[object, bool]:
+def _pdf_path(version: PaperVersion) -> tuple[Path, bool]:
     """The stored PDF path and whether it is a temporary copy that must be removed."""
     if not storage.uses_s3():
         return storage.open_pdf(version.storage_key), False
@@ -307,7 +310,7 @@ def _grobid_entries(
     finally:
         if temporary:
             try:
-                path.unlink(missing_ok=True)  # type: ignore[union-attr]
+                path.unlink(missing_ok=True)
             except OSError:
                 pass
     if not entries:
@@ -368,7 +371,14 @@ def read_references(
 
     headers = {"Cache-Control": "private, no-store", "X-References-Version": str(version.id)}
     if block_count == 0:
-        response.headers.update(headers)
+        grobid_status = "not_configured" if not grobid.configured(settings) else "empty"
+        response.headers.update(
+            {
+                **headers,
+                "X-References-Mode": "parsed_blocks",
+                "X-References-Grobid": grobid_status,
+            }
+        )
         return ReferencesOut(
             paper_id=paper.id,
             version_id=version.id,
@@ -378,7 +388,7 @@ def read_references(
             mode="parsed_blocks",
             grobid=GrobidOut(
                 configured=grobid.configured(settings),
-                status="not_configured" if not grobid.configured(settings) else "empty",
+                status=cast(GrobidState, grobid_status),
             ),
             references=[],
             citations=[],
@@ -440,7 +450,7 @@ def read_references(
         uncited_references=analysis.uncited_references,
         counts=counts,
         truncated=analysis.truncated,
-        empty_reason=analysis.empty_reason,
+        empty_reason=cast(Literal["no_references", "no_text"] | None, analysis.empty_reason),
         warnings=analysis.warnings,
     )
 

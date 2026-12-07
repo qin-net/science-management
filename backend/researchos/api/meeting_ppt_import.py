@@ -12,6 +12,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -91,7 +92,11 @@ QUESTION_SCHEMA = {
                     "question": {"type": "string"},
                     "rationale": {"type": "string"},
                     "quote": {"type": "string"},
-                    "evidence_numbers": {"type": "array", "items": {"type": "integer"}},
+                    "evidence_numbers": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "maxItems": 20,
+                    },
                 },
                 "required": [
                     "slide_number",
@@ -102,6 +107,7 @@ QUESTION_SCHEMA = {
                 ],
                 "additionalProperties": False,
             },
+            "maxItems": 400,
         }
     },
     "required": ["questions"],
@@ -130,12 +136,17 @@ ANSWER_SCHEMA = {
         "answer": {"type": "string"},
         "citations": {
             "type": "array",
+            "maxItems": 20,
             "items": {
                 "type": "object",
                 "properties": {
                     "slide_number": {"type": "integer"},
                     "quote": {"type": "string"},
-                    "evidence_numbers": {"type": "array", "items": {"type": "integer"}},
+                    "evidence_numbers": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "maxItems": 20,
+                    },
                 },
                 "required": ["slide_number", "quote", "evidence_numbers"],
                 "additionalProperties": False,
@@ -287,7 +298,7 @@ def _presentation_out(
         id=row.id,
         meeting_id=row.meeting_id,
         filename=row.filename,
-        format=row.format,
+        format=cast('Literal["pptx", "pdf", "text"]', row.format),
         size_bytes=row.size_bytes,
         sha256=row.sha256,
         slide_count=row.slide_count,
@@ -315,7 +326,7 @@ def _turn_out(row: ImportedQuestionTurn) -> ImportedTurnOut:
     assistant = row.role == "assistant"
     return ImportedTurnOut(
         id=row.id,
-        role=row.role,
+        role=cast('Literal["user", "assistant"]', row.role),
         body=row.body,
         citations=[ImportedAnswerCitation.model_validate(item) for item in row.citations],
         dropped_citations=row.dropped_citations,
@@ -602,7 +613,7 @@ def generate_questions(
     try:
         drafts, dropped = _present_questions(result, slides, evidence, slide_rows)
     except _BadOutput:
-        failure = model.ModelFailure(
+        bad_output_failure = model.ModelFailure(
             ApiError(
                 502,
                 "model_bad_output",
@@ -611,8 +622,8 @@ def generate_questions(
             "bad_output",
             result.request_id,
         )
-        model.finish(db, call, result=None, failure=failure)
-        raise failure.error from None
+        model.finish(db, call, result=None, failure=bad_output_failure)
+        raise bad_output_failure.error from None
     model.finish(db, call, result=result)
 
     # Regenerating replaces the previous set for this import, so the panel never mixes versions.
@@ -786,15 +797,15 @@ def ask_follow_up(
     try:
         answer, citations, dropped, answerable = _present_answer(result, slides, evidence)
     except _BadOutput:
-        failure = model.ModelFailure(
+        answer_failure = model.ModelFailure(
             ApiError(
                 502, "model_bad_output", "the model returned an answer that cannot be used"
             ),
             "bad_output",
             result.request_id,
         )
-        model.finish(db, call, result=None, failure=failure)
-        raise failure.error from None
+        model.finish(db, call, result=None, failure=answer_failure)
+        raise answer_failure.error from None
     model.finish(db, call, result=result)
 
     user_turn = ImportedQuestionTurn(

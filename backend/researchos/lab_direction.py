@@ -54,7 +54,9 @@ SYSTEM = (
     "prose. Cite only paper ids that appear in <corpus>; never invent papers, venues, years, "
     "metrics or citations. Copy every quote verbatim from the same paper's <excerpt> text; if "
     "no supporting excerpt exists, do not state a gap. Propose research directions, gaps and "
-    "candidate questions grounded in the corpus. Do not assign numeric scores. Return exactly "
+    "candidate questions grounded in the corpus. When the corpus contains at least one "
+    "excerpt, return at least one direction, at least one gap and at least one question; never "
+    "return empty arrays for those three fields. Do not assign numeric scores. Return exactly "
     "one JSON object with fields directions, gaps, questions, risks and next_actions, with no "
     "surrounding text or Markdown."
 )
@@ -89,7 +91,9 @@ class EvidenceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     paper_id: uuid.UUID
-    quote: str = Field(min_length=1, max_length=MAX_QUOTE_CHARS)
+    # The quote is truncated to MAX_QUOTE_CHARS when returned (spec 047 §3.5); accepting a
+    # longer model quote here avoids turning a truncatable answer into model_bad_output.
+    quote: str = Field(min_length=1)
 
 
 class GapIn(BaseModel):
@@ -128,36 +132,53 @@ REPORT_SCHEMA = {
     "properties": {
         "directions": {
             "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
             "items": {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["name", "summary", "paper_ids", "reasons", "evolution"],
                 "properties": {
-                    "name": {"type": "string"},
-                    "summary": {"type": "string"},
-                    "paper_ids": {"type": "array", "items": {"type": "string"}},
+                    "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "summary": {"type": "string", "minLength": 1, "maxLength": 2000},
+                    "paper_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 10,
+                        "items": {"type": "string"},
+                    },
                     "reasons": {
                         "type": "array",
+                        "maxItems": 10,
                         "items": {
                             "type": "object",
                             "additionalProperties": False,
                             "required": ["paper_id", "reason"],
                             "properties": {
                                 "paper_id": {"type": "string"},
-                                "reason": {"type": "string"},
+                                "reason": {"type": "string", "minLength": 1, "maxLength": 1000},
                             },
                         },
                     },
                     "evolution": {
                         "type": "array",
+                        "maxItems": 10,
                         "items": {
                             "type": "object",
                             "additionalProperties": False,
                             "required": ["paper_id", "year", "contribution"],
                             "properties": {
                                 "paper_id": {"type": "string"},
-                                "year": {"type": "integer"},
-                                "contribution": {"type": "string"},
+                                "year": {
+                                    "type": "integer",
+                                    "minimum": 1000,
+                                    "maximum": 3000,
+                                },
+                                "contribution": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 800,
+                                },
                             },
                         },
                     },
@@ -166,22 +187,30 @@ REPORT_SCHEMA = {
         },
         "gaps": {
             "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
             "items": {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["description", "kind", "evidence"],
                 "properties": {
-                    "description": {"type": "string"},
+                    "description": {"type": "string", "minLength": 1, "maxLength": 2000},
                     "kind": {"type": "string", "enum": ["stated_limitation", "missing_comparison"]},
                     "evidence": {
                         "type": "array",
+                        "minItems": 1,
+                        "maxItems": 8,
                         "items": {
                             "type": "object",
                             "additionalProperties": False,
                             "required": ["paper_id", "quote"],
                             "properties": {
                                 "paper_id": {"type": "string"},
-                                "quote": {"type": "string"},
+                                "quote": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": MAX_QUOTE_CHARS,
+                                },
                             },
                         },
                     },
@@ -190,29 +219,39 @@ REPORT_SCHEMA = {
         },
         "questions": {
             "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
             "items": {
                 "type": "object",
                 "additionalProperties": False,
                 "required": [
                     "question",
                     "rationale",
-                    "gap_index",
                     "evidence_paper_ids",
                     "unknowns",
                     "validation_path",
                 ],
                 "properties": {
-                    "question": {"type": "string"},
-                    "rationale": {"type": "string"},
-                    "gap_index": {"type": ["integer", "null"]},
-                    "evidence_paper_ids": {"type": "array", "items": {"type": "string"}},
-                    "unknowns": {"type": "array", "items": {"type": "string"}},
-                    "validation_path": {"type": "string"},
+                    "question": {"type": "string", "minLength": 1, "maxLength": 500},
+                    "rationale": {"type": "string", "minLength": 1, "maxLength": 1000},
+                    "gap_index": {
+                        "type": ["integer", "null"],
+                        "minimum": 0,
+                        "maximum": 20,
+                    },
+                    "evidence_paper_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "items": {"type": "string"},
+                    },
+                    "unknowns": {"type": "array", "maxItems": 5, "items": {"type": "string"}},
+                    "validation_path": {"type": "string", "minLength": 1, "maxLength": 2000},
                 },
             },
         },
-        "risks": {"type": "array", "items": {"type": "string"}},
-        "next_actions": {"type": "array", "items": {"type": "string"}},
+        "risks": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
+        "next_actions": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
     },
 }
 

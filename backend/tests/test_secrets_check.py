@@ -87,4 +87,8 @@ def test_e5_example_env_is_allowed(repo):
 
 def test_e5_this_repository_is_clean():
     root = BACKEND_DIR.parent
+    if not (root / ".git").exists():
+        # The check is defined over git's candidate list; an exported source tree has no
+        # repository to inspect. Run this test in the real checkout instead of faking one.
+        pytest.skip("not a git checkout; run this test in the repository")
     assert check_secrets.scan(root, check_secrets.candidates(root)) == []

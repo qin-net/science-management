@@ -9,6 +9,7 @@ return `value = None`, never a fabricated zero, and there is no composite value.
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import func, select, union
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -69,9 +70,15 @@ DNA_KEYS = (
     "method",
 )
 
+DimensionKey = Literal[
+    "reading", "experiment", "code", "writing", "expression", "management", "method"
+]
+DimensionScope = Literal["user", "workspace"]
+WindowBasis = Literal["current_pdfs", "current_manuscripts", "last_90_days"]
+
 DISCLAIMER = (
     "Research DNA 的七个维度由本工作区真实记录按公开公式归一化为 0–100 的解释性活动指标。"
-    "它不是能力评分、排名或模型判断；没有记录的维度不显示数值，也不参与任何综合分。"
+    "它不是能力判断，也不是能力评分、排名或模型判断；没有记录的维度不显示数值，也不参与任何综合分。"
 )
 
 SUMMARY_RULE = (
@@ -109,7 +116,7 @@ def _scope(workspace_id: uuid.UUID, project_id: uuid.UUID | None):
     return (Project.workspace_id == workspace_id, Project.id == project_id)
 
 
-def _window(basis: str, since: datetime | None, until: datetime) -> DnaWindow:
+def _window(basis: WindowBasis, since: datetime | None, until: datetime) -> DnaWindow:
     return DnaWindow(since=since, until=until, basis=basis)
 
 
@@ -125,16 +132,14 @@ def _bounded_ids(db: Session, statement, column) -> tuple[list[uuid.UUID], bool]
 def _evidence(
     key: str, label: str, count: int, ids: list[uuid.UUID] | None = None, truncated: bool = False
 ) -> DnaEvidence:
-    return DnaEvidence(
-        key=key, label=label, count=count, ids=ids or [], truncated=truncated
-    )
+    return DnaEvidence(key=key, label=label, count=count, ids=ids or [], truncated=truncated)
 
 
 def _dimension(
     *,
-    key: str,
+    key: DimensionKey,
     label: str,
-    scope: str,
+    scope: DimensionScope,
     definition: str,
     formula: str,
     target: int,
@@ -170,7 +175,7 @@ def compute(
 ) -> ResearchDna:
     generated_at = datetime.now(UTC)
     since = generated_at - timedelta(days=ACTIVITY_DAYS)
-    scope = "project" if project_id is not None else "workspace"
+    scope: Literal["workspace", "project"] = "project" if project_id is not None else "workspace"
 
     dimensions = [
         _reading(db, workspace_id, project_id, user_id, since, generated_at),
@@ -281,9 +286,7 @@ def _reading(
     read_count = _count(db, read_q)
     note_count = _count(db, note_q)
     unioned = union(read_q, note_q).subquery()
-    raw = int(
-        db.scalar(select(func.count()).select_from(unioned)) or 0
-    )
+    raw = int(db.scalar(select(func.count()).select_from(unioned)) or 0)
     read_ids, read_truncated = _bounded_ids(db, read_q, Paper.id)
     note_ids, note_truncated = _bounded_ids(db, note_q, Note.paper_id)
     return _dimension(
@@ -334,12 +337,14 @@ def _experiment(
     counts = {value: count for value, count in rows}
     completed = counts.get("completed", 0)
     failed = counts.get("failed", 0)
-    raw = sum(counts.values())
+    # Pending rows are created by reruns before any result exists; they are not completed or
+    # failed trials and must not inflate the activity value or its evidence ids (S4).
+    raw = completed + failed
     ids, truncated = _bounded_ids(
         db,
         select(ExperimentRun.id)
         .join(Project, Project.id == ExperimentRun.project_id)
-        .where(*filters),
+        .where(*filters, outcome.in_(("completed", "failed"))),
         ExperimentRun.id,
     )
     return _dimension(
@@ -392,16 +397,14 @@ def _code(
         .join(Project, Project.id == AgentExecution.project_id)
         .where(
             *scope,
-            ArtifactVersion.created_by == user_id,
+            AgentExecution.created_by == user_id,
             ArtifactVersion.created_at >= since,
             ArtifactVersion.created_at <= until,
         )
     )
     experiment_count = _count(db, experiment_q)
     agent_count = _count(db, agent_q)
-    experiment_ids, experiment_truncated = _bounded_ids(
-        db, experiment_q, ExperimentArtifact.id
-    )
+    experiment_ids, experiment_truncated = _bounded_ids(db, experiment_q, ExperimentArtifact.id)
     agent_ids, agent_truncated = _bounded_ids(db, agent_q, ArtifactVersion.id)
     raw = experiment_count + agent_count
     return _dimension(
@@ -413,8 +416,7 @@ def _code(
             "这里只统计可核对的产物线索，不代表代码质量或可运行性。"
         ),
         formula=(
-            "raw = 实验附件数 + Agent 产物版本数；"
-            f"value = min({CAP}, raw × {CAP} ÷ {CODE_TARGET})"
+            f"raw = 实验附件数 + Agent 产物版本数；value = min({CAP}, raw × {CAP} ÷ {CODE_TARGET})"
         ),
         target=CODE_TARGET,
         raw=raw,
@@ -427,9 +429,7 @@ def _code(
                 experiment_ids,
                 experiment_truncated,
             ),
-            _evidence(
-                "agent_artifacts", "Agent 产物", agent_count, agent_ids, agent_truncated
-            ),
+            _evidence("agent_artifacts", "Agent 产物", agent_count, agent_ids, agent_truncated),
         ],
         empty_reason="no_code_or_artifacts",
     )
@@ -489,7 +489,8 @@ def _writing(
             "中文按字、英文/数字按词计。字数不代表论文质量或完成度。"
         ),
         formula=(
-            f"raw = 版本数 × {WRITING_VERSION_WEIGHT} + 草稿词数 ÷ {WRITING_WORD_UNIT}（整数除法）；"
+            f"raw = 版本数 × {WRITING_VERSION_WEIGHT} + 草稿词数 ÷ "
+            f"{WRITING_WORD_UNIT}（整数除法）；"
             f"value = min({CAP}, raw)"
         ),
         target=WRITING_TARGET,
@@ -499,7 +500,13 @@ def _writing(
             _evidence(
                 "versions_saved", "保存的稿件版本", versions_saved, version_ids, version_truncated
             ),
-            _evidence("current_manuscripts", "当前稿件", len(current_rows), current_ids, content_truncated),
+            _evidence(
+                "current_manuscripts",
+                "当前稿件",
+                len(current_rows),
+                current_ids,
+                content_truncated,
+            ),
             _evidence("draft_word_units", "当前草稿词数", words),
         ],
         empty_reason="no_authored_manuscripts",
@@ -645,7 +652,9 @@ def _management(
         window=_window("last_90_days", since, until),
         evidence=[
             _evidence("managed_tasks", "管理的任务", managed, managed_ids, managed_truncated),
-            _evidence("completed_tasks", "分给你并完成", completed, completed_ids, completed_truncated),
+            _evidence(
+                "completed_tasks", "分给你并完成", completed, completed_ids, completed_truncated
+            ),
             _evidence("plan_versions", "研究方案版本", plans, plan_ids, plan_truncated),
         ],
         empty_reason="no_managed_tasks_or_plans",

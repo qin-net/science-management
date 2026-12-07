@@ -57,7 +57,8 @@ class QueryInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=5000)
     paper_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_PAPER_IDS)
-    limit: int = Field(default=8, ge=1, le=20)
+    # Omitted means the configured RAGFLOW_TOP_K; an explicit value is capped by it.
+    limit: int | None = Field(default=None, ge=1, le=64)
 
     @field_validator("question")
     @classmethod
@@ -173,6 +174,9 @@ def query(
     require_project(db, user, project_id)
     client = _require_client(settings)
     _check_papers(db, project_id, payload.paper_ids)
+    limit = settings.ragflow_top_k
+    if payload.limit is not None:
+        limit = min(payload.limit, limit)
     try:
         result = ragflow.retrieve_project(
             db,
@@ -180,7 +184,7 @@ def query(
             settings,
             client,
             payload.question,
-            payload.limit,
+            limit,
             payload.paper_ids or None,
         )
     except ragflow.RagflowError as error:

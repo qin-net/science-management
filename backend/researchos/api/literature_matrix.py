@@ -179,7 +179,36 @@ def _output(
     )
 
 
-_SENTENCE_END = re.compile(r"[。！？!?；;]|\n|(?<=\.)(?=\s)")
+_SENTENCE_END = re.compile(r"[。！？!?；;]|\r?\n|\.(?=\s)")
+# A period after these tokens is not a sentence boundary. This keeps "e.g. ..." and
+# "Fig. 2" inside one sentence instead of emitting fragments that break offset evidence.
+_ABBREVIATIONS = frozenset(
+    {
+        "al",
+        "approx",
+        "ca",
+        "dr",
+        "e.g",
+        "eq",
+        "eqs",
+        "etc",
+        "fig",
+        "figs",
+        "i.e",
+        "mr",
+        "mrs",
+        "ms",
+        "no",
+        "pp",
+        "prof",
+        "ref",
+        "refs",
+        "sec",
+        "vs",
+        "vol",
+    }
+)
+MAX_CELL_SENTENCES = 500
 _LATIN_TERM = re.compile(r"[a-z0-9]{3,}")
 _CJK_RUN = re.compile(r"[一-鿿]{2,}")
 _STOP_TERMS = frozenset(
@@ -227,14 +256,33 @@ class CellSentencesOut(BaseModel):
     page_no: int | None
     block_start: int | None
     sentences: list[MatrixSentenceOut]
+    truncated: bool = False
     reason: str | None
     claims_reason: str | None
 
 
+def _is_abbreviation(text: str, start: int, period_at: int) -> bool:
+    """Whether the period at ``period_at`` closes an abbreviation or an initial, not a sentence."""
+    prefix = text[start:period_at]
+    if not prefix.strip():
+        return False
+    token = prefix.rsplit(None, 1)[-1].strip("([{\"'")
+    if token.casefold() in _ABBREVIATIONS:
+        return True
+    # A single Latin letter with a period is an initial ("J. Smith"), never a sentence end.
+    return len(token) == 1 and token.isalpha() and token.isascii()
+
+
 def _sentence_spans(text: str, base: int = 0):
-    """Sentence text with exact half-open offsets; punctuation stays in its sentence."""
+    """Sentence text with exact half-open offsets; punctuation stays in its sentence.
+
+    Decimal points and common abbreviations do not split, and neither does a period after a
+    single-letter initial. Kept empty on purpose: callers strip and may drop blank spans.
+    """
     start = 0
     for match in _SENTENCE_END.finditer(text):
+        if match.group() == "." and _is_abbreviation(text, start, match.start()):
+            continue
         end = match.end()
         yield text[start:end], base + start, base + end
         start = end
@@ -429,9 +477,13 @@ def get_cell_sentences(
     candidates = _claim_candidates(db, project_id)
     sentences: list[MatrixSentenceOut] = []
     any_claims = False
+    truncated = False
     for index, (raw_sentence, start, end) in enumerate(
         _sentence_spans(cell.text, found)
     ):
+        if len(sentences) >= MAX_CELL_SENTENCES:
+            truncated = True
+            break
         text = raw_sentence.strip()
         if not text:
             continue
@@ -462,6 +514,7 @@ def get_cell_sentences(
         page_no=block.page_no,
         block_start=found,
         sentences=sentences,
+        truncated=truncated,
         reason=None if sentences else "no_sentences",
         claims_reason=(
             None if any_claims else ("no_claims" if not candidates else "no_term_overlap")
@@ -644,7 +697,7 @@ def get_timeline(
     truncated = len(rows) > TIMELINE_LIMIT
     selected = rows[:TIMELINE_LIMIT]
     paper_ids = [row.id for row in selected]
-    versions = {
+    versions: dict[uuid.UUID, tuple[uuid.UUID | None, uuid.UUID | None]] = {
         ident: (version, parse)
         for ident, version, parse in db.execute(
             select(PaperVersion.paper_id, PaperVersion.id, PaperVersion.current_parse_job_id)
@@ -730,8 +783,8 @@ def get_timeline(
         key=lambda record: (record[0], record[1], record[2]),
     ):
         for dimension, (display, normalized) in keys.items():
-            if normalized not in first[dimension]:
-                first[dimension][normalized] = (year, display)  # type: ignore[arg-type]
+            if normalized not in first[dimension] and year is not None:
+                first[dimension][normalized] = (year, display)
     appearances = TrendFirstAppearances(
         method=_appearance_list(first["method"]),
         dataset=_appearance_list(first["dataset"]),

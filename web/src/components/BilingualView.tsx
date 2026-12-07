@@ -10,15 +10,21 @@ import { useResource } from "@/lib/useResource";
 const PAGE_SIZE = 500;
 
 /** Loads every window of the version payload so the side-by-side view is the whole text. */
-async function loadAll(base: string, language: GlossaryLanguage): Promise<BilingualResult> {
-  const first = await api<BilingualResult>(
-    `${base}/bilingual?language=${language}&offset=0&limit=${PAGE_SIZE}`,
-  );
+async function loadAll(
+  base: string,
+  language: GlossaryLanguage,
+  signal: AbortSignal,
+): Promise<BilingualResult> {
+  const page = (offset: number) =>
+    api<BilingualResult>(
+      `${base}/bilingual?language=${language}&offset=${offset}&limit=${PAGE_SIZE}`,
+      { signal },
+    );
+  const first = await page(0);
   const items = [...first.items];
   while (items.length < first.total) {
-    const next = await api<BilingualResult>(
-      `${base}/bilingual?language=${language}&offset=${items.length}&limit=${PAGE_SIZE}`,
-    );
+    if (signal.aborted) throw new DOMException("aborted", "AbortError");
+    const next = await page(items.length);
     if (next.items.length === 0) break;
     items.push(...next.items);
   }
@@ -39,7 +45,7 @@ export function BilingualView({
   onLanguage: (language: GlossaryLanguage) => void;
 }) {
   const result = useResource<BilingualResult>(
-    () => loadAll(base, language),
+    (signal) => loadAll(base, language, signal),
     `${base}:${language}`,
   );
   const [busy, setBusy] = useState(false);

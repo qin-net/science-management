@@ -1754,6 +1754,10 @@ export type Transcript = {
   items: TranscriptSegment[];
   speakers: TranscriptSpeaker[];
   total: number;
+  offset?: number;
+  limit?: number;
+  has_more?: boolean;
+  next_offset?: number | null;
 };
 
 export type MinutesItem = {
@@ -1860,7 +1864,11 @@ export type ProjectOutcome = {
   history: OutcomeHistory[];
 };
 
-export type ProjectOutcomesPage = { items: ProjectOutcome[]; total: number };
+export type ProjectOutcomesPage = {
+  items: ProjectOutcome[];
+  total: number;
+  truncated?: boolean;
+};
 
 export type ManuscriptVersionOption = {
   id: string;
@@ -2553,7 +2561,8 @@ export type ExperimentMemoryRemindersPage = {
 // BRAIN-01/03/04 graph contract, reused read-only by the BRAIN-05 star map.
 export type BrainGraphNodeType =
   | "paper" | "method" | "experiment" | "dataset" | "note"
-  | "decision" | "meeting" | "question" | "hypothesis" | "technique";
+  | "decision" | "meeting" | "question" | "hypothesis" | "technique" | "draft"
+  | "author" | "direction";
 
 export type BrainGraphRelation =
   | "支持" | "反驳" | "改进" | "派生" | "验证" | "复用" | "对比" | "冲突" | "依赖";
@@ -3924,9 +3933,11 @@ export type AgentEvalResult = {
 
 export type AgentEvalTraceExport = {
   adapter: string;
-  status: "unavailable" | "configured_not_sent";
+  status: "sent" | "failed" | "configured_not_sent" | "unavailable";
   uploaded: boolean;
   detail: string;
+  reason?: string;
+  status_code?: number;
 };
 
 export type AgentEvalMetricAggregate = {

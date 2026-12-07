@@ -1,10 +1,12 @@
 """Workspace overview (specs/005 section 4, P1-P9). Real PostgreSQL, no mocks."""
 
-from datetime import UTC, datetime, timedelta
+import uuid
+from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import text
 
-from researchos.db import get_engine
+from researchos.db import get_engine, session_factory
+from researchos.models import Paper, Project
 from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
 from tests.pdf_samples import scanned_pdf, text_pdf
@@ -70,6 +72,54 @@ def test_p1_members_read_and_strangers_do_not(owner: Account):
     # "My tasks" depends on the caller: the owner has one, the others have none.
     assert overview(owner)["my_tasks"]["total"] == 1
     assert seen["viewer"]["my_tasks"] == {"total": 0, "items": []}
+
+
+def test_p7_empty_archived_and_dateless_projects_are_consistent(owner: Account):
+    empty = owner.new_project("Empty")["id"]
+    retired = owner.new_project("Retired")["id"]
+    move(owner, retired, task(owner, retired, "frozen"), status="done")
+    archive(owner, retired)
+    live = owner.new_project("Live")["id"]
+    me = owner.user["id"]
+    task(owner, live, "no due", assignee_id=me)
+    task(owner, live, "also no due", assignee_id=me)
+
+    data = overview(owner)
+    assert card(data, empty)["progress"]["empty_reason"] == "no_tasks"
+    assert card(data, retired)["progress"] is None
+    progress = card(data, live)["progress"]
+    assert progress["eligible_tasks"] == 2 and progress["completed_tasks"] == 0
+    assert progress["percent"] == 0 and progress["overdue_tasks"] == 0
+    assert data["totals"]["overdue_tasks"] == 0
+    assert data["totals"]["open_tasks"] == 2
+    items = data["my_tasks"]["items"]
+    assert data["my_tasks"]["total"] == 2
+    # A missing due date is never overdue, and the list still has a stable order.
+    assert all(item["due_date"] is None and item["overdue"] is False for item in items)
+    assert [item["title"] for item in items] == ["also no due", "no due"]
+
+
+def test_p7_home_outputs_utc_for_aware_and_naive_instants(owner: Account):
+    from researchos.api.overview import _utc
+
+    naive = datetime(2020, 1, 2, 3, 4, 5)
+    assert _utc(naive) == naive.replace(tzinfo=UTC)
+    shifted = datetime(2020, 1, 2, 11, 4, 5, tzinfo=timezone(timedelta(hours=8)))
+    assert _utc(shifted) == naive.replace(tzinfo=UTC)
+
+    project = owner.new_project()["id"]
+    meeting = owner.client.post(
+        f"/api/v1/projects/{project}/meetings",
+        json={"title": "UTC call", "starts_at": f"{day(2)}T09:00:00+08:00"},
+    )
+    assert meeting.status_code == 201, meeting.text
+    data = overview(owner)
+    stamps = [data["task_progress_at"], card(data, project)["last_activity_at"]]
+    stamps.extend(event["created_at"] for event in data["recent_events"])
+    stamps.append(data["next_meeting"]["starts_at"])
+    assert {datetime.fromisoformat(stamp).utcoffset() for stamp in stamps if stamp is not None} == {
+        timedelta(0)
+    }
 
 
 def test_p7_an_empty_workspace_is_all_zeros(owner: Account):
@@ -492,3 +542,92 @@ def test_t5_activity_carries_numbers_and_no_words(owner: Account):
     days = overview(owner)["activity"]
     assert "SECRET" not in str(days)
     assert set(days[0]) == {"date", "total", "papers", "notes", "tasks", "projects", "meetings"}
+
+
+# --- large workspaces: explicit scan caps ------------------------------------------------------
+
+
+def insert_project(account: Account, name: str, created_at: datetime) -> uuid.UUID:
+    ident = uuid.uuid4()
+    with session_factory()() as db:
+        db.add(
+            Project(
+                id=ident,
+                workspace_id=uuid.UUID(account.workspace_id),
+                name=name,
+                created_by=uuid.UUID(account.user["id"]),
+                created_at=created_at,
+            )
+        )
+        db.commit()
+    return ident
+
+
+def insert_paper(
+    account: Account, project_id: uuid.UUID, title: str, created_at: datetime
+) -> None:
+    with session_factory()() as db:
+        db.add(
+            Paper(
+                workspace_id=uuid.UUID(account.workspace_id),
+                project_id=project_id,
+                title=title,
+                created_by=uuid.UUID(account.user["id"]),
+                created_at=created_at,
+            )
+        )
+        db.commit()
+
+
+def test_project_cards_are_capped_while_totals_stay_exact(owner: Account):
+    from researchos.api.overview import PROJECT_CARD_LIMIT
+
+    base = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    for index in range(PROJECT_CARD_LIMIT + 1):
+        insert_project(owner, f"Bulk {index:03d}", base + timedelta(seconds=index))
+
+    data = overview(owner)
+    assert len(data["projects"]) == PROJECT_CARD_LIMIT
+    assert data["truncated"] is True
+    # The totals describe the whole workspace, not just the returned cards.
+    assert data["totals"]["active_projects"] == PROJECT_CARD_LIMIT + 1
+    assert data["totals"]["archived_projects"] == 0
+    assert [project["name"] for project in data["projects"]] == [
+        f"Bulk {index:03d}" for index in range(PROJECT_CARD_LIMIT, 0, -1)
+    ]
+
+
+def test_small_workspace_reports_the_scan_window_without_truncation(owner: Account):
+    project = owner.new_project("Only project")["id"]
+    data = overview(owner)
+    assert data["truncated"] is False
+    assert card(data, project)["papers_scanned"] == 0
+    assert card(data, project)["papers_truncated"] is False
+
+
+def test_one_project_scans_at_most_the_per_project_paper_cap(owner: Account):
+    from researchos.api.overview import TOPIC_PAPERS_PER_PROJECT
+
+    project = uuid.UUID(owner.new_project("Busy")["id"])
+    base = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    total = TOPIC_PAPERS_PER_PROJECT + 3
+    for index in range(total):
+        # The three oldest papers fall outside the newest-first scan window.
+        prefix = "zebra" if index < 3 else "alpha"
+        insert_paper(owner, project, f"{prefix}{index:03d}", base + timedelta(seconds=index))
+
+    data = overview(owner)
+    item = card(data, str(project))
+    assert item["paper_count"] == total
+    assert item["papers_scanned"] == TOPIC_PAPERS_PER_PROJECT
+    assert item["papers_truncated"] is True
+    assert data["totals"]["papers"] == total
+    terms = {topic["term"] for topic in item["reading_topics"]}
+    assert any(term.startswith("alpha") for term in terms)
+    assert not any(term.startswith("zebra") for term in terms)
+
+    small = uuid.UUID(owner.new_project("Calm")["id"])
+    insert_paper(owner, small, "graph neural", base)
+    small_item = card(overview(owner), str(small))
+    assert small_item["papers_scanned"] == 1
+    assert small_item["papers_truncated"] is False

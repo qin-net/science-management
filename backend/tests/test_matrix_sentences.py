@@ -1,5 +1,6 @@
 """MATRIX-05: sentence offsets and stored-claim mapping for matrix cells."""
 
+from researchos.api.literature_matrix import _sentence_spans
 from researchos.worker import Worker
 from tests.conftest import add_member
 from tests.pdf_samples import text_pdf
@@ -10,9 +11,9 @@ MARKER = (
 )
 
 
-def setup(owner):
+def setup(owner, text: str = MARKER):
     project = owner.new_project()["id"]
-    paper = owner.upload(project, text_pdf(MARKER)).json()
+    paper = owner.upload(project, text_pdf(text)).json()
     assert Worker().run_once() is True
     detail = f"/api/v1/projects/{project}/papers/{paper['id']}"
     version_id = paper["current_version"]["id"]
@@ -43,6 +44,19 @@ def setup(owner):
     )
     assert saved.status_code == 200, saved.text
     return project, paper, version_id, block, root, cell
+
+
+def test_sentence_spans_preserve_offsets_across_newlines_and_abbreviations():
+    text = "First line.\nSecond line e.g. here. Third"
+    spans = list(_sentence_spans(text, 10))
+    assert [text[start - 10 : end - 10] for _, start, end in spans] == [
+        "First line.",
+        "\n",
+        "Second line e.g. here.",
+        " Third",
+    ]
+    for raw, start, end in spans:
+        assert text[start - 10 : end - 10] == raw
 
 
 def test_sentences_have_exact_block_offsets_and_mapped_claims(owner, outsider):
@@ -83,6 +97,28 @@ def test_a_reparse_marks_the_source_stale_but_keeps_its_sentences(owner):
     assert body["source_reason"] == "superseded_parse"
     assert body["block_id"] == block["id"]
     assert body["sentences"] and body["sentences"][0]["text"]
+
+
+def test_abbreviations_initials_and_decimals_do_not_split_sentences(owner):
+    text = (
+        "We used the method e.g. in Fig. 2. "
+        "Values rose 3.14 percent. "
+        "J. Smith agreed; results differ. "
+        "The follow-up used et al. and Eq. 4."
+    )
+    project, paper, _, block, root, _ = setup(owner, text)
+    body = owner.client.get(f"{root}/{paper['id']}/method/sentences").json()
+    sentences = [item["text"] for item in body["sentences"]]
+    assert sentences == [
+        "We used the method e.g. in Fig. 2.",
+        "Values rose 3.14 percent.",
+        "J. Smith agreed;",
+        "results differ.",
+        "The follow-up used et al. and Eq. 4.",
+    ]
+    assert body["truncated"] is False
+    for sentence in body["sentences"]:
+        assert block["text"][sentence["start"] : sentence["end"]] == sentence["text"]
 
 
 def test_a_cell_without_a_source_has_an_explicit_reason(owner):

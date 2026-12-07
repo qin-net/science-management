@@ -413,16 +413,19 @@ def test_proj08_duplicate_research_uses_normalized_title_jaccard(owner: Account)
     task(owner, project, "a late task", due_date=day(-1))
 
     data = analytics(owner, project)
-    # New PROJ-08 rules append after the established, separately sorted risk rules.
+    # All rules share one documented order: severity, then rule ID.
     assert [item["id"] for item in data["risks"]] == [
-        "overdue_tasks",
         "duplicate_research",
+        "overdue_tasks",
     ]
     hit = rule(data, "duplicate_research")
     assert hit is not None
     assert hit["severity"] == "warning"
     # A-B, A-C and B-C all clear the 0.80 Jaccard threshold.
     assert hit["count"] == 3
+    # Three distinct papers are involved; the pair report stays deduplicated.
+    assert hit["affected_papers"] == 3
+    assert "3 篇不同论文" in hit["message_zh"]
     assert 1 <= len(hit["examples"]) <= 5
     assert all(" ↔ " in example["name"] for example in hit["examples"])
     named = " ".join(example["name"] for example in hit["examples"])
@@ -458,6 +461,37 @@ def test_proj08_duplicate_research_below_threshold_is_absent(owner: Account):
     set_title(owner, project, upload_paper(owner, project, "w"), "Deep learning")
 
     assert rule(analytics(owner, project), "duplicate_research") is None
+
+
+def test_proj08_duplicate_research_tokenizes_cjk_titles(owner: Account):
+    project = owner.new_project("中文重复标题")["id"]
+    title = "深度学习在蛋白质结构预测中的应用"
+    # A Chinese title is one continuous CJK run; without bigrams it would collapse to a single
+    # token and be dropped by the minimum-token rule.
+    set_title(owner, project, upload_paper(owner, project, "cn-a"), title)
+    set_title(owner, project, upload_paper(owner, project, "cn-b"), title + "研究")
+
+    hit = rule(analytics(owner, project), "duplicate_research")
+    assert hit is not None
+    assert hit["count"] == 1
+    assert hit["affected_papers"] == 2
+    assert "2 篇不同论文" in hit["message_zh"]
+    assert all(" ↔ " in example["name"] for example in hit["examples"])
+
+
+def test_proj08_short_cjk_titles_are_not_dropped_by_the_minimum_token_rule(owner: Account):
+    project = owner.new_project("短标题重复")["id"]
+    # Three CJK characters yield only two bigrams, below the three-token gate that still
+    # applies to Latin titles. Two distinct papers carrying this short title are duplicates.
+    title = "蛋白质"
+    set_title(owner, project, upload_paper(owner, project, "short-a"), title)
+    set_title(owner, project, upload_paper(owner, project, "short-b"), title)
+
+    hit = rule(analytics(owner, project), "duplicate_research")
+    assert hit is not None
+    assert hit["count"] == 1
+    assert hit["affected_papers"] == 2
+    assert "2 篇不同论文" in hit["message_zh"]
 
 
 def test_proj08_resource_insufficiency_warns_at_ninety_percent_and_critical_at_quota(

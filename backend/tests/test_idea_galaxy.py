@@ -287,9 +287,7 @@ def test_stale_evidence_is_dropped_and_counted(owner):
     pid = owner.new_project()["id"]
     paper_id, block = parsed_paper(owner, pid)
     add_method_cell(owner, pid, paper_id, block)
-    version = owner.client.get(f"/api/v1/projects/{pid}/papers/{paper_id}").json()[
-        "current_version"
-    ]["id"]
+    owner.client.get(f"/api/v1/projects/{pid}/papers/{paper_id}")
     # Re-parsing the same version is idempotent, so simulate a stale snapshot the way an
     # upstream re-parse would: the cited block's content hash no longer matches.
     with get_engine().begin() as conn:

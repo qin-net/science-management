@@ -8,8 +8,11 @@ specs/agent-evaluation.md.
 
 import hashlib
 import json
+import math
 from collections.abc import Iterable
 from typing import Any
+
+from researchos import trace_export
 
 TASK_KIND_LABELS = {
     "retrieval_qa": "文献检索/问答",
@@ -44,6 +47,41 @@ COST_METRIC_LABELS = {
 }
 
 EPSILON = 1e-9
+
+# Hard bounds mirror the request schemas. They also protect the pure scoring functions when
+# they are handed results from an external store that bypassed those schemas. A value over a
+# bound is scored on its deterministic prefix and the bound is named in ``unverifiable``;
+# a structurally malformed value is reported as invalid and never scored.
+MAX_CITATIONS = 100
+MAX_NUMBERS = 50
+MAX_FIELDS = 50
+MAX_ARTIFACTS = 50
+MAX_FROZEN_SOURCES = 50
+MAX_EXPECTED_EVIDENCE = 50
+MAX_EXPECTED_NUMBERS = 20
+MAX_EXPECTED_FIELDS = 20
+MAX_CASES = 100
+MAX_OBSERVED_OUTPUT_CHARS = 20_000
+
+RESULT_KEYS = frozenset(
+    {
+        "observed_output",
+        "observed_output_chars",
+        "observed_output_truncated",
+        "citations",
+        "numbers",
+        "fields",
+        "artifacts",
+        "no_answer_claimed",
+        "completed",
+        "tool_calls",
+        "tool_errors",
+        "retries",
+        "latency_ms",
+        "tokens",
+        "cost",
+    }
+)
 
 CAVEATS = [
     "只对已显式提交的结果做确定性检查，不做语义评分，也不生成综合质量分或验收概率。",
@@ -91,22 +129,209 @@ def _budget_check(value: float, limit: float | None) -> float | None:
     return 1.0 if value <= limit + EPSILON else 0.0
 
 
+def _is_number(value: Any) -> bool:
+    """True for finite real numbers only: bools, strings and NaN/Inf are not numbers.
+
+    Python ints of unbounded size are accepted here; ``_finite_float`` decides whether a
+    value can also be represented as a float for averaging and JSON output.
+    """
+
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def _finite_float(value: Any) -> float | None:
+    """Convert a finite number to float, returning None for unrepresentable integers."""
+
+    if not _is_number(value):
+        return None
+    try:
+        converted = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return converted if math.isfinite(converted) else None
+
+
+def _bounded_items(
+    value: Any, limit: int, name: str, errors: list[str], truncated: list[str]
+) -> list[Any]:
+    """Return a deterministic prefix of a list and name a malformed or truncated value."""
+
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        errors.append(f"invalid_{name}_type")
+        return []
+    items = list(value)
+    if len(items) > limit:
+        truncated.append(f"{name}_max_{limit}")
+        items = items[:limit]
+    return items
+
+
+def _normalise_result(result: dict) -> tuple[dict | None, list[str], list[str], list[str]]:
+    """Validate one externally supplied result payload without trusting its shape.
+
+    Returns ``(normalised, errors, truncated, extra_fields)``. When ``errors`` is non-empty
+    the payload is structurally invalid and must not be scored at all: returning a partial
+    score would silently change a denominator based on which entries happened to parse.
+    """
+
+    errors: list[str] = []
+    truncated: list[str] = []
+    extra = sorted(str(key) for key in result if key not in RESULT_KEYS)
+
+    citations = _bounded_items(
+        result.get("citations"), MAX_CITATIONS, "citations", errors, truncated
+    )
+    for index, item in enumerate(citations):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("source_id"), str)
+            or not isinstance(item.get("quote"), str)
+        ):
+            errors.append(f"invalid_citations_entry_{index}")
+
+    numbers = _bounded_items(result.get("numbers"), MAX_NUMBERS, "numbers", errors, truncated)
+    for index, item in enumerate(numbers):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("name"), str)
+            or _finite_float(item.get("value")) is None
+        ):
+            errors.append(f"invalid_numbers_entry_{index}")
+
+    fields = _bounded_items(result.get("fields"), MAX_FIELDS, "fields", errors, truncated)
+    for index, item in enumerate(fields):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("name"), str)
+            or not isinstance(item.get("value"), str)
+        ):
+            errors.append(f"invalid_fields_entry_{index}")
+
+    artifacts = _bounded_items(
+        result.get("artifacts"), MAX_ARTIFACTS, "artifacts", errors, truncated
+    )
+    if any(not isinstance(item, str) for item in artifacts):
+        errors.append("invalid_artifacts_entry")
+
+    booleans: dict[str, bool] = {}
+    for name in ("no_answer_claimed", "completed"):
+        value = result.get(name, False)
+        if not isinstance(value, bool):
+            errors.append(f"invalid_{name}_type")
+            value = False
+        booleans[name] = value
+
+    counters: dict[str, int] = {}
+    for name in ("tool_calls", "tool_errors", "retries", "latency_ms", "tokens"):
+        value = result.get(name, 0)
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or value < 0
+            or _finite_float(value) is None
+        ):
+            errors.append(f"invalid_{name}_value")
+            value = 0
+        counters[name] = value
+
+    cost = result.get("cost", 0.0)
+    cost_value = _finite_float(cost)
+    if cost_value is None or cost_value < 0:
+        errors.append("invalid_cost_value")
+        cost_value = 0.0
+
+    if "observed_output" in result:
+        output = result["observed_output"]
+        if not isinstance(output, str):
+            errors.append("invalid_observed_output_type")
+            output = ""
+        output_chars = len(output)
+    else:
+        stored_chars = result.get("observed_output_chars")
+        output_chars = (
+            stored_chars
+            if isinstance(stored_chars, int)
+            and not isinstance(stored_chars, bool)
+            and stored_chars >= 0
+            else 0
+        )
+    output_truncated = output_chars > MAX_OBSERVED_OUTPUT_CHARS
+    if output_truncated:
+        truncated.append(f"observed_output_max_{MAX_OBSERVED_OUTPUT_CHARS}")
+
+    if errors:
+        return None, errors, truncated, extra
+
+    return (
+        {
+            "citations": citations,
+            "numbers": numbers,
+            "fields": fields,
+            "artifacts": artifacts,
+            "no_answer_claimed": booleans["no_answer_claimed"],
+            "completed": booleans["completed"],
+            **counters,
+            "cost": cost_value,
+            "observed_output_chars": output_chars,
+            "observed_output_truncated": output_truncated,
+        },
+        errors,
+        truncated,
+        extra,
+    )
+
+
+def _observed_output_metadata(result: dict) -> dict:
+    """Report output size without copying a possibly huge observation into the report."""
+
+    if "observed_output" in result:
+        output = result["observed_output"]
+        chars = len(output) if isinstance(output, str) else 0
+    else:
+        stored = result.get("observed_output_chars")
+        chars = (
+            stored
+            if isinstance(stored, int) and not isinstance(stored, bool) and stored >= 0
+            else 0
+        )
+    return {
+        "observed_output_chars": chars,
+        "observed_output_truncated": chars > MAX_OBSERVED_OUTPUT_CHARS,
+    }
+
+
 def score_case(case: dict, result: dict | None) -> dict:
     """Score one case. Missing data stays None and is named in ``unverifiable``.
 
     ``case`` is the frozen view assembled from the dataset revision. ``result`` is the
     explicitly submitted observation or None. No value is inferred from the observed text.
+    Malformed external payloads are reported as invalid instead of being partially scored.
     """
 
-    metrics = {name: None for name in QUALITY_METRICS}
+    metrics: dict[str, float | None] = {name: None for name in QUALITY_METRICS}
     unverifiable: list[str] = []
     numeric_checks: list[dict] = []
     field_checks: list[dict] = []
 
+    if not isinstance(case, dict):
+        case = {}
+    case_key = case.get("case_key")
+    if not isinstance(case_key, str):
+        case_key = str(case_key) if case_key is not None else ""
+    input_sha = case.get("input_sha256")
+    if not isinstance(input_sha, str):
+        input_sha = ""
+
     if result is None:
         return {
-            "case_key": case["case_key"],
-            "input_sha256": case["input_sha256"],
+            "case_key": case_key,
+            "input_sha256": input_sha,
             "submitted": False,
             "status": "unverifiable",
             "metrics": metrics,
@@ -116,15 +341,143 @@ def score_case(case: dict, result: dict | None) -> dict:
             "observed": {},
         }
 
-    sources = {item["source_id"]: item["text"] for item in case.get("frozen_sources", [])}
-    expected_evidence = case.get("expected_evidence", [])
-    citations = result.get("citations") or []
+    if not isinstance(result, dict):
+        return {
+            "case_key": case_key,
+            "input_sha256": input_sha,
+            "submitted": True,
+            "status": "unverifiable",
+            "metrics": metrics,
+            "numeric_checks": [],
+            "field_checks": [],
+            "unverifiable": ["invalid_result_payload", "invalid_result_payload_type"],
+            "observed": {},
+        }
 
+    normalised, result_errors, truncated, extra = _normalise_result(result)
+    if normalised is None or result_errors:
+        invalid = ["invalid_result_payload", *result_errors, *truncated]
+        if extra:
+            invalid.append("ignored_extra_result_fields")
+        return {
+            "case_key": case_key,
+            "input_sha256": input_sha,
+            "submitted": True,
+            "status": "unverifiable",
+            "metrics": metrics,
+            "numeric_checks": [],
+            "field_checks": [],
+            "unverifiable": invalid,
+            "observed": {
+                **_observed_output_metadata(result),
+                "ignored_extra_fields": extra,
+            },
+        }
+
+    case_issues: list[str] = []
+    case_truncated: list[str] = []
+
+    sources: dict[str, str] = {}
+    for item in _bounded_items(
+        case.get("frozen_sources"),
+        MAX_FROZEN_SOURCES,
+        "frozen_sources",
+        case_issues,
+        case_truncated,
+    ):
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("source_id"), str)
+            and isinstance(item.get("text"), str)
+        ):
+            sources[item["source_id"]] = item["text"]
+        else:
+            case_issues.append("invalid_frozen_source_entry")
+
+    expected_evidence: list[dict] = []
+    for item in _bounded_items(
+        case.get("expected_evidence"),
+        MAX_EXPECTED_EVIDENCE,
+        "expected_evidence",
+        case_issues,
+        case_truncated,
+    ):
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("source_id"), str)
+            and isinstance(item.get("quote"), str)
+        ):
+            expected_evidence.append(item)
+        else:
+            case_issues.append("invalid_expected_evidence_entry")
+
+    expected_numbers: list[dict] = []
+    for item in _bounded_items(
+        case.get("expected_numbers"),
+        MAX_EXPECTED_NUMBERS,
+        "expected_numbers",
+        case_issues,
+        case_truncated,
+    ):
+        tolerance = item.get("tolerance") if isinstance(item, dict) else None
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and _finite_float(item.get("value")) is not None
+            and (
+                tolerance is None
+                or (_finite_float(tolerance) is not None and tolerance >= 0)
+            )
+        ):
+            expected_numbers.append(item)
+        else:
+            case_issues.append("invalid_expected_number_entry")
+
+    expected_fields: list[dict] = []
+    for item in _bounded_items(
+        case.get("expected_fields"),
+        MAX_EXPECTED_FIELDS,
+        "expected_fields",
+        case_issues,
+        case_truncated,
+    ):
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and isinstance(item.get("value"), str)
+        ):
+            expected_fields.append(item)
+        else:
+            case_issues.append("invalid_expected_field_entry")
+
+    raw_limits = case.get("limits")
+    if raw_limits is None:
+        limits: dict = {}
+    elif isinstance(raw_limits, dict):
+        limits = raw_limits
+    else:
+        case_issues.append("invalid_limits_type")
+        limits = {}
+    bounded_artifacts = _bounded_items(
+        limits.get("required_artifacts"),
+        20,
+        "required_artifacts",
+        case_issues,
+        case_truncated,
+    )
+    required_artifacts: list[str] = []
+    for item in bounded_artifacts:
+        if isinstance(item, str):
+            required_artifacts.append(item)
+        else:
+            case_issues.append("invalid_required_artifact_entry")
+
+    citations = normalised["citations"]
     locatable = 0
     verbatim = 0
     for citation in citations:
         source = sources.get(citation["source_id"])
-        if source is not None and citation.get("quote"):
+        if source is not None and citation["quote"]:
             locatable += 1
             if citation["quote"] in source:
                 verbatim += 1
@@ -155,19 +508,24 @@ def score_case(case: dict, result: dict | None) -> dict:
         )
 
     if case.get("no_answer"):
-        metrics["no_answer_accuracy"] = 1.0 if result.get("no_answer_claimed") else 0.0
+        metrics["no_answer_accuracy"] = (
+            1.0 if normalised["no_answer_claimed"] else 0.0
+        )
     else:
         unverifiable.append("case_is_answerable")
 
-    submitted_numbers = {item["name"]: item["value"] for item in result.get("numbers") or []}
-    expected_numbers = case.get("expected_numbers", [])
+    submitted_numbers = {item["name"]: item["value"] for item in normalised["numbers"]}
     numeric_hits = 0
     for expected in expected_numbers:
         observed = submitted_numbers.get(expected["name"])
+        observed_value = _finite_float(observed)
+        expected_value = _finite_float(expected["value"])
         tolerance = expected.get("tolerance")
+        tolerance_value = _finite_float(tolerance) if tolerance is not None else None
         passed = (
-            observed is not None
-            and abs(observed - expected["value"]) <= (tolerance or 0.0) + EPSILON
+            observed_value is not None
+            and expected_value is not None
+            and abs(observed_value - expected_value) <= (tolerance_value or 0.0) + EPSILON
         )
         numeric_hits += 1 if passed else 0
         numeric_checks.append(
@@ -184,8 +542,7 @@ def score_case(case: dict, result: dict | None) -> dict:
     else:
         unverifiable.append("no_expected_numbers")
 
-    submitted_fields = {item["name"]: item["value"] for item in result.get("fields") or []}
-    expected_fields = case.get("expected_fields", [])
+    submitted_fields = {item["name"]: item["value"] for item in normalised["fields"]}
     field_hits = 0
     for expected in expected_fields:
         observed = submitted_fields.get(expected["name"])
@@ -204,10 +561,8 @@ def score_case(case: dict, result: dict | None) -> dict:
     else:
         unverifiable.append("no_expected_fields")
 
-    limits = case.get("limits") or {}
-    required_artifacts = limits.get("required_artifacts") or []
     if required_artifacts:
-        present = set(result.get("artifacts") or [])
+        present = set(normalised["artifacts"])
         metrics["artifact_presence"] = _rate(
             sum(1 for item in required_artifacts if item in present),
             len(required_artifacts),
@@ -217,54 +572,92 @@ def score_case(case: dict, result: dict | None) -> dict:
 
     # Completion is the explicit boolean the caller submitted; absence of a result is
     # already handled above and never becomes a silent success.
-    metrics["task_completion_rate"] = 1.0 if result.get("completed") else 0.0
+    metrics["task_completion_rate"] = 1.0 if normalised["completed"] else 0.0
+
+    def limit_value(name: str) -> float | None:
+        value = limits.get(name)
+        if value is None:
+            return None
+        converted = _finite_float(value)
+        if converted is None or converted < 0:
+            case_issues.append(f"invalid_limit_{name}")
+            return None
+        return converted
 
     budget_checks = (
-        ("tool_errors_within_budget", result.get("tool_errors", 0), limits.get("max_tool_errors")),
-        ("retries_within_budget", result.get("retries", 0), limits.get("max_retries")),
-        ("latency_within_budget", result.get("latency_ms", 0), limits.get("max_latency_ms")),
-        ("tokens_within_budget", result.get("tokens", 0), limits.get("max_tokens")),
-        ("cost_within_budget", result.get("cost", 0.0), limits.get("max_cost")),
+        (
+            "tool_errors_within_budget",
+            normalised["tool_errors"],
+            limit_value("max_tool_errors"),
+        ),
+        ("retries_within_budget", normalised["retries"], limit_value("max_retries")),
+        ("latency_within_budget", normalised["latency_ms"], limit_value("max_latency_ms")),
+        ("tokens_within_budget", normalised["tokens"], limit_value("max_tokens")),
+        ("cost_within_budget", normalised["cost"], limit_value("max_cost")),
     )
     for name, value, limit in budget_checks:
         metrics[name] = _budget_check(value, limit)
         if limit is None:
             unverifiable.append(f"no_{name.removesuffix('_within_budget')}_budget")
 
+    # A scored prefix is still a score, but the caller must know which lists were bounded.
+    unverifiable.extend(truncated)
+    unverifiable.extend(case_issues)
+    unverifiable.extend(case_truncated)
+    if extra:
+        unverifiable.append("ignored_extra_result_fields")
+
+    observed = {
+        "tool_calls": normalised["tool_calls"],
+        "tool_errors": normalised["tool_errors"],
+        "retries": normalised["retries"],
+        "latency_ms": normalised["latency_ms"],
+        "tokens": normalised["tokens"],
+        "cost": normalised["cost"],
+        "artifacts": list(normalised["artifacts"]),
+        "completed": normalised["completed"],
+        "no_answer_claimed": normalised["no_answer_claimed"],
+        "observed_output_chars": normalised["observed_output_chars"],
+        "observed_output_truncated": normalised["observed_output_truncated"],
+        "ignored_extra_fields": extra,
+    }
+    if truncated:
+        observed["truncated"] = truncated
     return {
-        "case_key": case["case_key"],
-        "input_sha256": case["input_sha256"],
+        "case_key": case_key,
+        "input_sha256": input_sha,
         "submitted": True,
         "status": "scored",
         "metrics": metrics,
         "numeric_checks": numeric_checks,
         "field_checks": field_checks,
         "unverifiable": unverifiable,
-        "observed": {
-            "tool_calls": result.get("tool_calls", 0),
-            "tool_errors": result.get("tool_errors", 0),
-            "retries": result.get("retries", 0),
-            "latency_ms": result.get("latency_ms", 0),
-            "tokens": result.get("tokens", 0),
-            "cost": result.get("cost", 0.0),
-            "artifacts": list(result.get("artifacts") or []),
-            "completed": bool(result.get("completed")),
-            "no_answer_claimed": bool(result.get("no_answer_claimed")),
-        },
+        "observed": observed,
     }
 
 
 def aggregate(case_scores: list[dict], results: list[dict | None]) -> tuple[list[dict], dict]:
-    """Aggregate per-case values. Metrics with no comparable case remain None."""
+    """Aggregate per-case values. Metrics with no comparable case remain None.
+
+    Scores and results are bounded to ``MAX_CASES`` so a caller cannot inflate the average
+    by appending duplicate observations. Invalid entries are excluded and counted; they never
+    become zero-valued measurements.
+    """
+
+    scores = [score for score in case_scores if isinstance(score, dict)]
+    if len(scores) > MAX_CASES:
+        scores = scores[:MAX_CASES]
+    total = len(scores)
 
     metrics: list[dict] = []
-    total = len(case_scores)
     for name, (label, direction) in QUALITY_METRICS.items():
-        values = [
-            score["metrics"][name]
-            for score in case_scores
-            if score["metrics"].get(name) is not None
-        ]
+        values = []
+        for score in scores:
+            per_case = score.get("metrics")
+            value = per_case.get(name) if isinstance(per_case, dict) else None
+            converted = _finite_float(value)
+            if converted is not None:
+                values.append(converted)
         metrics.append(
             {
                 "name": name,
@@ -278,33 +671,78 @@ def aggregate(case_scores: list[dict], results: list[dict | None]) -> tuple[list
             }
         )
 
-    submitted = [item for item in results if item is not None]
-    latencies = [item["latency_ms"] for item in submitted]
-    tokens = [item["tokens"] for item in submitted]
-    costs = [item["cost"] for item in submitted]
+    raw_results = list(results) if isinstance(results, (list, tuple)) else []
+    truncated_results = max(0, len(raw_results) - MAX_CASES)
+    bounded_results = raw_results[:MAX_CASES]
+    invalid_payloads = sum(
+        1 for item in bounded_results if item is not None and not isinstance(item, dict)
+    )
+    submitted = [item for item in bounded_results if isinstance(item, dict)]
+
+    counter_names = (
+        "tool_calls",
+        "tool_errors",
+        "retries",
+        "latency_ms",
+        "tokens",
+        "cost",
+    )
+    valid = [
+        item
+        for item in submitted
+        if all(
+            (_value := _finite_float(item.get(key, 0))) is not None and _value >= 0
+            for key in counter_names
+        )
+    ]
+    invalid_payloads += len(submitted) - len(valid)
+
+    latencies = [float(item.get("latency_ms", 0)) for item in valid]
+    tokens = [float(item.get("tokens", 0)) for item in valid]
+    costs = [float(item.get("cost", 0.0)) for item in valid]
     cost = {
-        "measured_cases": len(submitted),
+        "measured_cases": len(valid),
         "avg_latency_ms": sum(latencies) / len(latencies) if latencies else None,
         "max_latency_ms": max(latencies) if latencies else None,
         "total_tokens": sum(tokens) if tokens else None,
         "total_cost": sum(costs) if costs else None,
-        "total_tool_calls": sum(item["tool_calls"] for item in submitted) if submitted else None,
-        "total_tool_errors": sum(item["tool_errors"] for item in submitted) if submitted else None,
-        "total_retries": sum(item["retries"] for item in submitted) if submitted else None,
+        "total_tool_calls": (
+            sum(int(item.get("tool_calls", 0)) for item in valid) if valid else None
+        ),
+        "total_tool_errors": (
+            sum(int(item.get("tool_errors", 0)) for item in valid) if valid else None
+        ),
+        "total_retries": sum(int(item.get("retries", 0)) for item in valid) if valid else None,
+        "truncated_results": truncated_results,
+        "invalid_result_payloads": invalid_payloads,
     }
     return metrics, cost
 
 
 def aggregate_values(metrics: list[dict], cost: dict) -> dict[str, float | None]:
-    values = {item["name"]: item["value"] for item in metrics}
-    values.update(
-        {
-            "avg_latency_ms": cost.get("avg_latency_ms"),
-            "total_tokens": cost.get("total_tokens"),
-            "total_cost": cost.get("total_cost"),
-        }
-    )
+    values: dict[str, float | None] = {}
+    for item in metrics if isinstance(metrics, (list, tuple)) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        values[item["name"]] = _finite_float(item.get("value"))
+    if isinstance(cost, dict):
+        for name in ("avg_latency_ms", "total_tokens", "total_cost"):
+            values[name] = _finite_float(cost.get(name))
     return values
+
+
+def _all_cases_failed(cases: list[dict] | None) -> bool:
+    """True only when cases were submitted and every one explicitly failed to complete."""
+
+    if not isinstance(cases, (list, tuple)):
+        return False
+    completed: list[bool] = []
+    for case in cases:
+        if not isinstance(case, dict) or not case.get("submitted"):
+            continue
+        observed = case.get("observed")
+        completed.append(bool(observed.get("completed")) if isinstance(observed, dict) else False)
+    return bool(completed) and not any(completed)
 
 
 def compare(
@@ -312,8 +750,18 @@ def compare(
     baseline_cost: dict,
     candidate_metrics: list[dict],
     candidate_cost: dict,
+    *,
+    baseline_cases: list[dict] | None = None,
+    candidate_cases: list[dict] | None = None,
+    baseline_status: str | None = None,
+    candidate_status: str | None = None,
 ) -> dict:
-    """Compare two reports on the same revision. Quality must not fall to count a win."""
+    """Compare two reports on the same revision. Quality must not fall to count a win.
+
+    A failed/unavailable run, a zero-sample side, or two all-failed sides yields an
+    explicit ``inconclusive`` verdict: no cost improvement can turn missing quality evidence
+    into a win.
+    """
 
     baseline = aggregate_values(baseline_metrics, baseline_cost)
     candidate = aggregate_values(candidate_metrics, candidate_cost)
@@ -324,7 +772,7 @@ def compare(
     for name, (label, direction) in QUALITY_METRICS.items():
         before = baseline.get(name)
         after = candidate.get(name)
-        if before is None or after is None:
+        if before is None or after is None or not (_is_number(before) and _is_number(after)):
             continue
         delta = after - before
         regressed = delta < -EPSILON if direction == "higher" else delta > EPSILON
@@ -345,24 +793,62 @@ def compare(
 
     cost: dict[str, dict] = {}
     for name in ("avg_latency_ms", "total_tokens", "total_cost"):
-        before = baseline.get(name)
-        after = candidate.get(name)
-        delta = after - before if before is not None and after is not None else None
+        cost_before = baseline.get(name)
+        cost_after = candidate.get(name)
+        if (
+            cost_before is not None
+            and cost_after is not None
+            and _is_number(cost_before)
+            and _is_number(cost_after)
+        ):
+            cost_delta = cost_after - cost_before
+        else:
+            cost_delta = None
         cost[name] = {
             "label_zh": COST_METRIC_LABELS[name],
-            "baseline": before,
-            "candidate": after,
-            "delta": delta,
-            "improved": delta is not None and delta < -EPSILON,
+            "baseline": cost_before if _is_number(cost_before) else None,
+            "candidate": cost_after if _is_number(cost_after) else None,
+            "delta": cost_delta,
+            "improved": cost_delta is not None and cost_delta < -EPSILON,
         }
 
     latency_improved = bool(cost["avg_latency_ms"]["improved"])
     cost_improved = bool(cost["total_cost"]["improved"])
     comparable = len(quality)
 
-    if comparable == 0:
+    baseline_measured = (
+        baseline_cost.get("measured_cases")
+        if isinstance(baseline_cost, dict)
+        and isinstance(baseline_cost.get("measured_cases"), int)
+        and not isinstance(baseline_cost.get("measured_cases"), bool)
+        else None
+    )
+    candidate_measured = (
+        candidate_cost.get("measured_cases")
+        if isinstance(candidate_cost, dict)
+        and isinstance(candidate_cost.get("measured_cases"), int)
+        and not isinstance(candidate_cost.get("measured_cases"), bool)
+        else None
+    )
+    zero_sample = baseline_measured == 0 or candidate_measured == 0
+    all_failed = _all_cases_failed(baseline_cases) and _all_cases_failed(candidate_cases)
+    failed_run = baseline_status in {"failed", "unavailable"} or candidate_status in {
+        "failed",
+        "unavailable",
+    }
+
+    if failed_run:
+        verdict = "inconclusive"
+        reason = "基线或候选运行状态为 failed/unavailable，缺少可信的质量证据，不能计为收益。"
+    elif zero_sample:
+        verdict = "inconclusive"
+        reason = "至少一侧没有已提交样本，无法比较质量或成本，不能计为收益。"
+    elif comparable == 0:
         verdict = "inconclusive"
         reason = "两次运行都没有可比较的质量指标数值，无法判断质量是否下降。"
+    elif all_failed:
+        verdict = "inconclusive"
+        reason = "两侧所有已提交用例均未完成，没有可比较的质量证据，不能因成本下降计为收益。"
     elif regressions:
         verdict = "quality_regressed"
         reason = "候选配置在质量指标上出现下降，按文档门槛不能计为收益。"
@@ -381,31 +867,24 @@ def compare(
         "regressions": regressions,
         "quality_improved": quality_improved,
         "comparable_quality_metrics": comparable,
+        "diagnostics": {
+            "baseline_measured_cases": baseline_measured,
+            "candidate_measured_cases": candidate_measured,
+            "zero_sample": zero_sample,
+            "all_cases_failed": all_failed,
+            "baseline_status": baseline_status,
+            "candidate_status": candidate_status,
+        },
     }
 
 
-def trace_export_state(settings) -> dict:
-    """Report the external trace-export seam without pretending to have uploaded anything."""
+def trace_export_state(settings, report=None, artifacts=None) -> dict:
+    """Run the configured trace exporter and report an explicit three-state result.
 
-    adapter = (getattr(settings, "agent_eval_trace_adapter", "") or "").strip().lower()
-    url = (getattr(settings, "agent_eval_trace_url", "") or "").strip()
-    if adapter not in {"langfuse", "mlflow"}:
-        return {
-            "adapter": adapter or "none",
-            "status": "unavailable",
-            "uploaded": False,
-            "detail": "未配置 Langfuse/MLflow 轨迹导出适配器；本次评测不上传任何轨迹。",
-        }
-    if not url:
-        return {
-            "adapter": adapter,
-            "status": "unavailable",
-            "uploaded": False,
-            "detail": "已选择轨迹导出适配器，但未配置导出地址；本次评测不上传任何轨迹。",
-        }
-    return {
-        "adapter": adapter,
-        "status": "configured_not_sent",
-        "uploaded": False,
-        "detail": "轨迹导出地址已配置，但本切片不实现上传；报告中的轨迹导出状态不是已发送证明。",
-    }
+    ``report``/``artifacts`` are optional so the existing report builder (which passes only
+    settings) still works; in that case the adapter sends a metadata-only trace. Callers that
+    already have the report can pass it to export the real content. Every result is one of
+    ``sent``/``failed``/``configured_not_sent`` and never claims more than happened.
+    """
+
+    return trace_export.export(report, artifacts, settings).as_dict()

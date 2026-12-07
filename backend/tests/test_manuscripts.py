@@ -9,6 +9,7 @@ import pytest
 from defusedxml.ElementTree import fromstring
 from pypdf import PdfReader
 
+from researchos.manuscript_chapters import section_structure
 from researchos.worker import Worker
 from tests.conftest import add_member
 from tests.pdf_samples import text_pdf
@@ -207,6 +208,60 @@ def test_xelatex_download_contains_chinese_and_literal_commands(owner):
         "".join(page.extract_text().split()) for page in PdfReader(BytesIO(result.content)).pages
     )
     assert "实验汇报" in text and "实验结果" in text and "input{private.txt}" in text
+
+
+def test_manuscript_version_exposes_deterministic_section_structure(owner, outsider):
+    """WRITE-06: ordered sections come only from saved ATX headings, per version."""
+    project, question = setup(owner)
+    base = f"{question}/manuscript"
+    outline = "# Introduction\n\n## Background\nbody\n### Deep\n"
+    draft = "# Abstract\ntext\n## Methods\n### Results\n"
+    saved = owner.client.put(
+        base,
+        json={"title": "Structured", "outline": outline, "draft": draft, "expected_version": 0},
+    )
+    assert saved.status_code == 200, saved.text
+    structure = saved.json()["structure"]
+    assert [
+        (row["source"], row["level"], row["title"], row["line"], row["offset"])
+        for row in structure
+    ] == [
+        ("outline", 1, "Introduction", 1, 0),
+        ("outline", 2, "Background", 3, 16),
+        ("outline", 3, "Deep", 5, 35),
+        ("draft", 1, "Abstract", 1, 0),
+        ("draft", 2, "Methods", 3, 16),
+        ("draft", 3, "Results", 4, 27),
+    ]
+    # The structure is bound to the version and read back identically by any reader.
+    read = outsider.client.get(f"{base}/versions/1")
+    assert read.status_code == 404
+    assert owner.client.get(f"{base}/versions/1").json()["structure"] == structure
+
+    # A version whose saved text has no headings reports an explicit empty list.
+    plain = owner.client.put(
+        base,
+        json={
+            "title": "Plain",
+            "outline": "plain outline",
+            "draft": "no headings",
+            "expected_version": 1,
+        },
+    ).json()
+    assert plain["structure"] == []
+    assert owner.client.get(f"{base}/versions/2").json()["structure"] == []
+    # Headings inside a fenced code block are text, not sections.
+    fenced = owner.client.put(
+        base,
+        json={
+            "title": "Fenced",
+            "draft": "```\n# not a heading\n```\n## Real",
+            "expected_version": 2,
+        },
+    ).json()
+    assert [(row["title"], row["level"]) for row in fenced["structure"]] == [("Real", 2)]
+    # Empty content yields no sections rather than fabricated chapters.
+    assert section_structure("", "") == []
 
 
 def test_manuscript_concurrent_create_and_diff_cap(owner):

@@ -10,6 +10,7 @@ If the optional ``temporal`` extra is not installed or ``TEMPORAL_ENABLED`` is f
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from researchos.config import Settings, get_settings
 
@@ -37,18 +38,25 @@ async def run_worker(settings: Settings | None = None) -> None:
     client = await Client.connect(
         settings.temporal_host.strip(), namespace=settings.temporal_namespace
     )
-    async with Worker(
-        client,
-        task_queue=settings.temporal_task_queue or TASK_QUEUE,
-        workflows=[NotificationWorkflow],
-        activities=[scan_notifications, deliver_notifications],
-    ):
-        log.info(
-            "temporal notification worker polling %s/%s",
-            settings.temporal_namespace,
-            settings.temporal_task_queue,
-        )
-        await _wait_forever()
+    # The activities use blocking PostgreSQL sessions; a small fixed pool bounds them
+    # exactly as documented (specs/temporal-workflows.md 3.3) instead of asyncio's default.
+    executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="researchos-activity")
+    try:
+        async with Worker(
+            client,
+            task_queue=settings.temporal_task_queue or TASK_QUEUE,
+            workflows=[NotificationWorkflow],
+            activities=[scan_notifications, deliver_notifications],
+            activity_executor=executor,
+        ):
+            log.info(
+                "temporal notification worker polling %s/%s",
+                settings.temporal_namespace,
+                settings.temporal_task_queue,
+            )
+            await _wait_forever()
+    finally:
+        executor.shutdown(wait=True)
 
 
 async def _wait_forever() -> None:

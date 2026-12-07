@@ -503,11 +503,11 @@ def _extract_claims(
             taken: list[tuple[int, int]] = []
             matches: list[tuple[int, int, str]] = []
             for name in usable_names:
-                for found in re.finditer(re.escape(name), sentence, re.IGNORECASE):
-                    if any(found.start() < right and left < found.end() for left, right in taken):
+                for match in re.finditer(re.escape(name), sentence, re.IGNORECASE):
+                    if any(match.start() < right and left < match.end() for left, right in taken):
                         continue
-                    taken.append((found.start(), found.end()))
-                    matches.append((found.start(), found.end(), name))
+                    taken.append((match.start(), match.end()))
+                    matches.append((match.start(), match.end(), name))
             for name_start, name_end, name in sorted(matches):
                 window_end = min(len(sentence), name_end + 40)
                 number_match = NUMBER.search(sentence[name_end:window_end])
@@ -568,7 +568,10 @@ def _extract_claims(
                 if len(claims) >= remaining:
                     return claims, 0
                 break
-            for pattern, kind in ((TABLE_REF, "table_ref"), (FIGURE_REF, "figure_ref")):
+            ref_patterns: tuple[
+                tuple[re.Pattern[str], Literal["table_ref", "figure_ref"]], ...
+            ] = ((TABLE_REF, "table_ref"), (FIGURE_REF, "figure_ref"))
+            for pattern, kind in ref_patterns:
                 found = pattern.search(sentence)
                 if not found:
                     continue
@@ -1289,10 +1292,13 @@ def _candidate_prompt(corpus: list[CandidatePaper], settings: Settings) -> str:
             cells = "".join(f"<cell>{model.xml_text(text)}</cell>" for text in paper.matrix)
             lines.append(f"<matrix>{cells}</matrix>")
         lines.append("<excerpt>")
+        # Bound each paper independently (spec 3.5): the global budget alone lets a paper with
+        # several blocks contribute MAX_EXCERPT_CHARS per block. All corpora share ``used``.
+        paper_used = 0
         for number, block in enumerate(paper.blocks, start=1):
-            if used >= budget:
+            if used >= budget or paper_used >= MAX_EXCERPT_CHARS:
                 break
-            room = min(MAX_EXCERPT_CHARS, budget - used)
+            room = min(MAX_EXCERPT_CHARS - paper_used, budget - used)
             text = block.text[:room]
             if not text:
                 continue
@@ -1300,6 +1306,7 @@ def _candidate_prompt(corpus: list[CandidatePaper], settings: Settings) -> str:
                 f'<block n="{number}" page="{block.page_no}">{model.xml_text(text)}</block>'
             )
             used += len(text)
+            paper_used += len(text)
         lines.append("</excerpt>")
         lines.append("</paper>")
         if used >= budget:
@@ -1365,7 +1372,10 @@ def _validate_candidates(
     for item in raw.candidates[:MAX_CLAIMS]:
         claims: list[ConflictClaimOut] = []
         valid = True
-        for label, raw_claim in (("claim_a", item.claim_a), ("claim_b", item.claim_b)):
+        claim_sides: tuple[
+            tuple[Literal["claim_a", "claim_b"], RawClaim], ...
+        ] = (("claim_a", item.claim_a), ("claim_b", item.claim_b))
+        for label, raw_claim in claim_sides:
             paper_id = _paper_uuid(raw_claim.paper_id)
             source = by_id.get(paper_id) if paper_id else None
             if source is None:
@@ -1396,8 +1406,9 @@ def _validate_candidates(
                     range=found,
                 )
             )
-        if not valid or len(claims) != 2:
-            dropped_candidates += 1
+        if not valid:
+            # Missing or forged quotes were already counted in ``dropped_quotes``. The spec
+            # reserves ``dropped_candidates`` for two claims drawn from the same paper.
             continue
         if claims[0].paper_id == claims[1].paper_id:
             dropped_candidates += 1

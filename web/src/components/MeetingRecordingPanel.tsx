@@ -13,6 +13,7 @@ import type {
   RecordingChunk,
   RecordingStatus,
   Transcript,
+  TranscriptSegment,
 } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
@@ -313,10 +314,24 @@ function TranscriptSection({
   reloadStatus: () => Promise<void>;
 }) {
   const base = `/projects/${projectId}/meetings/${meetingId}`;
+  const PAGE = 500;
+  const [offset, setOffset] = useState(0);
+  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const transcript = useResource(
-    () => api<Transcript>(`${base}/transcript`),
-    `${projectId}:${meetingId}:transcript`,
+    (signal) => api<Transcript>(`${base}/transcript?limit=${PAGE}&offset=${offset}`, { signal }),
+    `${projectId}:${meetingId}:transcript:${offset}`,
   );
+  useEffect(() => {
+    if (!transcript.data) return;
+    setSegments((previous) => {
+      if (offset === 0) return transcript.data!.items;
+      const seen = new Set(previous.map((item) => item.id));
+      return [...previous, ...transcript.data!.items.filter((item) => !seen.has(item.id))];
+    });
+  }, [transcript.data, offset]);
+  useEffect(() => {
+    setOffset(0);
+  }, [projectId, meetingId]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [error, setError] = useState<ApiFailure | null>(null);
   const [busy, setBusy] = useState(false);
@@ -379,12 +394,13 @@ function TranscriptSection({
         ],
       });
       setDraft({ ...draft, text: "" });
-      await transcript.reload();
+      if (offset === 0) await transcript.reload();
+      else setOffset(0);
       await reloadStatus();
     });
   }
 
-  const items = transcript.data?.items ?? [];
+  const items = segments;
 
   return (
     <div className="stack" data-testid="transcript-section">
@@ -414,6 +430,21 @@ function TranscriptSection({
             </li>
           ))}
         </ul>
+      )}
+      {transcript.data && transcript.data.total > items.length && (
+        <div className="row small" data-testid="transcript-truncated">
+          <span className="muted">
+            已显示 {items.length} / {transcript.data.total} 段。
+          </span>
+          <button
+            type="button"
+            data-testid="transcript-load-more"
+            disabled={transcript.loading}
+            onClick={() => setOffset(items.length)}
+          >
+            {transcript.loading ? "加载中…" : "加载更多"}
+          </button>
+        </div>
       )}
       {transcript.data && transcript.data.speakers.length > 0 && (
         <details>

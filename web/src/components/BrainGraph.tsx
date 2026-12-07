@@ -15,7 +15,8 @@ import styles from "./BrainGraph.module.css";
 
 type NodeType =
   | "paper" | "method" | "experiment" | "dataset" | "note"
-  | "decision" | "meeting" | "question" | "hypothesis" | "technique" | "draft";
+  | "decision" | "meeting" | "question" | "hypothesis" | "technique" | "draft"
+  | "author" | "direction";
 type Relation = "支持" | "反驳" | "改进" | "派生" | "验证" | "复用" | "对比" | "冲突" | "依赖";
 
 type Provenance = {
@@ -79,13 +80,13 @@ type GraphResponse = {
 };
 
 const TYPE_ORDER: NodeType[] = [
-  "paper", "method", "experiment", "dataset", "note",
+  "paper", "author", "direction", "method", "experiment", "dataset", "note",
   "decision", "meeting", "question", "hypothesis", "technique", "draft",
 ];
 const TYPE_LABELS: Record<NodeType, string> = {
-  paper: "论文", method: "方法", experiment: "实验", dataset: "数据集", note: "笔记",
-  decision: "决策", meeting: "会议", question: "问题", hypothesis: "假设", technique: "技术",
-  draft: "草稿",
+  paper: "论文", author: "作者", direction: "方向", method: "方法", experiment: "实验",
+  dataset: "数据集", note: "笔记", decision: "决策", meeting: "会议", question: "问题",
+  hypothesis: "假设", technique: "技术", draft: "草稿",
 };
 const OBJECT_LABELS: Record<string, string> = {
   paper: "论文",

@@ -8,10 +8,11 @@ Archived projects stay readable because the twin describes what was recorded, no
 
 import uuid
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Literal, NamedTuple
 
-from sqlalchemy import func, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.orm import Session
 
 from researchos.models import (
@@ -362,6 +363,8 @@ def _activity(
         count, refs = builder(db, scope, user_id, since, until)
         raw.append((key, label, count, refs))
     total = sum(count for _, _, count, _ in raw)
+    status: Literal["ok", "insufficient"]
+    reason: Literal["no_recorded_activity", "insufficient_activity"] | None
     if total == 0:
         status, reason = "insufficient", "no_recorded_activity"
     elif total < MIN_ACTIVITY:
@@ -395,14 +398,14 @@ def _activity(
 
 
 def _coverage_groups(
-    rows: list[tuple[uuid.UUID, uuid.UUID, str | None, str | None, int | None, datetime]],
+    rows: Sequence[Row[uuid.UUID, uuid.UUID, str | None, str | None, int | None, datetime]],
     total: int,
     kind: str,
 ) -> list[DigitalTwinCoverageGroup]:
     counts: dict[str, int] = defaultdict(int)
     labels: dict[str, str] = {}
     refs: dict[str, list[uuid.UUID]] = defaultdict(list)
-    for paper_id, project_id, title, venue, year, _created_at in rows:
+    for paper_id, _project_id, _title, venue, year, _created_at in rows:
         if kind == "venue":
             key = venue.strip() if venue and venue.strip() else "unknown"
             label = key if key != "unknown" else "未记录来源"
@@ -448,6 +451,8 @@ def _coverage(
     truncated = len(rows) > PAPER_SCAN_LIMIT
     scanned = list(rows[:PAPER_SCAN_LIMIT])
     total = len(scanned)
+    status: Literal["ok", "insufficient"]
+    reason: Literal["no_papers", "small_sample"] | None
     if total == 0:
         status, reason = "insufficient", "no_papers"
     elif total < MIN_PAPERS:
@@ -530,6 +535,8 @@ def _rhythm(
                 best = index
         return best
 
+    status: Literal["ok", "insufficient"]
+    reason: Literal["no_events", "small_sample"] | None
     if total == 0:
         status, reason = "insufficient", "no_events"
     elif total < MIN_RHYTHM_EVENTS:

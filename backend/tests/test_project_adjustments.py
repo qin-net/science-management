@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from tests.conftest import Account, add_member, sign_up
 from tests.test_overview import archive, overview
 
+
 def today():
     return datetime.now(UTC).date()
 
@@ -337,7 +338,9 @@ def test_b9_suggestions_are_ordered_bounded_and_do_not_leak(owner: Account):
 
     data = adjustments(owner, project)
     severities = [item["severity"] for item in data["suggestions"]]
-    assert severities == sorted(severities, key=lambda item: {"critical": 0, "warning": 1, "info": 2}[item])
+    assert severities == sorted(
+        severities, key=lambda item: {"critical": 0, "warning": 1, "info": 2}[item]
+    )
     assert data["suggestions"][0]["kind"] == "critical_path_task"
     assert len(data["suggestions"]) <= data["suggestion_limit"] == 20
     # Twelve overdue tasks are capped per category, not by the evidence limit.

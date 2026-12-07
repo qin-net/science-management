@@ -129,11 +129,14 @@ from fastapi.testclient import TestClient
 from researchos.main import app
 from researchos.worker import Worker
 
-pg_ctl, pgdata = sys.argv[1], sys.argv[2]
+pg_ctl, pgdata, run_as = sys.argv[1], sys.argv[2], sys.argv[3]
+extra = {"user": run_as} if run_as else {}
 client = TestClient(app)
 Worker().beat()
 before = client.get("/health/ready")
-subprocess.run([pg_ctl, "-D", pgdata, "-m", "fast", "stop"], check=True, capture_output=True)
+subprocess.run(
+    [pg_ctl, "-D", pgdata, "-m", "fast", "stop"], check=True, capture_output=True, **extra
+)
 after = client.get("/health/ready")
 print(json.dumps({"before": [before.status_code, before.json()],
                   "after": [after.status_code, after.json(), after.text]}))
@@ -147,8 +150,10 @@ def test_e4_ready_reports_a_database_that_stops_after_startup():
     from pgserver import postgres_server
 
     pgdata = Path(tempfile.mkdtemp(prefix="researchos-stop-"))
+    run_as = ""
     try:
         server = pgserver.get_server(pgdata, cleanup_mode=None)
+        run_as = server.system_user or ""
         url = server.get_uri().replace("postgresql://", "postgresql+psycopg://", 1)
         env = {**os.environ, "DATABASE_URL": url}
         subprocess.run(
@@ -161,7 +166,7 @@ def test_e4_ready_reports_a_database_that_stops_after_startup():
         )
         pg_ctl = str(Path(postgres_server.POSTGRES_BIN_PATH) / "pg_ctl")
         result = subprocess.run(
-            [sys.executable, "-c", STOP_DATABASE_SCRIPT, pg_ctl, str(pgdata)],
+            [sys.executable, "-c", STOP_DATABASE_SCRIPT, pg_ctl, str(pgdata), run_as],
             cwd=BACKEND_DIR,
             env=env,
             capture_output=True,
@@ -181,6 +186,7 @@ def test_e4_ready_reports_a_database_that_stops_after_startup():
                 "stop",
             ],
             capture_output=True,
+            **({"user": run_as} if run_as else {}),
         )
         shutil.rmtree(pgdata, ignore_errors=True)
 

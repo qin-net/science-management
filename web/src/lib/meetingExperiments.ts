@@ -2,7 +2,7 @@ import { api, ApiFailure, fetchFile } from "./api";
 import { metricPlot, type MetricValues } from "./experimentMetricPlot";
 
 type RunOption = {
-  id: string; title: string; created_at: string; outcome: "completed" | "failed";
+  id: string; title: string; created_at: string; outcome: "pending" | "completed" | "failed";
 };
 
 type InputVersion = { id: string; name: string; version: string; sha256: string | null };

@@ -47,7 +47,9 @@ UNAVAILABLE_MESSAGE = (
     "No code-test runner endpoint is configured (CODE_TEST_RUNNER_URL); tests were not run."
 )
 RUNNER_ERROR_CODE = "code_test_runner_error"
-RUNNER_ERROR_MESSAGE = "The code-test runner bridge could not be reached or returned an invalid response."
+RUNNER_ERROR_MESSAGE = (
+    "The code-test runner bridge could not be reached or returned an invalid response."
+)
 TIMEOUT_CODE = "code_test_timeout"
 TIMEOUT_MESSAGE = "The code-test runner did not finish within the requested timeout."
 CAVEAT = (
@@ -388,7 +390,7 @@ class HttpCodeTestRunner:
             "timeout_seconds": job.timeout_seconds,
             "files": list(job.files),
         }
-        request = Request(
+        request = Request(  # noqa: S310 - operator-configured runner URL
             f"{self._base}/test-runs",
             data=json.dumps(payload).encode("utf-8"),
             method="POST",

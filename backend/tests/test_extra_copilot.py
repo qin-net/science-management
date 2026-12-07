@@ -9,11 +9,13 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import defusedxml.ElementTree as ET
+
 from researchos.db import session_factory
 from researchos.models import Meeting, Note, Paper, Project, ResearchEvent, Task
 from tests.conftest import Account, add_member, sign_up
 from tests.fake_model import ModelReply, message_reply
-from tests.test_ask import calls_in_db
+from tests.test_ask import add_project_memory, add_user_memory, calls_in_db
 
 AT = datetime(2026, 12, 3, 8, 0, tzinfo=UTC)
 
@@ -430,3 +432,42 @@ def test_c10_unknown_answers_are_empty_not_invented(owner: Account, model_api):
     assert data["answerable"] is False
     assert data["segments"] == []
     assert data["dropped_citations"] == 0
+
+
+def test_brain07_copilot_prompt_carries_user_and_project_memory(owner: Account, model_api):
+    project = owner.new_project("Alpha")["id"]
+    task = seed(owner, project, "task", title="A real task")
+    memory = add_user_memory(owner, "lightweight vision models")
+    project_memory = add_project_memory(
+        owner, project, "Small model", kind="constraint", body="phone budget"
+    )
+    reply(model_api, [{"text": "有依据。", "source_ids": [task]}])
+
+    response = ask(owner, project_id=project)
+    assert response.status_code == 200, response.text
+    sent = prompt(model_api)
+    root = ET.fromstring(f"<root>{sent}</root>")
+    assert root.find("user_memories") is not None and root.find("project_memory") is not None
+    assert f"[memory:{memory['id']}]" in sent
+    assert f"[project-memory:{project_memory['id']}] constraint" in sent
+    assert "lightweight vision models" in sent and "phone budget" in sent
+    assert "saved context, not evidence" in model_api.calls[0].body["system"]
+
+    # Memories never become citable: evidence is rebuilt from the real <source> rows only.
+    evidence = response.json()["segments"][0]["evidence"]
+    assert [item["id"] for item in evidence] == [task]
+    assert {item["kind"] for item in evidence} == {"task"}
+
+
+def test_brain07_copilot_without_project_scope_omits_project_memory(owner: Account, model_api):
+    project = owner.new_project("Alpha")["id"]
+    seed(owner, project, "task", title="A real task")
+    add_user_memory(owner, "workspace-wide preference", "preference")
+    add_project_memory(owner, project, "Small model", kind="constraint", body="phone budget")
+    reply(model_api, [], answerable=False)
+
+    response = ask(owner)
+    assert response.status_code == 200, response.text
+    sent = prompt(model_api)
+    assert "<user_memories>" in sent and "<project_memory>" not in sent
+    assert "workspace-wide preference" in sent and "phone budget" not in sent

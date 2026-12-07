@@ -236,12 +236,12 @@ def _parse(source: str, label: str, text: str) -> list[_Line]:
 
 def _det_id(rule: str, line: _Line, offset: int, extra: str) -> str:
     raw = f"{rule}|{line.source}|{line.index}|{offset}|{extra}".encode()
-    return f"det-{hashlib.sha1(raw).hexdigest()[:12]}"
+    return f"det-{hashlib.sha1(raw, usedforsecurity=False).hexdigest()[:12]}"
 
 
 def _model_id(category: str, section: str, offset: int, quote: str, reason: str) -> str:
     raw = f"{category}|{section}|{offset}|{quote}|{reason}".encode()
-    return f"ai-{hashlib.sha1(raw).hexdigest()[:12]}"
+    return f"ai-{hashlib.sha1(raw, usedforsecurity=False).hexdigest()[:12]}"
 
 
 def _evidence(line: _Line, start: int | None, end: int | None, note: str | None = None) -> Evidence:
@@ -301,7 +301,8 @@ def _structure_issues(
     outline_headings = [line for line in parsed["outline"] if line.level is not None]
     chosen = draft_headings if draft_headings else outline_headings
     if not chosen and not chapters:
-        anchor = (parsed["draft"] or parsed["outline"] or [None])[0]
+        available_lines = parsed["draft"] or parsed["outline"]
+        anchor = available_lines[0] if available_lines else None
         if anchor is not None:
             findings.append(
                 _issue(
@@ -495,7 +496,9 @@ def _citation_issues(
                     end=min(len(line.text), start + len(_CITE_START)),
                     extra="invalid-marker",
                     reason="引用标记格式无效，应为 [[cite:键]]。",
-                    suggested_fix="把引用标记改成 [[cite:键]]，键只能包含字母、数字、下划线或连字符。",
+                    suggested_fix=(
+                        "把引用标记改成 [[cite:键]]，键只能包含字母、数字、下划线或连字符。"
+                    ),
                 )
             )
     return findings, "ran", None
@@ -554,11 +557,11 @@ def _numeric_cross_reference_issues(
         for line in parsed[source]:
             if line.level is None or not line.title:
                 continue
-            match = _NUMBERED_HEADING.match(line.title) or _CHINESE_NUMBERED_HEADING.match(
+            heading_match = _NUMBERED_HEADING.match(
                 line.title
-            )
-            if match:
-                numbered.add(match.group(1))
+            ) or _CHINESE_NUMBERED_HEADING.match(line.title)
+            if heading_match:
+                numbered.add(heading_match.group(1))
 
     section_findings: list[Issue] = []
     section_refs = 0
@@ -569,11 +572,11 @@ def _numeric_cross_reference_issues(
             for match in pattern.finditer(line.text):
                 section_refs += 1
                 number = match.group(1)
-                marker = ("section", number, line.source, line.index, match.start())
-                if marker in reported:
+                section_marker = ("section", number, line.source, line.index, match.start())
+                if section_marker in reported:
                     continue
                 if not numbered:
-                    reported.add(marker)
+                    reported.add(section_marker)
                     section_findings.append(
                         _issue(
                             rule="numeric_cross_reference",
@@ -590,7 +593,7 @@ def _numeric_cross_reference_issues(
                         )
                     )
                 elif number not in numbered:
-                    reported.add(marker)
+                    reported.add(section_marker)
                     section_findings.append(
                         _issue(
                             rule="numeric_cross_reference",
@@ -675,7 +678,10 @@ def _terminology_issues(
             continue
         seen_terms.add(canonical.casefold())
         usable += 1
-        pattern = re.compile(re.escape(canonical), re.IGNORECASE)
+        # Whitespace inside a canonical term is allowed to vary, so "machine  learning"
+        # is still recognised as a variant of the glossary term "machine learning".
+        tokens = canonical.split()
+        pattern = re.compile(r"\s+".join(re.escape(token) for token in tokens), re.IGNORECASE)
         variant: tuple[_Line, int, int, str] | None = None
         canonical_hit: tuple[_Line, int, int] | None = None
         for line in all_lines:
@@ -948,7 +954,7 @@ def assess_manuscript(
         name: sum(issue.severity == name for issue in ordered)
         for name in ("high", "medium", "low")
     }
-    category_counts = {
+    category_counts: dict[str, int] = {
         category: sum(issue.category == category for issue in ordered)
         for category in CATEGORY_ORDER
     }

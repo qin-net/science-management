@@ -12,7 +12,7 @@ templates come from fixed, tested catalogs.
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -490,8 +490,8 @@ def completions(
     return CompletionsOut(
         bibliography=bibliography[:MAX_BIBLIOGRAPHY_COMPLETIONS],
         bibliography_truncated=len(rows) > MAX_BIBLIOGRAPHY_COMPLETIONS,
-        formulas=formula_catalog(),
-        templates=template_catalog(),
+        formulas=cast(list[FormulaOut], formula_catalog()),
+        templates=cast(list[TemplateOut], template_catalog()),
     )
 
 

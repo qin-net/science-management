@@ -12,7 +12,7 @@ from math import isfinite
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from sqlalchemy import case, func, literal, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.orm import Session
 
 from researchos.db import get_db
@@ -172,16 +172,12 @@ def experiment_progress(
     response.headers["Cache-Control"] = PRIVATE
     now = datetime.now(UTC)
     today = now.date()
-    since = datetime.combine(
-        today - timedelta(days=RECENT_FAILURE_DAYS - 1), time.min, tzinfo=UTC
-    )
+    since = datetime.combine(today - timedelta(days=RECENT_FAILURE_DAYS - 1), time.min, tzinfo=UTC)
 
     # Archived projects are read-only history, excluded exactly like the overview's active set.
     active = list(
         db.scalars(
-            select(Project).where(
-                Project.workspace_id == workspace_id, Project.status == "active"
-            )
+            select(Project).where(Project.workspace_id == workspace_id, Project.status == "active")
         )
     )
     names = {project.id: project.name for project in active}
@@ -203,12 +199,15 @@ def experiment_progress(
         )
 
     outcome = ExperimentRun.record["outcome"].astext
+    # A pending rerun has not produced an observation yet: it is not progress evidence, so it
+    # never counts and never becomes a project's latest run or metrics snapshot.
+    not_pending = outcome.is_distinct_from("pending")
     # One grouped query for all active projects, never one query per project.
     counts: dict[tuple[uuid.UUID, str], int] = {
         (project_id, value): count
         for project_id, value, count in db.execute(
             select(ExperimentRun.project_id, outcome, func.count())
-            .where(ExperimentRun.project_id.in_(active_ids))
+            .where(ExperimentRun.project_id.in_(active_ids), not_pending)
             .group_by(ExperimentRun.project_id, outcome)
         ).all()
     }
@@ -219,8 +218,8 @@ def experiment_progress(
     # The newest run per project, and the newest run that actually stored metrics.
     latest_rows = db.scalars(
         select(ExperimentRun)
-        .where(ExperimentRun.project_id.in_(active_ids))
-        .distinct(ExperimentRun.project_id)
+        .where(ExperimentRun.project_id.in_(active_ids), not_pending)
+        .ext(distinct_on(ExperimentRun.project_id))
         .order_by(
             ExperimentRun.project_id,
             ExperimentRun.created_at.desc(),
@@ -237,8 +236,8 @@ def experiment_progress(
     has_metrics = func.jsonb_array_length(metrics_value) > 0
     metric_rows = db.scalars(
         select(ExperimentRun)
-        .where(ExperimentRun.project_id.in_(active_ids), has_metrics)
-        .distinct(ExperimentRun.project_id)
+        .where(ExperimentRun.project_id.in_(active_ids), has_metrics, not_pending)
+        .ext(distinct_on(ExperimentRun.project_id))
         .order_by(
             ExperimentRun.project_id,
             ExperimentRun.created_at.desc(),
@@ -284,8 +283,7 @@ def experiment_progress(
         ProgressProject(
             id=project.id,
             name=project.name,
-            runs=counts.get((project.id, "completed"), 0)
-            + counts.get((project.id, "failed"), 0),
+            runs=counts.get((project.id, "completed"), 0) + counts.get((project.id, "failed"), 0),
             completed=counts.get((project.id, "completed"), 0),
             failed=counts.get((project.id, "failed"), 0),
             recent_failures=recent_by_project.get(project.id, 0),

@@ -350,6 +350,7 @@ def test_health_failure_does_not_leak_credentials(settings, monkeypatch):
     settings.set(redis_url="redis://user:hunter2@127.0.0.1:6399/0")
     checks = run_checks()
     assert checks["redis"]["status"] == "failed"
+    assert checks["redis"]["detail"] == "unreachable (ConnectionError)"
     assert "hunter2" not in str(checks)
     assert "127.0.0.1" not in str(checks)
     redis_client.reset_client()

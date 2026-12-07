@@ -1,7 +1,12 @@
-"""Task drafts from the model: proposed, never stored; a member accepts each one (specs/015)."""
+"""Task drafts from the model: proposed, never stored; a member accepts each one (specs/015).
+
+Unusable drafts and near-duplicates of stored tasks or earlier drafts are dropped and counted
+in ``dropped_drafts``, the response field clients already receive; the HTTP contract does not
+change.
+"""
 
 import uuid
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
@@ -9,6 +14,7 @@ from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from researchos import model
+from researchos.api.analytics import _title_tokens
 from researchos.api.ask import Source, build_prompt, collect_sources, evidence_for
 from researchos.api.tasks import _writable_project
 from researchos.config import Settings, get_settings
@@ -28,6 +34,15 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["task-drafts"])
 
 MAX_TASKS_SENT = 100
 MAX_DRAFTS = 10
+
+# Near-duplicate titles are compared with the same casefolded word/CJK-bigram tokenization the
+# project analytics use. Cosine similarity keeps a Chinese paraphrase whose words are reordered
+# close to the original even though its bigram set is not identical. The comparison is done in
+# integer arithmetic so the same pair always produces the same answer.
+DUPLICATE_PERCENT = 85
+# Cancelled is this product's only archive-like task state (specs/004); a cancelled task no
+# longer reserves its title.
+ARCHIVED_TASK_STATUSES = ("cancelled",)
 
 DRAFT_QUESTIONS = {
     "zh": "请用中文为这个项目提出接下来最值得做的任务草案。",
@@ -135,33 +150,62 @@ def _clean(value: str, *, single_line: bool = False) -> str:
     return kept.strip()
 
 
+def _same_title(left: set[str], right: set[str]) -> bool:
+    """Cosine similarity >= DUPLICATE_PERCENT, compared without floating point.
+
+    ``shared / sqrt(len(left) * len(right)) >= 0.85`` is squared and scaled by 10000 so the
+    boundary is exact. Empty token sets never match.
+    """
+    if not left or not right:
+        return False
+    shared = len(left & right)
+    return (
+        shared * shared * 10000
+        >= DUPLICATE_PERCENT * DUPLICATE_PERCENT * len(left) * len(right)
+    )
+
+
+class Presented(NamedTuple):
+    output: TaskDraftsOut
+    # Drafts that passed field validation, before duplicate and cap filtering. The endpoint
+    # retries once when the model returned drafts but every one was unusable.
+    valid: int
+
+
 def _present(
     result: model.ModelResult[RawDrafts],
     sources: dict[int, Source],
     tasks: list[Task],
     open_count: int,
-) -> TaskDraftsOut:
-    taken = {" ".join(task.title.split()).casefold() for task in tasks}
+    existing_titles: list[set[str]],
+) -> Presented:
+    # Duplicates against stored tasks and earlier drafts are dropped and counted in
+    # ``dropped_drafts``, exactly like the old exact-title check; the first occurrence wins,
+    # which makes the outcome independent of dictionary or database ordering.
+    taken = list(existing_titles)
     drafts: list[TaskDraftOut] = []
     kept_at: dict[int, int] = {}  # the model's position of a draft -> its position in our list
     dropped_drafts = 0
     dropped_refs = 0
+    valid = 0
     for position, raw in enumerate(result.answer.drafts):
         title = _clean(raw.title, single_line=True)
         description = _clean(raw.description)
         rationale = _clean(raw.rationale)
-        key = title.casefold()
         if (
             not title
             or len(title) > 200
             or len(description) > 5000
             or len(rationale) > 2000
-            or key in taken
-            or len(drafts) >= MAX_DRAFTS
         ):
             dropped_drafts += 1
             continue
-        taken.add(key)
+        valid += 1
+        tokens = _title_tokens(title)
+        if len(drafts) >= MAX_DRAFTS or any(_same_title(tokens, seen) for seen in taken):
+            dropped_drafts += 1
+            continue
+        taken.append(tokens)
 
         evidence, unknown = evidence_for(raw.block_numbers, sources)
         dropped_refs += unknown
@@ -195,14 +239,19 @@ def _present(
                 after_drafts=after_drafts,
             )
         )
-    return TaskDraftsOut(
-        drafts=drafts,
-        dropped_drafts=dropped_drafts,
-        dropped_references=dropped_refs,
-        tasks_sent=len(tasks),
-        tasks_open=open_count,
-        model=result.model,
-        usage=AskUsageOut(input_tokens=result.input_tokens, output_tokens=result.output_tokens),
+    return Presented(
+        output=TaskDraftsOut(
+            drafts=drafts,
+            dropped_drafts=dropped_drafts,
+            dropped_references=dropped_refs,
+            tasks_sent=len(tasks),
+            tasks_open=open_count,
+            model=result.model,
+            usage=AskUsageOut(
+                input_tokens=result.input_tokens, output_tokens=result.output_tokens
+            ),
+        ),
+        valid=valid,
     )
 
 
@@ -239,6 +288,19 @@ def propose(
             {"characters": len(prompt), "limit": settings.model_context_chars},
         )
 
+    # Duplicate detection covers every task still in play, not only the open ones shown to the
+    # model: a done task still makes its title redundant, while a cancelled task does not.
+    existing_titles = [
+        _title_tokens(title)
+        for title in db.scalars(
+            select(Task.title).where(
+                Task.project_id == project.id,
+                Task.status.not_in(ARCHIVED_TASK_STATUSES),
+            )
+        )
+        if title and title.strip()
+    ]
+
     model.require_configured(settings)
     call = model.charge(
         db,
@@ -248,17 +310,46 @@ def propose(
         project_id=project.id,
         kind="task_draft",
     )
-    try:
-        result = model.call(
-            settings,
-            system=SYSTEM_PROMPT,
-            user_message=prompt,
-            schema=DRAFTS_SCHEMA,
-            parse=RawDrafts,
-        )
-        drafts = _present(result, {source.number: source for source in sources}, tasks, open_count)
-    except model.ModelFailure as failure:
+    source_map = {source.number: source for source in sources}
+    # One charge, at most two provider attempts. Only an unusable answer is retried: parse
+    # errors (``bad_output``) and a batch whose every draft fails validation. Timeouts,
+    # refusals, busy/auth/upstream errors are paid for and returned as they are, so the
+    # gateway's own transient-fault retry (``model_max_attempts``) is disabled for these
+    # attempts; otherwise a timeout or 5xx would be billed twice before this endpoint decided.
+    attempt_settings = settings.model_copy(update={"model_max_attempts": 1})
+    result = None
+    presented: Presented | None = None
+    failure: model.ModelFailure | None = None
+    for attempt in range(2):
+        try:
+            candidate = model.call(
+                attempt_settings,
+                system=SYSTEM_PROMPT,
+                user_message=prompt,
+                schema=DRAFTS_SCHEMA,
+                parse=RawDrafts,
+            )
+            proposal = _present(candidate, source_map, tasks, open_count, existing_titles)
+        except model.ModelFailure as caught:
+            failure = caught
+        else:
+            if proposal.valid == 0 and candidate.answer.drafts:
+                failure = model.ModelFailure(
+                    ApiError(
+                        502, "model_bad_output", "the model returned an answer that cannot be used"
+                    ),
+                    "bad_output",
+                    candidate.request_id,
+                )
+            else:
+                result, presented = candidate, proposal
+                break
+        if failure.error_class != "bad_output" or attempt == 1:
+            break
+
+    if presented is None:
+        assert failure is not None
         model.finish(db, call, result=None, failure=failure)
         raise failure.error from None
     model.finish(db, call, result=result)
-    return drafts
+    return presented.output

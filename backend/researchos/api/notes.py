@@ -25,7 +25,9 @@ from researchos.security import ROLE_RANK, current_user, require_project
 router = APIRouter(prefix="/projects/{project_id}", tags=["notes"])
 MAX_SELECTION_BLOCKS = 16
 MAX_SELECTION_CHARS = 20_000
+# (version, current parse job, page, content hash) and its hash-free fallback key.
 BlockLocation = tuple[uuid.UUID, uuid.UUID, int, str]
+PageLocation = tuple[uuid.UUID, uuid.UUID, int]
 
 
 def _kind(note: Note) -> str:
@@ -51,7 +53,16 @@ def _snapshot(note: Note) -> dict:
 
 
 def _match_block(matches: list[PaperBlock], snapshot: dict) -> PaperBlock | None:
+    # Candidates may come from the page-level fallback when a re-parse changed the content
+    # hash. The stored text is still the strongest signal; a different text means stale.
+    text = snapshot.get("text")
+    if text is not None:
+        same_text = [block for block in matches if block.text == text]
+        if not same_text:
+            return None
+        matches = same_text
     if not snapshot.get("range"):
+        # Historical whole-block anchors keep pointing at the first duplicate, as before.
         return min(matches, key=lambda block: block.seq, default=None)
     previous_box = snapshot.get("bbox")
     if len(matches) == 1 and not previous_box:
@@ -63,6 +74,11 @@ def _match_block(matches: list[PaperBlock], snapshot: dict) -> PaperBlock | None
 def _location(version: PaperVersion, snapshot: dict) -> BlockLocation:
     assert version.current_parse_job_id is not None
     return (version.id, version.current_parse_job_id, snapshot["page_no"], snapshot["content_hash"])
+
+
+def _page_location(version: PaperVersion, snapshot: dict) -> PageLocation:
+    assert version.current_parse_job_id is not None
+    return (version.id, version.current_parse_job_id, snapshot["page_no"])
 
 
 def _match_segment(matches: list[PaperBlock], snapshot: dict) -> PaperBlock | None:
@@ -88,7 +104,10 @@ def _segment_out(snapshot: dict, block: PaperBlock | None) -> NoteAnchorSegmentO
 
 
 def _anchor_out(
-    snapshot: dict, version: PaperVersion, found: dict[BlockLocation, list[PaperBlock]]
+    snapshot: dict,
+    version: PaperVersion,
+    found: dict[BlockLocation, list[PaperBlock]],
+    by_page: dict[PageLocation, list[PaperBlock]],
 ) -> NoteAnchorOut:
     snapshots = [snapshot, *snapshot.get("continuations", [])]
     composite = len(snapshots) > 1
@@ -96,6 +115,8 @@ def _anchor_out(
     status = "unparsed"
     if version.current_parse_job_id is not None:
         for item in snapshots:
+            # A changed content hash means the anchor's original block is gone. Re-binding
+            # from a same-page lookalike would hide that change, so only the exact hash counts.
             candidates = found.get(_location(version, item), [])
             block = (
                 _match_segment(candidates, item) if composite else _match_block(candidates, item)
@@ -148,32 +169,38 @@ def _render(
     if version_ids:
         found_versions = db.scalars(select(PaperVersion).where(PaperVersion.id.in_(version_ids)))
         versions = {v.id: v for v in found_versions}
-    locations: set[BlockLocation] = set()
+    pages: set[PageLocation] = set()
     for n in notes:
         version = versions[n.version_id] if n.version_id else None
         if n.anchor and version and version.current_parse_job_id:
             for item in [n.anchor, *n.anchor.get("continuations", [])]:
-                locations.add(_location(version, item))
+                pages.add(_page_location(version, item))
     found: dict[BlockLocation, list[PaperBlock]] = defaultdict(list)
-    if locations:
+    by_page: dict[PageLocation, list[PaperBlock]] = defaultdict(list)
+    if pages:
+        # Query by page rather than by hash so a re-parse that changes block hashes can still
+        # re-bind by text and reliable block position. Blocks are grouped by both keys below.
         location = tuple_(
             PaperBlock.paper_version_id,
             PaperBlock.parse_job_id,
             PaperBlock.page_no,
-            PaperBlock.content_hash,
         )
-        blocks_query = select(PaperBlock).where(
-            location.in_(locations),
-            PaperBlock.project_id == project.id,
-            PaperBlock.workspace_id == project.workspace_id,
+        blocks_query = (
+            select(PaperBlock)
+            .where(
+                location.in_(pages),
+                PaperBlock.project_id == project.id,
+                PaperBlock.workspace_id == project.workspace_id,
+            )
+            .order_by(PaperBlock.seq)
         )
         if any(note.anchor and note.anchor.get("range") for note in notes):
             blocks_query = blocks_query.options(undefer(PaperBlock.char_boxes))
         rows = db.scalars(blocks_query)
         for block in rows:
-            found[
-                (block.paper_version_id, block.parse_job_id, block.page_no, block.content_hash)
-            ].append(block)
+            page_key = (block.paper_version_id, block.parse_job_id, block.page_no)
+            found[(*page_key, block.content_hash)].append(block)
+            by_page[page_key].append(block)
 
     writable = project.status == "active" and ROLE_RANK[role] >= ROLE_RANK["member"]
     manager = ROLE_RANK[role] >= ROLE_RANK["admin"]
@@ -181,7 +208,7 @@ def _render(
     for note in notes:
         anchor = None
         if note.anchor is not None and note.version_id is not None:
-            anchor = _anchor_out(note.anchor, versions[note.version_id], found)
+            anchor = _anchor_out(note.anchor, versions[note.version_id], found, by_page)
         mine = note.author_id == user.id
         out.append(
             NoteOut(
@@ -277,7 +304,7 @@ def _block_snapshot(block: PaperBlock, span: tuple[int, int] | None) -> dict:
 
 def _composite_snapshot(
     db: Session,
-    query: Select[tuple[PaperBlock]],
+    query: Select[PaperBlock],
     first_id: uuid.UUID,
     last_id: uuid.UUID,
     span: tuple[int, int],
@@ -287,9 +314,7 @@ def _composite_snapshot(
             query.with_only_columns(PaperBlock.id, PaperBlock.seq).where(
                 PaperBlock.id.in_((first_id, last_id))
             )
-        )
-        .tuples()
-        .all()
+        ).all()
     )
     if first_id not in endpoints or last_id not in endpoints:
         raise ApiError(422, "invalid_anchor", "both blocks must belong to the current parse")

@@ -18,6 +18,13 @@ import type {
 } from "@/lib/types";
 import { useResource } from "@/lib/useResource";
 
+const TRACE_STATUS_LABELS: Record<string, string> = {
+  sent: "已上传",
+  failed: "上传失败",
+  configured_not_sent: "已配置但未上传",
+  unavailable: "不可用",
+};
+
 const TASK_LABELS: Record<AgentEvalTaskKind, string> = {
   retrieval_qa: "文献检索/问答",
   matrix_writing: "矩阵与写作",
@@ -25,6 +32,10 @@ const TASK_LABELS: Record<AgentEvalTaskKind, string> = {
   ppt_meeting: "PPT 与会议",
   agent_flow: "完整 Agent 流程",
 };
+
+// Both list endpoints use offset/limit and return has_more (server max limit is 50).
+const DATASET_PAGE_SIZE = 20;
+const RUN_PAGE_SIZE = 20;
 
 const RUN_STATUS_LABELS: Record<string, string> = {
   running: "进行中",
@@ -128,9 +139,13 @@ export function EvaluationPanel({
   projectId: string;
   canWrite: boolean;
 }) {
+  const [datasetOffset, setDatasetOffset] = useState(0);
   const datasets = useResource(
-    () => api<AgentEvalDatasetPage>(`/projects/${projectId}/agent-evaluation/datasets`),
-    `agent-evaluation:datasets:${projectId}`,
+    () =>
+      api<AgentEvalDatasetPage>(
+        `/projects/${projectId}/agent-evaluation/datasets?offset=${datasetOffset}&limit=${DATASET_PAGE_SIZE}`,
+      ),
+    `agent-evaluation:datasets:${projectId}:${datasetOffset}`,
   );
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
   const detail = useResource(
@@ -142,14 +157,19 @@ export function EvaluationPanel({
         : Promise.resolve(null),
     `agent-evaluation:detail:${projectId}:${selectedDatasetId ?? "none"}`,
   );
+  const [runOffset, setRunOffset] = useState(0);
   const runs = useResource(
-    () =>
-      api<AgentEvalRunPage>(
-        `/projects/${projectId}/agent-evaluation/runs${
-          selectedDatasetId ? `?dataset_id=${selectedDatasetId}` : ""
-        }`,
-      ),
-    `agent-evaluation:runs:${projectId}:${selectedDatasetId ?? "all"}`,
+    () => {
+      const params = new URLSearchParams({
+        offset: String(runOffset),
+        limit: String(RUN_PAGE_SIZE),
+      });
+      if (selectedDatasetId) params.set("dataset_id", selectedDatasetId);
+      return api<AgentEvalRunPage>(
+        `/projects/${projectId}/agent-evaluation/runs?${params.toString()}`,
+      );
+    },
+    `agent-evaluation:runs:${projectId}:${selectedDatasetId ?? "all"}:${runOffset}`,
   );
 
   const [name, setName] = useState("");
@@ -193,6 +213,7 @@ export function EvaluationPanel({
   useEffect(() => {
     setReport(null);
     setRunCases([]);
+    setRunOffset(0);
   }, [selectedDatasetId]);
 
   async function createDataset(event: FormEvent) {
@@ -220,7 +241,11 @@ export function EvaluationPanel({
       setName("");
       setSelectedDatasetId(created.id);
       setNotice(`已创建数据集「${created.name}」，冻结为修订 v${created.latest_revision}。`);
-      await datasets.reload();
+      if (datasetOffset === 0) {
+        await datasets.reload();
+      } else {
+        setDatasetOffset(0);
+      }
     } catch (failure) {
       setError(asFailure(failure));
     } finally {
@@ -259,7 +284,11 @@ export function EvaluationPanel({
         },
       );
       setNotice("已创建评测运行；请逐个用例提交显式结果。");
-      await runs.reload();
+      if (runOffset === 0) {
+        await runs.reload();
+      } else {
+        setRunOffset(0);
+      }
       await openRun(created);
     } catch (failure) {
       setError(asFailure(failure));
@@ -450,7 +479,9 @@ export function EvaluationPanel({
         </form>
       )}
 
-      {datasets.data?.items.length === 0 && <p className="empty">还没有评测数据集。</p>}
+      {datasetOffset === 0 && datasets.data?.items.length === 0 && (
+        <p className="empty">还没有评测数据集。</p>
+      )}
       <ul className="list">
         {datasets.data?.items.map((item) => (
           <li key={item.id} className="list-item" data-testid="agent-eval-dataset">
@@ -476,6 +507,33 @@ export function EvaluationPanel({
           </li>
         ))}
       </ul>
+      {(datasetOffset > 0 || datasets.data?.has_more) && (
+        <div className="row" data-testid="agent-eval-datasets-pagination">
+          <span className="muted small" data-testid="agent-eval-datasets-page">
+            第 {Math.floor(datasetOffset / DATASET_PAGE_SIZE) + 1} 页
+          </span>
+          {datasetOffset > 0 && (
+            <button
+              type="button"
+              data-testid="agent-eval-datasets-prev"
+              disabled={datasets.loading}
+              onClick={() => setDatasetOffset((value) => Math.max(0, value - DATASET_PAGE_SIZE))}
+            >
+              上一页数据集
+            </button>
+          )}
+          {datasets.data?.has_more && (
+            <button
+              type="button"
+              data-testid="agent-eval-datasets-next"
+              disabled={datasets.loading}
+              onClick={() => setDatasetOffset((value) => value + DATASET_PAGE_SIZE)}
+            >
+              下一页数据集
+            </button>
+          )}
+        </div>
+      )}
 
       {detail.loading && <Loading />}
       {detail.error && <ErrorNotice error={detail.error} onRetry={detail.reload} />}
@@ -582,7 +640,9 @@ export function EvaluationPanel({
           <h3>评测运行</h3>
           {runs.loading && <Loading />}
           {runs.error && <ErrorNotice error={runs.error} onRetry={runs.reload} />}
-          {runs.data?.items.length === 0 && <p className="empty">还没有评测运行。</p>}
+          {runOffset === 0 && runs.data?.items.length === 0 && (
+            <p className="empty">还没有评测运行。</p>
+          )}
           <ul className="list">
             {runs.data?.items.map((run) => (
               <li key={run.id} className="list-item">
@@ -605,6 +665,33 @@ export function EvaluationPanel({
               </li>
             ))}
           </ul>
+          {(runOffset > 0 || runs.data?.has_more) && (
+            <div className="row" data-testid="agent-eval-runs-pagination">
+              <span className="muted small" data-testid="agent-eval-runs-page">
+                第 {Math.floor(runOffset / RUN_PAGE_SIZE) + 1} 页
+              </span>
+              {runOffset > 0 && (
+                <button
+                  type="button"
+                  data-testid="agent-eval-runs-prev"
+                  disabled={runs.loading}
+                  onClick={() => setRunOffset((value) => Math.max(0, value - RUN_PAGE_SIZE))}
+                >
+                  上一页运行
+                </button>
+              )}
+              {runs.data?.has_more && (
+                <button
+                  type="button"
+                  data-testid="agent-eval-runs-next"
+                  disabled={runs.loading}
+                  onClick={() => setRunOffset((value) => value + RUN_PAGE_SIZE)}
+                >
+                  下一页运行
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -763,12 +850,16 @@ export function EvaluationPanel({
             优化步骤：{report.optimization_steps.join(" → ") || "未填写"}
           </p>
           <p
-            className={report.trace_export.status === "unavailable" ? "notice warning" : "notice info"}
+            className={
+              ["unavailable", "failed"].includes(report.trace_export.status)
+                ? "notice warning"
+                : "notice info"
+            }
             data-testid="agent-eval-trace-status"
             data-status={report.trace_export.status}
           >
             轨迹导出（{report.trace_export.adapter}）：
-            {report.trace_export.status === "unavailable" ? "不可用" : "已配置但未上传"}。
+            {TRACE_STATUS_LABELS[report.trace_export.status] ?? report.trace_export.status}。
             {report.trace_export.detail}
           </p>
           <table className="table">
@@ -921,7 +1012,9 @@ export function EvaluationPanel({
                 data-testid="agent-eval-compare-trace"
                 data-status={comparison.trace_export.status}
               >
-                轨迹导出：{comparison.trace_export.status === "unavailable" ? "不可用" : "已配置但未上传"}
+                轨迹导出：
+                {TRACE_STATUS_LABELS[comparison.trace_export.status] ??
+                  comparison.trace_export.status}
               </p>
             </div>
           )}

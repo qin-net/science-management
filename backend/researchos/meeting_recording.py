@@ -6,11 +6,14 @@ stable and only ever report the selected backend's real availability; they never
 or audio. With the default ``disabled`` setting no audio leaves the deployment.
 """
 
+from typing import cast
+
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
 
 from researchos import media, model
 from researchos.config import Settings, get_settings
 from researchos.media import ProviderStatus
+from researchos.models import MeetingTranscriptSegment
 
 ADVISOR_LABEL = "虚拟导师，非真实导师"
 ASR_INPUT_NOTE = "浏览器语音识别（回退），服务器未使用 ASR"
@@ -94,12 +97,15 @@ def advisor(settings, user_message: str) -> model.ModelResult[RawAdvisorAnswer]:
     )
 
 
-def build_advisor_prompt(segments: list[tuple[int, object]], question: str) -> str:
+def build_advisor_prompt(
+    segments: list[tuple[int, MeetingTranscriptSegment]], question: str
+) -> str:
     """Numbered transcript evidence for the model. ``segments`` holds (number, segment)."""
     lines = ["<transcript>"]
     for number, segment in segments:
         lines.append(
-            f'<segment n="{number}" speaker="{model.xml_attr(segment.speaker_id)}" '
+            f'<segment n="{number}" '
+            f'speaker="{model.xml_attr(cast("str", segment.speaker_id))}" '
             f'start_ms="{segment.start_ms}" end_ms="{segment.end_ms}">'
             f"{model.xml_text(segment.text)}</segment>"
         )

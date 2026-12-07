@@ -12,9 +12,9 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
-from sqlalchemy import select
-from sqlalchemy.orm import Session, undefer
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from researchos import delivery_pack, model
 from researchos.api.ask import Source, build_prompt, collect_sources, evidence_for
@@ -295,14 +295,14 @@ def _present(
 
     missing: list[ReproMissingOut] = []
     seen_missing: set[tuple[str, str]] = set()
-    for raw in result.answer.missing[:MAX_MISSING]:
-        label = raw.label.strip() or CATEGORY_TITLES[raw.category]
-        reason = raw.reason.strip() or BLANK_MISSING_REASON
-        key = (raw.category, label)
+    for gap in result.answer.missing[:MAX_MISSING]:
+        label = gap.label.strip() or CATEGORY_TITLES[gap.category]
+        reason = gap.reason.strip() or BLANK_MISSING_REASON
+        key = (gap.category, label)
         if key in seen_missing:
             continue
         seen_missing.add(key)
-        missing.append(ReproMissingOut(category=raw.category, label=label, reason=reason))
+        missing.append(ReproMissingOut(category=gap.category, label=label, reason=reason))
 
     # A category with neither a quoted item nor a reported gap is still a gap. The checklist
     # covers every category, so an empty answer becomes six explicit 未找到 rows, not silence.
@@ -400,13 +400,20 @@ def analyse(
 # ---------------------------------------------------------------------------
 
 ReproduceStatus = Literal["reproducible", "drift", "incomplete"]
+ReproduceItemStatus = Literal["present", "missing", "changed"]
+
+# An attachment is capped at 1 MiB. The check reads at most one byte beyond that limit so an
+# oversized row (only reachable through direct database damage) is never hashed as a whole.
+ARTIFACT_MAX_BYTES = 1024 * 1024
+_ARTIFACT_SAMPLE_BYTES = ARTIFACT_MAX_BYTES + 1
+MAX_RERUN_CHAIN = 50
 
 
 class ReproduceItem(BaseModel):
     kind: Literal["dataset", "environment", "artifact"]
     id: str | None
     label: str
-    status: Literal["present", "missing", "changed"]
+    status: ReproduceItemStatus
     detail: str | None = None
 
 
@@ -415,13 +422,25 @@ class ReproduceRequest(BaseModel):
     rerun: bool = False
 
 
+class ReproduceRerun(BaseModel):
+    performed: bool
+    run_id: uuid.UUID | None = None
+    reason: str | None = None
+    # True when an already pending rerun of this run was returned instead of creating another.
+    reused: bool = False
+
+
 class ReproduceOut(BaseModel):
     schema_version: int = 1
     run_id: uuid.UUID
     status: ReproduceStatus
     execution_claimed: bool = False
     items: list[ReproduceItem]
-    rerun: dict | None = None
+    rerun: ReproduceRerun | None = None
+    # The immediate predecessor recorded on this run, and the bounded ancestor chain. A rerun of
+    # a rerun therefore shows the whole chain instead of hiding that this run was itself a rerun.
+    rerun_of: uuid.UUID | None = None
+    rerun_chain: list[uuid.UUID] = Field(default_factory=list)
 
 
 def _input_check(
@@ -437,22 +456,32 @@ def _input_check(
             id=None,
             label=label,
             status="missing",
-            detail="the run does not link a registered version",
+            detail=f"the run does not link a registered {kind} version",
         )
-    row = db.scalar(
-        select(ExperimentInputVersion).where(
-            ExperimentInputVersion.id == ident,
-            ExperimentInputVersion.project_id == project_id,
-            ExperimentInputVersion.kind == kind,
-        )
-    )
+    row = db.get(ExperimentInputVersion, ident)
     if row is None:
         return ReproduceItem(
             kind=kind,
             id=str(ident),
             label=label,
             status="missing",
-            detail="the linked version no longer exists",
+            detail=f"the linked {kind} version was deleted",
+        )
+    if row.project_id != project_id:
+        return ReproduceItem(
+            kind=kind,
+            id=str(ident),
+            label=label,
+            status="missing",
+            detail=f"the linked {kind} version belongs to another project",
+        )
+    if row.kind != kind:
+        return ReproduceItem(
+            kind=kind,
+            id=str(ident),
+            label=label,
+            status="missing",
+            detail=f"the linked version is now recorded as {row.kind!r}, not {kind!r}",
         )
     current = f"{row.name} · {row.version}"
     if current != label:
@@ -461,42 +490,159 @@ def _input_check(
             id=str(ident),
             label=label,
             status="changed",
-            detail=f"current row is {current!r}",
+            detail=f"recorded label {label!r} differs; current row is {current!r}",
         )
-    return ReproduceItem(kind=kind, id=str(ident), label=current, status="present")
+    return ReproduceItem(
+        kind=kind, id=str(ident), label=current, status="present", detail="label matches"
+    )
+
+
+def _artifact_item(
+    ident: uuid.UUID,
+    filename: str,
+    status: ReproduceItemStatus,
+    detail: str,
+) -> ReproduceItem:
+    return ReproduceItem(
+        kind="artifact", id=str(ident), label=filename, status=status, detail=detail
+    )
 
 
 def _artifact_items(db: Session, run_id: uuid.UUID) -> list[ReproduceItem]:
-    items: list[ReproduceItem] = []
-    rows = db.scalars(
-        select(ExperimentArtifact)
-        .options(undefer(ExperimentArtifact.content))
+    """Check every attachment in deterministic order, reading a bounded prefix at most."""
+
+    stored_bytes = func.octet_length(ExperimentArtifact.content)
+    sample = func.substr(ExperimentArtifact.content, 1, _ARTIFACT_SAMPLE_BYTES)
+    rows = db.execute(
+        select(
+            ExperimentArtifact.id,
+            ExperimentArtifact.filename,
+            ExperimentArtifact.sha256,
+            ExperimentArtifact.size_bytes,
+            stored_bytes.label("stored_bytes"),
+            sample.label("sample"),
+        )
         .where(ExperimentArtifact.run_id == run_id)
         .order_by(ExperimentArtifact.created_at, ExperimentArtifact.id)
-    )
-    for row in rows:
-        actual = hashlib.sha256(row.content).hexdigest()
-        if actual != row.sha256:
+    ).all()
+
+    items: list[ReproduceItem] = []
+    for ident, filename, recorded_sha, recorded_size, length, raw in rows:
+        if length is None or length <= 0:
             items.append(
-                ReproduceItem(
-                    kind="artifact",
-                    id=str(row.id),
-                    label=row.filename,
-                    status="changed",
-                    detail="stored bytes do not match the recorded SHA-256",
+                _artifact_item(
+                    ident, filename, "missing", "stored artifact bytes are empty or unavailable"
                 )
             )
-        else:
+            continue
+        if length > ARTIFACT_MAX_BYTES:
             items.append(
-                ReproduceItem(
-                    kind="artifact",
-                    id=str(row.id),
-                    label=row.filename,
-                    status="present",
-                    detail=f"{row.size_bytes} bytes",
+                _artifact_item(
+                    ident,
+                    filename,
+                    "changed",
+                    (
+                        f"stored artifact is {length} bytes, above the "
+                        f"{ARTIFACT_MAX_BYTES}-byte safety limit; the hash was not computed"
+                    ),
                 )
             )
+            continue
+        data = bytes(raw) if raw is not None else b""
+        if len(data) != length:
+            items.append(
+                _artifact_item(
+                    ident,
+                    filename,
+                    "changed",
+                    (
+                        f"stored artifact bytes could not be read completely "
+                        f"(recorded {length}, read {len(data)})"
+                    ),
+                )
+            )
+            continue
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != str(recorded_sha).lower():
+            items.append(
+                _artifact_item(
+                    ident,
+                    filename,
+                    "changed",
+                    "stored bytes do not match the recorded SHA-256",
+                )
+            )
+            continue
+        if length != recorded_size:
+            items.append(
+                _artifact_item(
+                    ident,
+                    filename,
+                    "changed",
+                    (
+                        f"stored size is {length} bytes but the record says "
+                        f"{recorded_size} bytes"
+                    ),
+                )
+            )
+            continue
+        items.append(
+            _artifact_item(
+                ident, filename, "present", f"recorded SHA-256 matched ({length} bytes)"
+            )
+        )
     return items
+
+
+def _as_uuid(value: object) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return uuid.UUID(value)
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _rerun_lineage(
+    db: Session, project_id: uuid.UUID, row: ExperimentRun
+) -> tuple[uuid.UUID | None, list[uuid.UUID]]:
+    """Return the immediate rerun predecessor and a bounded, cycle-safe ancestor chain."""
+
+    immediate = _as_uuid(row.record.get("rerun_of"))
+    chain: list[uuid.UUID] = []
+    seen = {row.id}
+    current = immediate
+    while current is not None and current not in seen and len(chain) < MAX_RERUN_CHAIN:
+        seen.add(current)
+        chain.append(current)
+        ancestor = db.scalar(
+            select(ExperimentRun).where(
+                ExperimentRun.project_id == project_id, ExperimentRun.id == current
+            )
+        )
+        if ancestor is None:
+            break
+        current = _as_uuid(ancestor.record.get("rerun_of"))
+    return immediate, chain
+
+
+def _pending_rerun(
+    db: Session, project_id: uuid.UUID, original_id: uuid.UUID
+) -> ExperimentRun | None:
+    """The oldest pending rerun of this exact run, if one already exists."""
+
+    return db.scalar(
+        select(ExperimentRun)
+        .where(
+            ExperimentRun.project_id == project_id,
+            ExperimentRun.record["rerun_of"].astext == str(original_id),
+            ExperimentRun.record["outcome"].astext == "pending",
+        )
+        .order_by(ExperimentRun.created_at, ExperimentRun.id)
+        .limit(1)
+    )
 
 
 @router.post(
@@ -515,14 +661,27 @@ def reproduce_experiment_run(
 
     if payload is not None:
         rerun = rerun or payload.rerun
-    require_project(db, user, project_id)
-    row = db.scalar(
-        select(ExperimentRun).where(
-            ExperimentRun.project_id == project_id, ExperimentRun.id == run_id
-        )
+
+    # A check is readable by any project viewer, including on an archived project. Asking for a
+    # rerun is a write, so refuse before doing any write work when the caller lacks member rights
+    # or the project is archived.
+    project = None
+    if rerun:
+        project = require_writable_project(db, user, project_id)
+    else:
+        require_project(db, user, project_id)
+
+    statement = select(ExperimentRun).where(
+        ExperimentRun.project_id == project_id, ExperimentRun.id == run_id
     )
+    if rerun:
+        # Serialize concurrent rerun requests on the source run so at most one pending rerun is
+        # created; the second caller re-reads and reuses the first caller's row.
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    row = db.scalar(statement)
     if row is None:
         raise not_found("experiment run")
+
     items = [
         _input_check(
             db,
@@ -547,23 +706,47 @@ def reproduce_experiment_run(
     else:
         status = "reproducible"
 
-    rerun_info: dict | None = None
+    rerun_of, rerun_chain = _rerun_lineage(db, project_id, row)
+
+    rerun_info: ReproduceRerun | None = None
     if rerun:
         if status != "reproducible":
-            rerun_info = {
-                "performed": False,
-                "reason": f"reproduction status is {status}",
-            }
-        else:
-            project = require_writable_project(db, user, project_id)
-            fresh = create_rerun(
-                db, project=project, original=row, actor_id=user.id, submit=False
+            rerun_info = ReproduceRerun(
+                performed=False, reason=f"reproduction status is {status}"
             )
-            db.commit()
-            rerun_info = {"performed": True, "run_id": str(fresh.id)}
+        elif row.record.get("outcome") == "pending":
+            # This run was itself a pending rerun: it has no observed result to reproduce, so a
+            # second pending copy would only lengthen an unexecuted chain.
+            rerun_info = ReproduceRerun(
+                performed=False,
+                reason="the run is still pending and has no recorded result",
+            )
+        else:
+            existing = _pending_rerun(db, project_id, row.id)
+            if existing is not None:
+                rerun_info = ReproduceRerun(
+                    performed=True,
+                    run_id=existing.id,
+                    reused=True,
+                    reason="reused an existing pending rerun",
+                )
+            else:
+                if project is None:  # pragma: no cover - rerun always resolves the project
+                    project = require_writable_project(db, user, project_id)
+                fresh = create_rerun(
+                    db, project=project, original=row, actor_id=user.id, submit=False
+                )
+                db.commit()
+                rerun_info = ReproduceRerun(performed=True, run_id=fresh.id)
+
     response.headers["Cache-Control"] = "private, no-store"
     return ReproduceOut(
-        run_id=run_id, status=status, items=items, rerun=rerun_info
+        run_id=run_id,
+        status=status,
+        items=items,
+        rerun=rerun_info,
+        rerun_of=rerun_of,
+        rerun_chain=rerun_chain,
     )
 
 

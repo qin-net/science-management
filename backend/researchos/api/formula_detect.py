@@ -1,4 +1,6 @@
-"""Detect formulas in the current parse, then explain one selected formula (specs/read-formula-detect).
+"""Detect formulas in the current parse, then explain one selected formula.
+
+Spec: specs/read-formula-detect.
 
 Detection is deterministic and free: it reads only the version's current parsed blocks. The
 explanation reuses the READ-20 machinery in ``api/formula.py`` (nearby-block window, ledger,
@@ -7,6 +9,7 @@ whole passage. Every explanation is labelled AI-generated; unsupported quotes ne
 """
 
 import uuid
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, StrictStr
@@ -24,8 +27,8 @@ from researchos.errors import ApiError
 from researchos.formula_detect import (
     MAX_FORMULAS,
     MAX_FORMULAS_PER_BLOCK,
-    formula_id,
     detect_formulas,
+    formula_id,
 )
 from researchos.models import Paper, PaperVersion, User, utcnow
 from researchos.schemas import (
@@ -135,19 +138,23 @@ def _detected(
         raise ApiError(404, "not_found", "paper not found")
 
     found: list[DetectedFormulaOut] = []
+    block_truncated = False
     for number, block in enumerate(blocks):
         source = Source(number=number, block=block, paper=paper)
-        for region in detect_formulas(block.text):
+        regions, overflow = detect_formulas(block.text)
+        block_truncated = block_truncated or overflow
+        for region in regions:
             found.append(
                 DetectedFormulaOut(
                     formula_id=formula_id(block.id, region.start, region.end),
-                    kind=region.kind,
-                    confidence=region.confidence,
+                    kind=cast('Literal["latex", "display", "inline"]', region.kind),
+                    confidence=cast('Literal["high", "medium", "low"]', region.confidence),
                     signals=list(region.signals),
                     evidence=evidence_slice(source, region.start, region.end),
                 )
             )
-    return found[:MAX_FORMULAS], len(found) > MAX_FORMULAS
+    truncated = block_truncated or len(found) > MAX_FORMULAS
+    return found[:MAX_FORMULAS], truncated
 
 
 def _question(body: FormulaExplanationRequest, formula: DetectedFormulaOut, number: int) -> str:
@@ -188,7 +195,7 @@ def _present(
         segments.append(FormulaExplanationSegmentOut(text=text, evidence=evidence))
     return FormulaExplanationOut(
         version_id=version.id,
-        parse_job_id=version.current_parse_job_id,
+        parse_job_id=cast(uuid.UUID, version.current_parse_job_id),
         generated_at=utcnow(),
         formula=formula,
         segments=segments,
@@ -221,7 +228,7 @@ def list_formulas(
     response.headers["X-Formula-Version"] = str(version.id)
     return FormulaDetectionOut(
         version_id=version.id,
-        parse_job_id=version.current_parse_job_id,
+        parse_job_id=cast(uuid.UUID, version.current_parse_job_id),
         generated_at=utcnow(),
         formulas=formulas,
         count=len(formulas),

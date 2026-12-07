@@ -16,6 +16,23 @@ from tests.fake_upstream import Reply
 
 SOURCES = ["arxiv", "openalex"]
 
+ARXIV_WITHOUT_ID = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<feed xmlns="http://www.w3.org/2005/Atom" '
+    'xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">'
+    "<opensearch:totalResults>1</opensearch:totalResults>"
+    "<entry><id></id><title>Same title, no identifier</title>"
+    "<published>2020-01-01T00:00:00Z</published>"
+    "<summary>from arXiv</summary></entry></feed>"
+)
+
+
+def openalex_reply(*works: dict) -> Reply:
+    return Reply(
+        body=json.dumps({"results": list(works), "meta": {"count": len(works)}}),
+        headers={"Content-Type": "application/json"},
+    )
+
 
 def queries_reply(*texts: str) -> ModelReply:
     return message_reply(
@@ -326,3 +343,95 @@ def test_default_sources_and_language_reach_the_prompt(owner, project, model_api
     assert 'language="en"' in prompt
     assert "<question>How does attention scale to long sequences?</question>" in prompt
     assert data["language"] == "en"
+
+
+def test_unidentified_records_only_dedupe_within_their_source(
+    owner, project, model_api, upstream
+):
+    # No DOI or arXiv ID: the same title from two sources can still be two different papers.
+    upstream.set(
+        "arxiv",
+        Reply(body=ARXIV_WITHOUT_ID, headers={"Content-Type": "application/xml"}),
+    )
+    upstream.set("openalex", openalex_reply({"title": "Same title, no identifier"}))
+    model_api.queue_reply(queries_reply("shared title"))
+
+    data = ok(
+        multi(owner, project["id"], sources=SOURCES, max_rounds=1, max_results=10)
+    )
+
+    assert len(data["results"]) == 2
+    assert {tuple(result["sources"]) for result in data["results"]} == {
+        ("arxiv",),
+        ("openalex",),
+    }
+    assert {result["title"] for result in data["results"]} == {"Same title, no identifier"}
+
+
+def test_first_seen_metadata_survives_a_bridging_query(
+    owner, project, model_api, upstream
+):
+    payloads = {
+        "first query": {
+            "results": [
+                {
+                    "title": "Earlier title",
+                    "publication_year": 2020,
+                    "authorships": [{"author": {"display_name": "Earlier Author"}}],
+                    "locations": [
+                        {"landing_page_url": "https://arxiv.org/abs/2101.00001"}
+                    ],
+                }
+            ],
+            "meta": {"count": 1},
+        },
+        "second query": {
+            "results": [
+                {
+                    "title": "Later title",
+                    "publication_year": 2021,
+                    "doi": "https://doi.org/10.1234/later",
+                    "authorships": [{"author": {"display_name": "Later Author"}}],
+                }
+            ],
+            "meta": {"count": 1},
+        },
+        "third query": {
+            "results": [
+                {
+                    "title": "Bridge title",
+                    "publication_year": 2022,
+                    "doi": "https://doi.org/10.1234/later",
+                    "authorships": [{"author": {"display_name": "Bridge Author"}}],
+                    "locations": [
+                        {"landing_page_url": "https://arxiv.org/abs/2101.00001"}
+                    ],
+                }
+            ],
+            "meta": {"count": 1},
+        },
+    }
+
+    def handler(seen):
+        body = payloads[seen.query["search"][0]]
+        return Reply(body=json.dumps(body), headers={"Content-Type": "application/json"})
+
+    upstream.set("openalex", handler)
+    model_api.queue_reply(queries_reply("first query", "second query", "third query"))
+
+    data = ok(
+        multi(owner, project["id"], sources=["openalex"], max_rounds=1, max_results=10)
+    )
+
+    assert len(data["results"]) == 1
+    merged = data["results"][0]
+    assert merged["doi"] == "10.1234/later" and merged["arxiv_id"] == "2101.00001"
+    # The DOI-only record was seen in the second query, but the earlier arXiv-only record
+    # keeps the metadata when the third query bridges the two identifiers.
+    assert merged["title"] == "Earlier title"
+    assert merged["authors"] == ["Earlier Author"]
+    assert {ref["query"] for ref in merged["provenance_queries"]} == {
+        "first query",
+        "second query",
+        "third query",
+    }

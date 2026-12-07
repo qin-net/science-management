@@ -193,7 +193,7 @@ export function MindmapPanel({
         <>
           <p className="muted small" data-testid="mindmap-source">
             {map.source === "structure"
-              ? "已按 Docling 章节结构生成。"
+              ? "已按章节结构生成。"
               : "此版本没有可用的章节结构，已按页分组。"}
             {" "}
             共 {map.nodes.length} 个节点。

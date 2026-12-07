@@ -1,7 +1,9 @@
 """Paper summaries (specs/008 section 4, S1-S7). Same setup as test_ask.py: real PostgreSQL, real
 parsed PDFs, and the local fake language model."""
 
+import hashlib
 import logging
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -11,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from researchos import model
+from researchos.api import ask as ask_module
 from researchos.api.ask import SUMMARY_QUESTIONS
 from researchos.db import get_engine
 from researchos.worker import Worker
@@ -19,6 +22,7 @@ from tests.fake_model import ModelReply, answer, message_reply
 from tests.pdf_samples import text_pdf
 from tests.test_ask import (
     ask,
+    blocks_of,
     calls_in_db,
     parsed_paper,
     reply_with,
@@ -113,6 +117,74 @@ def test_s3_a_paper_without_text_is_refused_before_the_model(owner: Account, mod
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "no_readable_papers"
     assert model_api.calls == [] and calls_in_db() == []
+
+
+def test_invented_paraphrased_translated_and_duplicate_quotes_are_dropped(
+    owner: Account, model_api
+):
+    project = owner.new_project()["id"]
+    paper, blocks = parsed_paper(owner, project, "the dominant models")
+    block_text = blocks[0]["text"]
+    stored = block_text.strip()
+    quote = stored[: max(4, len(stored) // 2)].rstrip()
+    offset = block_text.find(quote)
+    assert quote and offset >= 0
+    reply_with(
+        model_api,
+        [
+            {"text": "Supported claim.", "block_numbers": [1], "quote": quote},
+            {
+                "text": "Invented claim.",
+                "block_numbers": [1],
+                "quote": "this sentence was never in the paper",
+            },
+            {
+                "text": "Paraphrased claim.",
+                "block_numbers": [1],
+                "quote": quote + " a paraphrase that is not in the stored block",
+            },
+            {
+                "text": "Translated claim.",
+                "block_numbers": [1],
+                "quote": "这是原文里没有的中文句子",
+            },
+            {"text": "Duplicate claim.", "block_numbers": [1], "quote": quote},
+            {"text": "Wrong block claim.", "block_numbers": [999], "quote": quote},
+        ],
+    )
+    response = summarize(owner, project, paper)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    supported, invented, paraphrased, translated, duplicate, wrong = data["segments"]
+    assert supported["quote"] == quote
+    assert supported["quote_block_id"] == blocks[0]["id"]
+    assert supported["quote_range"] == [offset, offset + len(quote)]
+    for item in (invented, paraphrased, translated, duplicate):
+        assert item["quote"] is None and item["quote_range"] is None
+        assert item["quote_block_id"] is None
+    assert wrong["supported"] is False and wrong["quote"] is None
+    assert data["dropped_quotes"] == 5
+    assert data["dropped_citations"] == 1
+    assert response.headers["X-Summary-Cache"] == "miss"
+    with get_engine().begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM paper_summary_cache")) == 0
+
+
+def test_quote_whitespace_may_differ_but_the_stored_text_is_returned(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    paper, blocks = parsed_paper(owner, project, "wrapped quote source")
+    block_text = blocks[0]["text"]
+    stored = block_text.strip()
+    offset = block_text.find(stored)
+    assert " " in stored
+    wrapped = stored.replace(" ", "   ", 1)
+    reply_with(model_api, [{"text": "Wrapped claim.", "block_numbers": [1], "quote": wrapped}])
+    data = summarize(owner, project, paper).json()
+    segment = data["segments"][0]
+    assert segment["quote"] == stored
+    assert segment["quote_block_id"] == blocks[0]["id"]
+    assert segment["quote_range"] == [offset, offset + len(stored)]
+    assert data["dropped_quotes"] == 0
 
 
 def test_s4_evidence_comes_from_the_database_and_bad_numbers_are_dropped(owner: Account, model_api):
@@ -388,3 +460,227 @@ def test_an_expired_lease_cannot_publish_and_next_generation_can_retry(owner, mo
     assert result.status_code == 200, result.text
     assert summarize(owner, project, paper).json() == result.json()
     assert len(model_api.calls) == 2
+
+
+# --- READ-11: long papers are summarized in chunks, then merged --------------------------------
+
+
+def long_paper(account: Account, project_id: str, marker: str, *, pages: int = 12):
+    """A parsed paper with many text blocks, so a small context budget forces chunking."""
+    uploaded = account.upload(project_id, text_pdf(marker, pages=pages))
+    assert uploaded.status_code == 202, uploaded.text
+    assert Worker().run_once() is True
+    paper_id = uploaded.json()["id"]
+    return paper_id, blocks_of(account, project_id, paper_id)
+
+
+def first_block_number(content: str) -> int:
+    found = re.search(r'(?:<block n="|<summary blocks=")(\d+)', content)
+    return int(found.group(1)) if found else 1
+
+
+def chunk_calls(model_api, start: int = 0):
+    return [
+        call
+        for call in model_api.calls[start:]
+        if call.body["messages"][0]["content"].startswith("<documents>")
+    ]
+
+
+def merge_calls(model_api, start: int = 0):
+    return [
+        call
+        for call in model_api.calls[start:]
+        if call.body["messages"][0]["content"].startswith("<chunk_summaries>")
+    ]
+
+
+def block_responder(*, chunk_text: str = "chunk summary", merge_text: str = "merged"):
+    def respond(body):
+        content = body["messages"][0]["content"]
+        number = first_block_number(content)
+        text = merge_text if content.startswith("<chunk_summaries>") else chunk_text
+        return message_reply(text=answer(True, [{"text": text, "block_numbers": [number]}]))
+
+    return respond
+
+
+def test_a_paper_that_fits_still_uses_exactly_one_model_call(owner, model_api, settings):
+    settings.set(model_context_chars=120_000)
+    project = owner.new_project()["id"]
+    paper, _ = parsed_paper(owner, project, "short enough")
+    model_api.responder = block_responder()
+    response = summarize(owner, project, paper)
+    assert response.status_code == 200, response.text
+    assert len(model_api.calls) == 1
+    assert "X-Summary-Chunks" not in response.headers
+
+
+def test_a_long_paper_is_chunked_deterministically_then_merged(owner, model_api, settings):
+    settings.set(model_context_chars=600, model_user_per_minute=100, model_user_per_day=100)
+    project = owner.new_project()["id"]
+    paper, _ = long_paper(owner, project, "L" * 60, pages=20)
+    model_api.responder = block_responder()
+
+    first = summarize(owner, project, paper)
+    assert first.status_code == 200, first.text
+    chunks = chunk_calls(model_api)
+    merges = merge_calls(model_api)
+    assert len(chunks) >= 2
+    assert len(merges) == 1
+    assert int(first.headers["X-Summary-Chunks"]) == len(chunks)
+    assert first.headers["X-Summary-Chunks-Omitted"] == "0"
+    assert len(merges[0].body["messages"][0]["content"]) <= 600
+    chunk_prompts = [call.body["messages"][0]["content"] for call in chunks]
+
+    # A refresh re-runs the same deterministic boundaries in the same order.
+    start = len(model_api.calls)
+    again = summarize(owner, project, paper, refresh=True)
+    assert again.status_code == 200, again.text
+    assert [c.body["messages"][0]["content"] for c in chunk_calls(model_api, start)] == (
+        chunk_prompts
+    )
+
+
+def test_unchanged_long_paper_makes_zero_model_calls(owner, model_api, settings):
+    settings.set(model_context_chars=600, model_user_per_minute=100, model_user_per_day=100)
+    project = owner.new_project()["id"]
+    paper, _ = long_paper(owner, project, "M" * 60, pages=20)
+    model_api.responder = block_responder()
+    first = summarize(owner, project, paper)
+    assert first.status_code == 200, first.text
+    calls = len(model_api.calls)
+    cached = summarize(owner, project, paper)
+    assert cached.status_code == 200, cached.text
+    assert cached.headers["X-Summary-Cache"] == "hit"
+    assert cached.json() == first.json()
+    assert len(model_api.calls) == calls
+
+
+def test_one_changed_block_recomputes_only_its_chunk(owner, model_api, settings):
+    settings.set(model_context_chars=600, model_user_per_minute=100, model_user_per_day=100)
+    project = owner.new_project()["id"]
+    paper, blocks = long_paper(owner, project, "N" * 60, pages=20)
+    model_api.responder = block_responder()
+    assert summarize(owner, project, paper).status_code == 200
+
+    target = next(block for block in blocks if block["text"])
+    old = target["text"]
+    new = ("Z" if old[0] != "Z" else "Y") + old[1:]
+    assert len(new) == len(old)
+    digest = "sha256:" + hashlib.sha256(new.encode()).hexdigest()
+    with get_engine().begin() as db:
+        db.execute(
+            text(
+                "UPDATE paper_blocks SET text = :text, content_hash = :hash "
+                "WHERE id = :block_id"
+            ),
+            {"text": new, "hash": digest, "block_id": target["id"]},
+        )
+
+    start = len(model_api.calls)
+    changed = summarize(owner, project, paper)
+    assert changed.status_code == 200, changed.text
+    # The chunk that contains the edited block and the final merge; every other chunk is cached.
+    assert len(chunk_calls(model_api, start)) == 1
+    assert len(merge_calls(model_api, start)) == 1
+
+
+def test_a_failed_chunk_returns_502_and_keeps_successful_chunks(owner, model_api, settings):
+    settings.set(model_context_chars=600, model_user_per_minute=100, model_user_per_day=100)
+    project = owner.new_project()["id"]
+    paper, _ = long_paper(owner, project, "O" * 60, pages=20)
+    healthy = block_responder()
+    state = {"chunks": 0}
+
+    def flaky(body):
+        content = body["messages"][0]["content"]
+        if content.startswith("<documents>"):
+            state["chunks"] += 1
+            if state["chunks"] == 2:
+                return ModelReply(500, {"type": "error"})
+        return healthy(body)
+
+    model_api.responder = flaky
+    failed = summarize(owner, project, paper)
+    assert failed.status_code == 502, failed.text
+    assert "segments" not in failed.json()
+    assert len(model_api.calls) == 2  # first chunk succeeded, second failed
+    with get_engine().begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM paper_summary_cache")) == 1
+
+    model_api.responder = healthy
+    start = len(model_api.calls)
+    retried = summarize(owner, project, paper)
+    assert retried.status_code == 200, retried.text
+    chunks = int(retried.headers["X-Summary-Chunks"])
+    # Only the failed chunk and the merge run again; the first chunk came from cache.
+    assert len(chunk_calls(model_api, start)) == chunks - 1
+    assert len(merge_calls(model_api, start)) == 1
+
+
+def test_the_merged_answer_drops_invented_block_numbers(owner, model_api, settings):
+    settings.set(model_context_chars=600, model_user_per_minute=100, model_user_per_day=100)
+    project = owner.new_project()["id"]
+    paper, blocks = long_paper(owner, project, "P" * 60, pages=20)
+
+    def respond(body):
+        content = body["messages"][0]["content"]
+        number = first_block_number(content)
+        if content.startswith("<chunk_summaries>"):
+            numbers = [number, 999]
+        else:
+            numbers = [number]
+        return message_reply(text=answer(True, [{"text": "claim", "block_numbers": numbers}]))
+
+    model_api.responder = respond
+    response = summarize(owner, project, paper)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["dropped_citations"] == 1
+    real = {block["id"] for block in blocks}
+    cited = [
+        evidence["block_id"]
+        for segment in data["segments"]
+        for evidence in segment["evidence"]
+    ]
+    assert cited and set(cited) <= real
+    assert all(segment["supported"] for segment in data["segments"])
+
+
+def test_an_extremely_long_paper_uses_a_bounded_tree_merge(owner, model_api, settings):
+    settings.set(model_context_chars=400, model_user_per_minute=200, model_user_per_day=200)
+    project = owner.new_project()["id"]
+    paper, _ = long_paper(owner, project, "Q" * 80, pages=12)
+
+    def respond(body):
+        content = body["messages"][0]["content"]
+        number = first_block_number(content)
+        # Long chunk summaries force more merge rounds; merged summaries are short so the tree
+        # converges within the depth cap.
+        text = "merged" * 3 if content.startswith("<chunk_summaries>") else "chunk" * 24
+        return message_reply(text=answer(True, [{"text": text, "block_numbers": [number]}]))
+
+    model_api.responder = respond
+    response = summarize(owner, project, paper)
+    assert response.status_code == 200, response.text
+    chunks = chunk_calls(model_api)
+    merges = merge_calls(model_api)
+    assert len(chunks) >= 2
+    assert len(merges) >= 2  # at least one intermediate round plus the final merge
+    assert len(merges) <= len(chunks) * 3 + 1  # bounded, not a call per recorded ancestor
+    assert all(len(call.body["messages"][0]["content"]) <= 400 for call in merges)
+
+
+def test_a_hard_chunk_cap_is_reported_in_headers(owner, model_api, settings, monkeypatch):
+    settings.set(model_context_chars=600, model_user_per_minute=100, model_user_per_day=100)
+    monkeypatch.setattr(ask_module, "MAX_SUMMARY_CHUNKS", 1)
+    project = owner.new_project()["id"]
+    paper, _ = long_paper(owner, project, "R" * 60, pages=20)
+    model_api.responder = block_responder()
+    response = summarize(owner, project, paper)
+    assert response.status_code == 200, response.text
+    total = int(response.headers["X-Summary-Chunks"])
+    omitted = int(response.headers["X-Summary-Chunks-Omitted"])
+    assert total > 1
+    assert omitted == total - 1

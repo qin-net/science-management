@@ -362,3 +362,20 @@ def test_s11_submission_events_stay_out_of_activity_categories(owner: Account):
         "submission.create",
     ]
     assert "SECRET" not in str(data["recent_events"])
+
+
+def test_s12_listing_pages_with_a_true_total(owner: Account):
+    project = owner.new_project()["id"]
+    for index in range(3):
+        make(owner, project, f"Venue {index}", deadline_at=when(days=10 + index))
+
+    everything = owner.client.get(api(project)).json()
+    assert everything["total"] == 3 and len(everything["items"]) == 3
+
+    # Deadlines sort newest first; offset 1 is the second-newest row, not a new total.
+    page = owner.client.get(api(project, "?limit=1&offset=1")).json()
+    assert page["total"] == 3
+    assert [item["venue"] for item in page["items"]] == ["Venue 1"]
+
+    for query in ("?limit=0", "?limit=201", "?offset=-1"):
+        assert owner.client.get(api(project, query)).status_code == 422

@@ -5,6 +5,7 @@ never runs a Git binary, never executes user code, and never treats model output
 correctness check. See specs/lab-code-workspace.md.
 """
 
+import bisect
 import difflib
 import hashlib
 import re
@@ -20,6 +21,11 @@ from researchos.models import CodeFileVersion
 
 MAX_FILES = 500
 MAX_CONTENT_CHARS = 200_000
+# A diff/patch can be larger than either source file (a full replacement carries both
+# sides). These caps keep one response bounded; a marker says when text was cut so a caller
+# never mistakes a short result for a complete one.
+MAX_DIFF_CHARS = 400_000
+MAX_PATCH_CHARS = 1_000_000
 MAX_PATH_CHARS = 300
 MAX_PATH_DEPTH = 8
 MAX_SEGMENT_CHARS = 100
@@ -28,6 +34,18 @@ MAX_SOURCE_URL_CHARS = 2000
 MAX_ASSIST_SUGGESTIONS = 12
 MAX_ASSIST_EVIDENCE = 8
 MAX_ASSIST_CAVEATS = 8
+MAX_ASSIST_TITLE_CHARS = 200
+MAX_ASSIST_EXPLANATION_CHARS = 4000
+MAX_ASSIST_CAVEAT_CHARS = 500
+
+DIFF_TRUNCATION_MARKER = "\n...[diff truncated]"
+PATCH_TRUNCATION_MARKER = "\n...[patch truncated]"
+CONTENT_TRUNCATION_MARKER = "\n...[content truncated]"
+
+# Python's str.splitlines() treats all of these as a line boundary. Grounding has to agree
+# with the editor's idea of a line, especially for CRLF files and CJK text.
+LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85  ")
+SURROGATE_RANGE = range(0xD800, 0xE000)
 
 PATH_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
 LANGUAGES = {
@@ -77,8 +95,7 @@ LANGUAGES = {
 
 CODE_ASSIST_ACTIONS = ("generate", "explain", "debug", "optimize")
 CODE_DISCLAIMER = (
-    "AI 建议未在 ResearchOS 中执行或测试，不保证代码正确、安全或性能；"
-    "请人工审查后再保存。"
+    "AI 建议未在 ResearchOS 中执行或测试，不保证代码正确、安全或性能；请人工审查后再保存。"
 )
 
 CODE_ASSIST_SYSTEM = (
@@ -169,16 +186,191 @@ def language_for(path: str) -> str:
     return LANGUAGES.get(name.rsplit(".", 1)[-1], "plaintext")
 
 
-def text_size(content: str) -> int:
-    return len(content.encode("utf-8"))
+def _replace_surrogates(value: str) -> str:
+    if not any(ord(char) in SURROGATE_RANGE for char in value):
+        return value
+    return "".join("�" if ord(char) in SURROGATE_RANGE else char for char in value)
 
 
-def text_sha256(content: str) -> str:
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+def sanitize_text(value: str | bytes | bytearray | memoryview | None) -> str:
+    """A UTF-8-safe copy that preserves every valid character, including CJK and CRLF.
+
+    JSON, model output and diff helpers can carry lone surrogates or NUL even when the
+    original bytes were valid. Only those invalid code points change (surrogate -> U+FFFD,
+    NUL removed); everything a user actually typed is left byte-for-byte intact.
+    """
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        # Binary input is decoded leniently for display/model use only; callers that save
+        # files must go through stored_text(), which rejects non-text content.
+        value = bytes(value).decode("utf-8", "replace")
+    if not isinstance(value, str):
+        return ""
+    cleaned = _replace_surrogates(value).replace("\x00", "")
+    try:
+        return cleaned.encode("utf-8").decode("utf-8")
+    except UnicodeError:
+        return cleaned.encode("utf-8", "replace").decode("utf-8")
+
+
+def stored_text(value: str) -> str:
+    """Validate text for storage without normalising it.
+
+    Saved bytes are the contract: CRLF stays CRLF, CJK stays CJK, and ``sha256`` is computed
+    over exactly what the caller sent. Content PostgreSQL cannot represent (NUL or a lone
+    surrogate) is rejected instead of being silently rewritten.
+    """
+    if not isinstance(value, str):
+        raise ApiError(422, "code_content_invalid", "the file content must be UTF-8 text")
+    if "\x00" in value:
+        raise ApiError(422, "code_content_invalid", "binary content (NUL) is not supported")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ApiError(
+            422, "code_content_invalid", "the content is not valid UTF-8 text"
+        ) from None
+    if len(value) > MAX_CONTENT_CHARS:
+        raise ApiError(
+            422,
+            "code_content_too_large",
+            f"the file is larger than {MAX_CONTENT_CHARS:,} characters",
+        )
+    return value
+
+
+def _utf8_bytes(content: str | bytes | bytearray | memoryview) -> bytes:
+    if isinstance(content, (bytes, bytearray, memoryview)):
+        return bytes(content)
+    try:
+        return content.encode("utf-8")
+    except UnicodeEncodeError:
+        return sanitize_text(content).encode("utf-8")
+
+
+def text_size(content: str | bytes | bytearray | memoryview) -> int:
+    return len(_utf8_bytes(content))
+
+
+def text_sha256(content: str | bytes | bytearray | memoryview) -> str:
+    return hashlib.sha256(_utf8_bytes(content)).hexdigest()
+
+
+def bound_text(value: str | None, limit: int, marker: str) -> str:
+    """Return at most ``limit`` characters, ending in an explicit marker when cut.
+
+    The marker is part of the limit so a response can never exceed its advertised bound.
+    """
+    if not isinstance(value, str):
+        value = ""
+    if limit <= 0:
+        return ""
+    if len(value) <= limit:
+        return value
+    if limit <= len(marker):
+        return marker[:limit]
+    return value[: limit - len(marker)] + marker
+
+
+def _line_starts(content: str) -> list[int]:
+    starts = [0]
+    index = 0
+    size = len(content)
+    while index < size:
+        char = content[index]
+        if char == "\r":
+            index += 2 if index + 1 < size and content[index + 1] == "\n" else 1
+            starts.append(index)
+        elif char in LINE_BREAKS:
+            index += 1
+            starts.append(index)
+        else:
+            index += 1
+    return starts
+
+
+def line_number_at(content: str, index: int, starts: list[int] | None = None) -> int:
+    """1-based line number for a code-point offset, agreeing with ``str.splitlines``.
+
+    CRLF counts as one break, bare CR and LF count as breaks, and Unicode code points (CJK)
+    do not shift the index the way a byte offset would.
+    """
+    if index <= 0:
+        return 1
+    if starts is None:
+        starts = _line_starts(content)
+    return bisect.bisect_right(starts, min(index, len(content)))
+
+
+def find_quote_span(content: str, quote: str) -> tuple[int, int] | None:
+    """Locate a model quote verbatim, returning stored-text offsets.
+
+    Exact text wins. A stripped match and LF/CRLF variants only bridge the editor's newline
+    convention; the returned span always refers to the real stored text, so a paraphrase or
+    invented line can never be surfaced as evidence.
+    """
+    if not isinstance(content, str) or not isinstance(quote, str):
+        return None
+    stripped = quote.strip()
+    if not stripped:
+        return None
+    normalised = quote.replace("\r\n", "\n").replace("\r", "\n")
+    variants: list[str] = []
+
+    def add(value: str) -> None:
+        if value and value not in variants:
+            variants.append(value)
+
+    add(quote)
+    add(stripped)
+    add(normalised)
+    add(normalised.strip())
+    add(normalised.replace("\n", "\r\n"))
+    add(normalised.strip().replace("\n", "\r\n"))
+    add(normalised.replace("\n", "\r"))
+    add(normalised.strip().replace("\n", "\r"))
+    for variant in variants:
+        index = content.find(variant)
+        if index >= 0:
+            return index, index + len(variant)
+    return None
+
+
+def missing_version(
+    db: Session, project_id: uuid.UUID, path: str, first: int, last: int
+) -> int | None:
+    """Return the first missing version in ``[first, last]``, or None when the chain is intact.
+
+    Immutable history is only useful if it is contiguous. A pruned parent must fail loudly
+    rather than let a restore or patch pretend an old snapshot is a brand-new file.
+    """
+    if last < first:
+        return None
+    rows = list(
+        db.scalars(
+            select(CodeFileVersion.version)
+            .where(
+                CodeFileVersion.project_id == project_id,
+                CodeFileVersion.path == path,
+                CodeFileVersion.version >= first,
+                CodeFileVersion.version <= last,
+            )
+            .order_by(CodeFileVersion.version)
+        )
+    )
+    expected = first
+    for version in rows:
+        if version != expected:
+            return expected
+        expected += 1
+    return expected if expected <= last else None
 
 
 def clean_message(raw: str | None, fallback: str) -> str:
-    message = (raw or "").strip() or fallback
+    message = (raw or "").strip()
+    if not message:
+        # A server-generated fallback (usually containing the path) must never fail the
+        # write; only a caller-supplied overlong message is rejected.
+        return fallback[:MAX_MESSAGE_CHARS]
     if len(message) > MAX_MESSAGE_CHARS:
         raise ApiError(422, "code_message_invalid", "the message is longer than 200 characters")
     return message
@@ -191,9 +383,7 @@ def clean_source_url(raw: str | None) -> str:
     return source
 
 
-def latest_snapshot(
-    db: Session, project_id: uuid.UUID, path: str
-) -> CodeFileVersion | None:
+def latest_snapshot(db: Session, project_id: uuid.UUID, path: str) -> CodeFileVersion | None:
     return db.scalar(
         select(CodeFileVersion)
         .where(CodeFileVersion.project_id == project_id, CodeFileVersion.path == path)
@@ -271,22 +461,24 @@ def versions_for(
     return rows[:limit], len(rows) > limit
 
 
-def make_diff(
-    path: str, old: CodeFileVersion, new: CodeFileVersion
-) -> tuple[str, int, int]:
+def make_diff(path: str, old: CodeFileVersion, new: CodeFileVersion) -> tuple[str, int, int]:
+    old_text = sanitize_text(old.content)
+    new_text = sanitize_text(new.content)
     diff = list(
         difflib.unified_diff(
-            old.content.splitlines(keepends=True),
-            new.content.splitlines(keepends=True),
+            old_text.splitlines(keepends=True),
+            new_text.splitlines(keepends=True),
             fromfile=f"a/{path}",
             tofile=f"b/{path}",
             lineterm="\n",
         )
     )
     text = "".join(diff)
+    # Counts describe the complete diff even when the rendered text is cut, and the marker
+    # makes the missing tail explicit instead of returning a plausible-looking prefix.
     added = sum(1 for line in diff if line.startswith("+") and not line.startswith("+++"))
     removed = sum(1 for line in diff if line.startswith("-") and not line.startswith("---"))
-    return text, added, removed
+    return bound_text(text, MAX_DIFF_CHARS, DIFF_TRUNCATION_MARKER), added, removed
 
 
 def commit_hash(
@@ -318,9 +510,7 @@ def commit_rows(
     )
 
 
-def list_commits(
-    db: Session, project_id: uuid.UUID, limit: int
-) -> tuple[list[dict], bool]:
+def list_commits(db: Session, project_id: uuid.UUID, limit: int) -> tuple[list[dict], bool]:
     groups = list(
         db.execute(
             select(
@@ -356,9 +546,7 @@ def list_commits(
         rows = rows_by_change.get(group.change_set_id, [])
         items.append(
             {
-                "commit": commit_hash(
-                    project_id, group.change_set_id, group.message, rows
-                ),
+                "commit": commit_hash(project_id, group.change_set_id, group.message, rows),
                 "change_set_id": group.change_set_id,
                 "message": group.message,
                 "file_count": int(group.file_count),
@@ -386,10 +574,12 @@ def source_urls(db: Session, project_id: uuid.UUID) -> list[str]:
         {
             value
             for value in db.scalars(
-                select(distinct(CodeFileVersion.source_url)).where(
+                select(CodeFileVersion.source_url)
+                .where(
                     CodeFileVersion.project_id == project_id,
                     CodeFileVersion.source_url != "",
                 )
+                .distinct()
             )
             if value
         }
@@ -408,6 +598,8 @@ def patch_for_commit(
     if not rows:
         return None
     parts: list[str] = []
+    total = 0
+    truncated = False
     for row in rows:
         previous = db.scalar(
             select(CodeFileVersion)
@@ -419,11 +611,20 @@ def patch_for_commit(
             .order_by(CodeFileVersion.version.desc())
             .limit(1)
         )
-        old_text = previous.content if previous is not None else ""
+        if row.version > 1 and (previous is None or previous.version != row.version - 1):
+            # Treating this as a new file would silently turn a lost parent into a
+            # destructive create patch. Exporting the incomplete change set is not allowed.
+            raise ApiError(
+                409,
+                "code_parent_missing",
+                "the previous version of this file is missing; the patch cannot be exported",
+                {"path": row.path, "version": row.version, "missing_version": row.version - 1},
+            )
+        old_text = sanitize_text(previous.content) if previous is not None else ""
         diff = list(
             difflib.unified_diff(
                 old_text.splitlines(keepends=True),
-                row.content.splitlines(keepends=True),
+                sanitize_text(row.content).splitlines(keepends=True),
                 fromfile="/dev/null" if previous is None else f"a/{row.path}",
                 tofile=f"b/{row.path}",
                 lineterm="\n",
@@ -437,37 +638,61 @@ def patch_for_commit(
         part = "\n".join(header) + "\n" + "".join(diff)
         if not part.endswith("\n"):
             part += "\n"
+        remaining = MAX_PATCH_CHARS - total
+        if remaining <= 0:
+            truncated = True
+            break
+        if len(part) > remaining:
+            parts.append(bound_text(part, remaining, PATCH_TRUNCATION_MARKER))
+            total = MAX_PATCH_CHARS
+            truncated = True
+            break
         parts.append(part)
-    return "".join(parts), commit_hash(project_id, change_set_id, rows[0].message, rows)
+        total += len(part)
+    patch = "".join(parts)
+    if truncated and not patch.endswith(PATCH_TRUNCATION_MARKER):
+        patch += PATCH_TRUNCATION_MARKER
+    return (
+        bound_text(patch, MAX_PATCH_CHARS, PATCH_TRUNCATION_MARKER),
+        commit_hash(project_id, change_set_id, rows[0].message, rows),
+    )
 
 
-def build_code_prompt(
-    snapshot: CodeFileVersion, action: str, instruction: str
-) -> str:
+def build_code_prompt(snapshot: CodeFileVersion, action: str, instruction: str) -> str:
+    # The prompt is a sanitised copy sent to the model; the stored snapshot is never changed,
+    # so its bytes and SHA-256 stay exactly what the user saved.
     return (
         f'<file path="{model.xml_attr(snapshot.path)}" '
         f'language="{model.xml_attr(snapshot.language)}" '
         f'version="{snapshot.version}" sha256="{snapshot.sha256}">\n'
-        f"{model.xml_text(snapshot.content)}\n</file>\n"
-        f'<request action="{action}">{model.xml_text(instruction)}</request>'
+        f"{model.xml_text(sanitize_text(snapshot.content))}\n</file>\n"
+        f'<request action="{action}">{model.xml_text(sanitize_text(instruction))}</request>'
     )
 
 
 def _ground_evidence(content: str, quotes: list) -> tuple[list[dict], int]:
+    """Validate every quote independently; return real spans and the rejected count.
+
+    A suggestion may mix a real line with a fabricated one. Each quote is all-or-nothing:
+    the valid ones are kept with a server-computed line and the exact stored substring, the
+    invalid ones are counted as dropped and never echoed in any form.
+    """
     grounded: list[dict] = []
     dropped = 0
     seen: set[tuple[int, str]] = set()
+    starts = _line_starts(content)
     for item in quotes:
-        candidate = item.quote
-        index = content.find(candidate)
-        if index < 0:
-            stripped = candidate.strip()
-            index = content.find(stripped) if stripped else -1
-            candidate = stripped
-        if index < 0 or not candidate:
+        span = find_quote_span(content, item.quote)
+        if span is None:
             dropped += 1
             continue
-        line = content.count("\n", 0, index) + 1
+        start, end = span
+        # Echo the stored text, not the model's newline spelling or surrounding spaces.
+        candidate = content[start:end]
+        if not candidate.strip():
+            dropped += 1
+            continue
+        line = line_number_at(content, start, starts)
         key = (line, candidate)
         if key in seen:
             dropped += 1
@@ -479,9 +704,15 @@ def _ground_evidence(content: str, quotes: list) -> tuple[list[dict], int]:
     return grounded, dropped
 
 
-def ground_assist(
-    raw, content: str, action: str
-) -> tuple[list[dict], str | None, list[str], int]:
+def _bounded_suggestion(value: str) -> str | None:
+    cleaned = sanitize_text(value)
+    if not cleaned.strip():
+        return None
+    # Do not strip: leading/trailing newlines are part of the draft the model returned.
+    return bound_text(cleaned, MAX_CONTENT_CHARS, CONTENT_TRUNCATION_MARKER)
+
+
+def ground_assist(raw, content: str, action: str) -> tuple[list[dict], str | None, list[str], int]:
     """Keep only suggestions supported by a verbatim quote from the exact version."""
     if not raw.answerable:
         return [], None, ["模型认为当前文件内容不足以完成该请求。"], 0
@@ -491,34 +722,40 @@ def ground_assist(
     for item in raw.suggestions[:MAX_ASSIST_SUGGESTIONS]:
         evidence, missing = _ground_evidence(content, item.evidence)
         dropped += missing
-        proposed = (
-            item.proposed_code[:MAX_CONTENT_CHARS]
-            if item.proposed_code.strip()
-            else None
-        )
+        proposed = _bounded_suggestion(item.proposed_code)
         # Explanations, debugging and optimisation claims must be grounded. New code for
         # "generate" may have no pre-existing line to quote, but it is never called verified.
         if not evidence and action != "generate":
             continue
+        if action == "generate" and not evidence and not proposed:
+            continue
         suggestions.append(
             {
-                "title": item.title.strip()[:200] or "未命名建议",
-                "explanation": item.explanation.strip()[:4000],
+                "title": sanitize_text(item.title).strip()[:MAX_ASSIST_TITLE_CHARS]
+                or "未命名建议",
+                "explanation": sanitize_text(item.explanation).strip()[
+                    :MAX_ASSIST_EXPLANATION_CHARS
+                ],
                 "evidence": evidence,
                 "proposed_code": proposed,
             }
         )
 
-    proposed_content = (
-        raw.proposed_content[:MAX_CONTENT_CHARS]
-        if raw.proposed_content.strip()
-        else None
-    )
+    proposed_content = _bounded_suggestion(raw.proposed_content)
     if action == "explain":
         proposed_content = None
     caveats = [
-        caveat.strip()[:500] for caveat in raw.caveats[:MAX_ASSIST_CAVEATS] if caveat.strip()
+        sanitize_text(caveat).strip()[:MAX_ASSIST_CAVEAT_CHARS]
+        for caveat in raw.caveats[:MAX_ASSIST_CAVEATS]
+        if sanitize_text(caveat).strip()
     ]
+    if dropped:
+        # Invalid evidence is reported explicitly rather than quietly disappearing; the
+        # assistant's valid lines remain available for review.
+        caveats = [
+            f"已丢弃 {dropped} 条无法在所选版本中逐字定位的引文。",
+            *caveats,
+        ][:MAX_ASSIST_CAVEATS]
     if not raw.answerable:
         proposed_content = None
     if action != "generate" and not suggestions:

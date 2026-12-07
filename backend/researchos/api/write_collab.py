@@ -264,6 +264,7 @@ def list_threads(
     version_no: int | None = Query(default=None, ge=1, le=2147483647),
     status: Literal["open", "resolved"] | None = Query(default=None),
     field: Literal["title", "outline", "draft"] | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -280,15 +281,18 @@ def list_threads(
         query = query.where(ManuscriptCommentThread.status == status)
     if field is not None:
         query = query.where(ManuscriptCommentThread.field == field)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = list(
         db.scalars(
             query.order_by(
                 ManuscriptCommentThread.created_at.desc(), ManuscriptCommentThread.id.desc()
-            ).limit(limit)
+            )
+            .offset(offset)
+            .limit(limit)
         )
     )
     _private(response)
-    return ManuscriptThreadPage(items=_thread_payload(db, rows), total=len(rows))
+    return ManuscriptThreadPage(items=_thread_payload(db, rows), total=total)
 
 
 @router.post("/comments", response_model=ManuscriptThreadOut, status_code=201)
@@ -365,7 +369,8 @@ def create_reply(
         .select_from(ManuscriptComment)
         .where(ManuscriptComment.thread_id == thread.id)
     )
-    if (count or 0) >= MAX_REPLIES:
+    # The count includes the thread's initial comment; the documented cap is 200 replies.
+    if (count or 0) > MAX_REPLIES:
         raise ApiError(409, "reply_limit", "this thread has too many replies")
     row = ManuscriptComment(
         thread_id=thread.id,
@@ -424,7 +429,9 @@ def edit_comment(
 ) -> ManuscriptCommentOut:
     require_writable_project(db, user, project_id)
     _manuscript(db, project_id, manuscript_id)
-    _thread(db, project_id, manuscript_id, thread_id)
+    thread = _thread(db, project_id, manuscript_id, thread_id)
+    if thread.status == "resolved":
+        raise ApiError(409, "comment_thread_resolved", "reopen the thread before editing")
     row = db.scalar(
         select(ManuscriptComment)
         .where(
@@ -535,7 +542,7 @@ def _read_events(
             ManuscriptCollabEvent.manuscript_id == manuscript_id
         )
     )
-    truncated = after > 0 and minimum is not None and after < minimum - 1
+    truncated = minimum is not None and after < minimum - 1
     rows = list(
         db.execute(
             select(ManuscriptCollabEvent, User.display_name)

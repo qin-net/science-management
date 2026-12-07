@@ -6,8 +6,10 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from starlette.websockets import WebSocketDisconnect
 
+from researchos.db import get_engine
 from researchos.main import app
 from tests.conftest import Account, add_member, sign_up
 
@@ -227,6 +229,22 @@ def test_c4_replies_resolve_and_reopen(owner: Account):
     assert stale.status_code == 409 and code(stale) == "version_conflict"
 
 
+def test_c4_resolved_thread_is_read_only_for_edits(owner: Account):
+    project, item, _ = manuscript(owner)
+    made = ok(add_thread(owner, project, item, "对照实验"), 201)
+    url = f"{thread_url(project, item['manuscript_id'])}/{made['id']}"
+    comment = made["comments"][0]
+    edit_url = f"{url}/comments/{comment['id']}"
+    ok(owner.client.patch(url, json={"status": "resolved", "expected_version": 1}))
+    blocked = owner.client.patch(
+        edit_url, json={"body": "解决后不能改", "expected_version": 1}
+    )
+    assert blocked.status_code == 409 and code(blocked) == "comment_thread_resolved"
+    ok(owner.client.patch(url, json={"status": "open", "expected_version": 2}))
+    edited = ok(owner.client.patch(edit_url, json={"body": "重开后可以改", "expected_version": 1}))
+    assert edited["body"] == "重开后可以改"
+
+
 def test_c5_only_the_author_edits_a_comment(owner: Account):
     project, item, _ = manuscript(owner)
     made = ok(add_thread(owner, project, item, "对照实验"), 201)
@@ -259,6 +277,34 @@ def test_c7_utc_and_input_bounds(owner: Account):
     assert blank.status_code == 422
     too_long = add_thread(owner, project, item, "对照实验", body="x" * 5001)
     assert too_long.status_code == 422
+
+
+def test_c7_reply_cap_counts_replies_not_the_initial_comment(owner: Account):
+    project, item, _ = manuscript(owner)
+    made = ok(add_thread(owner, project, item, "对照实验"), 201)
+    replies_url = f"{thread_url(project, item['manuscript_id'])}/{made['id']}/replies"
+    # The thread already has its initial comment; add 199 replies directly so the API
+    # boundary can be exercised without 199 round trips.
+    with get_engine().begin() as conn:
+        for index in range(199):
+            conn.execute(
+                text(
+                    "INSERT INTO manuscript_comments "
+                    "(id, thread_id, project_id, author_id, body, version, created_at) "
+                    "VALUES (:id, :thread, :project, :author, :body, 1, now())"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "thread": uuid.UUID(made["id"]),
+                    "project": uuid.UUID(project),
+                    "author": uuid.UUID(owner.user["id"]),
+                    "body": f"reply {index}",
+                },
+            )
+    accepted = ok(owner.client.post(replies_url, json={"body": "reply 200"}), 201)
+    assert accepted["body"] == "reply 200"
+    blocked = owner.client.post(replies_url, json={"body": "reply 201"})
+    assert blocked.status_code == 409 and code(blocked) == "reply_limit"
 
 
 # --- C9/C10: event log, polling transport and bounds ------------------------------------------
@@ -311,6 +357,53 @@ def test_c9_events_are_bounded_and_pollable(owner: Account):
     assert huge.status_code == 413 and code(huge) == "collab_update_too_large"
 
 
+def test_c10_full_resync_reports_truncated_after_trimming(owner: Account):
+    project, item, _ = manuscript(owner)
+    payload = base64.b64encode(b"event-bytes").decode()
+    for _ in range(2):
+        ok(
+            owner.client.post(
+                collab(project, item["manuscript_id"], "/events"),
+                json={"kind": "update", "data": payload},
+            ),
+            201,
+        )
+    # Simulate the room dropping its oldest retained event while a client still has cursor 0.
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "DELETE FROM manuscript_collab_events "
+                "WHERE manuscript_id = :id AND seq = 1"
+            ),
+            {"id": uuid.UUID(item["manuscript_id"])},
+        )
+    full = ok(owner.client.get(collab(project, item["manuscript_id"], "/events?after=0")))
+    assert full["truncated"] is True
+    assert [event["seq"] for event in full["events"]] == [2]
+    covered = ok(owner.client.get(collab(project, item["manuscript_id"], "/events?after=1")))
+    assert covered["truncated"] is False
+
+
+def test_c9_event_identity_fields_are_accepted_and_ignored(owner: Account):
+    project, item, _ = manuscript(owner)
+    forged = str(uuid.uuid4())
+    payload = base64.b64encode(b"identity").decode()
+    made = ok(
+        owner.client.post(
+            collab(project, item["manuscript_id"], "/events"),
+            json={
+                "kind": "update",
+                "data": payload,
+                "actor_id": forged,
+                "user_id": forged,
+            },
+        ),
+        201,
+    )
+    assert made["actor_id"] == owner.user["id"]
+    assert made["actor_id"] != forged
+
+
 # --- C11: snapshots ---------------------------------------------------------------------------
 
 
@@ -352,6 +445,16 @@ def test_c11_snapshots_are_versioned_and_restorable(owner: Account):
         json={"data": base64.b64encode(b"x" * (1024 * 1024 + 1)).decode()},
     )
     assert too_big.status_code == 413 and code(too_big) == "collab_snapshot_too_large"
+    # A base64 envelope slightly over 1 MiB raw is longer than 1,400,000 characters; it must
+    # still reach the size check and return 413 instead of a schema 422.
+    oversized = base64.b64encode(b"x" * (1024 * 1024 + 2000)).decode()
+    assert len(oversized) > 1_400_000
+    over_limit = owner.client.post(
+        collab(project, item["manuscript_id"], "/snapshots"),
+        json={"data": oversized},
+    )
+    assert over_limit.status_code == 413
+    assert code(over_limit) == "collab_snapshot_too_large"
 
 
 # --- C8/C9: WebSocket auth, identity, bounds and room isolation -------------------------------
@@ -447,3 +550,36 @@ def test_c9_websocket_exchange_bounds_and_room_isolation(owner: Account):
                 "type": "error",
                 "code": "update_too_large",
             }
+
+
+def test_thread_listing_pages_with_a_true_total(owner: Account):
+    project, item, _ = manuscript(owner)
+    for index in range(3):
+        assert add_thread(owner, project, item, "方法部分", body=f"note {index}").status_code == 201
+
+    everything = ok(
+        owner.client.get(
+            thread_url(project, item["manuscript_id"]),
+            params={"version_no": item["version_no"], "limit": 100},
+        )
+    )
+    assert everything["total"] == 3
+    expected = {thread["id"] for thread in everything["items"]}
+
+    seen: set[str] = set()
+    for offset in range(3):
+        page = ok(
+            owner.client.get(
+                thread_url(project, item["manuscript_id"]),
+                params={"version_no": item["version_no"], "limit": 1, "offset": offset},
+            )
+        )
+        # The total describes the whole version, not just the one-row page.
+        assert page["total"] == 3 and len(page["items"]) == 1
+        seen.add(page["items"][0]["id"])
+    assert seen == expected
+
+    invalid = owner.client.get(
+        thread_url(project, item["manuscript_id"]), params={"offset": -1}
+    )
+    assert invalid.status_code == 422

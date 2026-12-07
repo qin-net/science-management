@@ -96,6 +96,17 @@ def test_presenton_generate_stores_private_pptx_and_serves_it_to_readers(owner, 
         assert "## 进展" in fake.requests[0]["content"]
         assert "完成了真实集成" in fake.requests[0]["content"]
 
+        # EXTRA-04 counts the generated deck as a meeting.pptx activity record.
+        dna = owner.client.get(f"/api/v1/projects/{pid}/research-dna")
+        assert dna.status_code == 200, dna.text
+        expression = next(
+            item for item in dna.json()["dimensions"] if item["key"] == "expression"
+        )
+        pptx = next(
+            entry for entry in expression["evidence"] if entry["key"] == "meeting_pptx"
+        )
+        assert pptx["count"] == 1 and pptx["ids"] == [item["id"]]
+
         archived = owner.client.patch(
             f"/api/v1/projects/{pid}",
             json={"status": "archived", "expected_version": project["version"]},

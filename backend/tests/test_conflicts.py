@@ -8,10 +8,13 @@ recomputed from saved versions and immutable run records.
 import json
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from sqlalchemy import text
 
+from researchos.api import conflicts as conflicts_api
 from researchos.db import get_engine
+from researchos.models import Paper
 from tests.conftest import add_member
 from tests.fake_model import ModelReply, message_reply
 from tests.pdf_samples import text_pdf
@@ -374,6 +377,26 @@ def test_different_protocol_is_incomparable_and_different_dataset_is_not_paired(
 # --- BRAIN-11: model candidates are verified and never promoted to facts ---------------------
 
 
+def test_candidate_prompt_caps_each_paper_at_6000_chars():
+    paper = Paper(id=uuid.uuid4(), title="Two-block paper")
+    blocks = [
+        conflicts_api.CandidateBlock(uuid.uuid4(), 1, 1, "A" * 6000),
+        conflicts_api.CandidateBlock(uuid.uuid4(), 1, 2, "B" * 6000),
+    ]
+    corpus = [
+        conflicts_api.CandidatePaper(
+            paper=paper, version_id=uuid.uuid4(), blocks=blocks, matrix=[]
+        )
+    ]
+    prompt = conflicts_api._candidate_prompt(
+        corpus, SimpleNamespace(model_context_chars=120_000)
+    )
+    excerpt = prompt.split("<excerpt>", 1)[1].split("</excerpt>", 1)[0]
+    # The second block cannot add another 6000 characters for the same paper.
+    assert excerpt.count("A") == 6000
+    assert "B" not in excerpt
+
+
 def candidate_reply(papers: dict[str, list[dict]], *, same_paper: bool = False) -> str:
     first_id = next(iter(papers))
     second_id = next(reversed(papers)) if not same_paper else first_id
@@ -418,7 +441,9 @@ def test_candidates_keep_only_verified_quotes_and_mark_pending_review(owner, mod
     body = response.json()
     assert body["status"] == "completed" and body["empty_reason"] is None
     assert body["dropped_quotes"] == 1
-    assert body["dropped_candidates"] == 1
+    # A quote failure is counted only as dropped_quotes; dropped_candidates is reserved for
+    # two claims drawn from the same paper.
+    assert body["dropped_candidates"] == 0
     assert len(body["candidates"]) == 1
     candidate = body["candidates"][0]
     assert candidate["confirmation_status"] == "pending_review"
@@ -449,7 +474,9 @@ def test_candidates_same_paper_and_empty_corpus_do_not_become_findings(owner, mo
     body = candidates(owner, project, [first_id, second_id]).json()
     assert body["candidates"] == []
     assert body["empty_reason"] == "no_valid_candidates"
-    assert body["dropped_candidates"] >= 2
+    # One same-paper candidate; the forged-quote candidate is only a dropped_quotes count.
+    assert body["dropped_candidates"] == 1
+    assert body["dropped_quotes"] == 1
 
     pending = owner.new_project("Pending")["id"]
     one = owner.upload(pending, text_pdf("one"))

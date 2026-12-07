@@ -144,6 +144,41 @@ def test_ragflow_permissions_paper_filter_and_archived_write(owner, outsider, se
         ).status_code == 200
 
 
+def test_ragflow_query_defaults_to_configured_top_k_and_clamps_limit(owner, settings):
+    fake = FakeRagflow()
+    with RunningApp(fake.app) as server:
+        _configure(settings, server.url)
+        settings.set(ragflow_top_k=4)
+        project = owner.new_project()
+        pid = project["id"]
+        parsed_paper(owner, pid, "The Orion trial achieved 71 percent.")
+        synced = owner.client.post(f"{_prefix(pid)}/sync")
+        assert synced.status_code == 200, synced.text
+        fake.chunks = [
+            {
+                "content": "The Orion trial achieved 71 percent.",
+                "document_id": fake.documents[-1]["id"],
+                "similarity": 0.9,
+            }
+        ]
+
+        default = owner.client.post(f"{_prefix(pid)}/query", json={"question": "default"})
+        assert default.status_code == 200, default.text
+        assert fake.retrievals[-1]["top_k"] == 4
+
+        below = owner.client.post(
+            f"{_prefix(pid)}/query", json={"question": "below", "limit": 2}
+        )
+        assert below.status_code == 200, below.text
+        assert fake.retrievals[-1]["top_k"] == 2
+
+        above = owner.client.post(
+            f"{_prefix(pid)}/query", json={"question": "above", "limit": 64}
+        )
+        assert above.status_code == 200, above.text
+        assert fake.retrievals[-1]["top_k"] == 4
+
+
 def test_ragflow_unconfigured_is_explicit_503(owner, settings):
     settings.set(ragflow_enabled=False, ragflow_base_url="", ragflow_api_key=SecretStr(""))
     assert ragflow.client(get_settings()) is None

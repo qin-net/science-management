@@ -352,7 +352,11 @@ class PlaywrightBackend:
         try:
             from playwright.async_api import (
                 Error as PlaywrightError,
+            )
+            from playwright.async_api import (
                 TimeoutError as PlaywrightTimeoutError,
+            )
+            from playwright.async_api import (
                 async_playwright,
             )
         except ImportError as exc:
@@ -691,9 +695,11 @@ def read_page(
                 data=page.screenshot,
                 media_type="image/png",
             )
-        except (ApiError, OSError):
+        except (ApiError, OSError) as exc:
             db.rollback()
-            raise ApiError(503, "storage_unavailable", "the screenshot could not be stored")
+            raise ApiError(
+                503, "storage_unavailable", "the screenshot could not be stored"
+            ) from exc
     download_limit = min(get_settings().browser_download_max_bytes, MAX_DOWNLOAD_BYTES)
     for download in page.downloads[:MAX_DOWNLOADS]:
         if not download.content or len(download.content) > download_limit:
@@ -709,9 +715,11 @@ def read_page(
                 filename=_safe_filename(download.filename),
                 import_status="staged",
             )
-        except (ApiError, OSError):
+        except (ApiError, OSError) as exc:
             db.rollback()
-            raise ApiError(503, "storage_unavailable", "the download could not be staged")
+            raise ApiError(
+                503, "storage_unavailable", "the download could not be staged"
+            ) from exc
     db.commit()
     db.refresh(row)
     return row
@@ -821,6 +829,7 @@ def read_tool(db: Session, user: User, project_id: uuid.UUID, arguments: dict) -
             "error_code": "invalid_tool_arguments",
             "content_available": False,
         }
+    assert isinstance(url, str)
     try:
         fetch = read_page(
             db,

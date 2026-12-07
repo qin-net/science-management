@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, StrictStr
@@ -34,7 +34,6 @@ from researchos.security import current_user, require_workspace
 router = APIRouter(prefix="/workspaces", tags=["daily report"])
 PRIVATE = "private, no-store"
 EVENT_LIMIT = 200
-MAX_SOURCES_PER_ITEM = 8
 
 # The model must report in Chinese and can only cite the events it was given.
 SYSTEM_PROMPT = (
@@ -160,8 +159,10 @@ EVENT_LABELS = {
     "task.updated": "修改任务",
     "task.deleted": "删除任务",
     "meeting.created": "新建组会",
+    "meeting.imported": "导入组会",
     "meeting.updated": "修改组会",
     "meeting.deleted": "删除组会",
+    "meeting.cancelled": "取消组会",
     "milestone.created": "新建里程碑",
     "milestone.updated": "修改里程碑",
     "milestone.accept": "验收里程碑",
@@ -199,7 +200,7 @@ def _titles(
         wanted.setdefault(event.object_type, set()).add(event.object_id)
     titles: dict[tuple[str, uuid.UUID], str | None] = {}
 
-    simple = {
+    simple: dict[str, tuple[Any, Any, Any]] = {
         "project": (Project, Project.name, Project.workspace_id),
         "paper": (Paper, Paper.title, Paper.workspace_id),
         "task": (Task, Task.title, Task.workspace_id),
@@ -326,7 +327,9 @@ def _present(
                 if key not in known_ids:
                     dropped_sources += 1
                     continue
-                if key in seen or len(kept) >= MAX_SOURCES_PER_ITEM:
+                # Valid references are all kept, de-duplicated in first-seen order. Only
+                # invalid or fabricated IDs are counted as dropped.
+                if key in seen:
                     continue
                 seen.add(key)
                 kept.append(uuid.UUID(key))
@@ -336,7 +339,8 @@ def _present(
             items.append(ReportItemOut(text=text, source_ids=kept))
         if items:
             sections.append(
-                ReportSectionOut(heading=raw_section.heading.strip() or "其他", items=items)
+                # An empty heading stays empty rather than being replaced with invented text.
+                ReportSectionOut(heading=raw_section.heading.strip(), items=items)
             )
     return GeneratedReportOut(
         summary=result.answer.summary.strip(),

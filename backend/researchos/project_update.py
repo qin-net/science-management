@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -59,7 +61,7 @@ ACTION_CATEGORY = {
     "delete_project": "delete",
 }
 
-DEFAULT_POLICY = {
+DEFAULT_POLICY: dict[str, Any] = {
     "auto_summary": True,
     # Conservative: creating tasks from an agent update needs an explicit opt-in. Until then the
     # request becomes a pending proposal instead of silently adding work to the board.
@@ -121,7 +123,7 @@ def effective_policy(settings: ProjectUpdateSettings | None) -> dict:
 
 
 def canonical_policy(
-    *, auto_summary: bool, auto_tasks: bool, require_confirmation: list[str]
+    *, auto_summary: bool, auto_tasks: bool, require_confirmation: Sequence[str]
 ) -> dict:
     chosen = set(require_confirmation) | set(RESTRICTED_POLICY_ACTIONS)
     return {
@@ -251,6 +253,7 @@ def action_fields(request: ProjectUpdateIn) -> dict:
     if request.action == "update_goal":
         return {"goal": request.goal}
     if request.action == "start_paid_experiment":
+        assert request.experiment is not None
         return {"experiment": request.experiment.model_dump(mode="json")}
     if request.action == "widen_sharing":
         return {"sharing_scope": request.sharing_scope}
@@ -494,6 +497,7 @@ def _apply(
         existing_count = db.scalar(
             select(func.count()).select_from(Task).where(Task.project_id == project.id)
         )
+        assert existing_count is not None
         task_results = _create_tasks(
             db, project, user, fields.get("tasks", []), source_present=source_event_id is not None
         )
@@ -687,7 +691,7 @@ def update_policy(
     *,
     auto_summary: bool,
     auto_tasks: bool,
-    require_confirmation: list[str],
+    require_confirmation: Sequence[str],
     at: datetime,
 ) -> dict:
     settings = ensure_settings(db, project, user, lock=True)

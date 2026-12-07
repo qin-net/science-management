@@ -31,6 +31,7 @@ from researchos.models import (
     ExperimentInputVersion,
     ExperimentRun,
     Manuscript,
+    ManuscriptVersion,
     Milestone,
     MilestoneVersion,
     Paper,
@@ -521,7 +522,11 @@ def _stalled_projects(
             db.execute(
                 select(table.project_id, func.max(column))
                 .where(
-                    *([table.workspace_id == workspace_id] if hasattr(table, "workspace_id") else []),
+                    *(
+                        [table.workspace_id == workspace_id]
+                        if hasattr(table, "workspace_id")
+                        else []
+                    ),
                     table.project_id.in_(ids),
                 )
                 .group_by(table.project_id)
@@ -741,6 +746,7 @@ def _reading_momentum(
             Paper.id.label("paper_id"),
             Paper.title.label("name"),
             latest.c.at.label("at"),
+            # The current-version join leaves one row per paper, so this counts papers.
             func.count().over(partition_by=PaperVersion.project_id).label("total"),
             func.row_number()
             .over(
@@ -755,6 +761,9 @@ def _reading_momentum(
             and_(
                 Paper.id == PaperVersion.paper_id,
                 Paper.project_id == PaperVersion.project_id,
+                # Only the PDF that is current now counts: a mark left on a superseded
+                # version must not keep the paper in the reading pace.
+                Paper.current_version_id == PaperVersion.id,
             ),
         )
         .where(
@@ -821,11 +830,20 @@ def _manuscript_submission_window(
     now: datetime,
     today: date,
 ) -> list[PulseItem]:
-    """A project has at least one manuscript and an unexpired deadline within the window."""
+    """A project has a drafted manuscript and an unexpired deadline within the window.
+
+    An outline-only manuscript does not count: the opportunity is about having text worth
+    submitting, mirroring the dashboard's drafted/outline-only split (writing_progress).
+    """
     ids = list(projects)
     if not ids:
         return []
     end = now + timedelta(days=MANUSCRIPT_SUBMISSION_WINDOW_DAYS)
+    content = ManuscriptVersion.content
+    draft_present = and_(
+        func.jsonb_typeof(content["draft"]) == "string",
+        content["draft"].astext.regexp_match(r"[^[:space:]]"),
+    )
 
     manuscript_ranked = (
         select(
@@ -840,7 +858,14 @@ def _manuscript_submission_window(
             .label("rank"),
         )
         .join(Manuscript, Manuscript.question_id == ResearchQuestion.id)
-        .where(ResearchQuestion.project_id.in_(ids))
+        .join(
+            ManuscriptVersion,
+            and_(
+                ManuscriptVersion.manuscript_id == Manuscript.id,
+                ManuscriptVersion.version_no == Manuscript.latest_version,
+            ),
+        )
+        .where(ResearchQuestion.project_id.in_(ids), draft_present)
         .subquery()
     )
     manuscript_rows = db.execute(
@@ -925,9 +950,9 @@ def _manuscript_submission_window(
                 severity="info",
                 project=project,
                 message_zh=(
-                    f"项目已有 {manuscript_total} 份稿件，且有 {total} 个投稿截止时间在 "
-                    f"{MANUSCRIPT_SUBMISSION_WINDOW_DAYS} 天内（最早还有 {days_left} 天），"
-                    "可考虑准备投稿。"
+                    f"项目已有 {manuscript_total} 份含正文草稿的稿件，且有 {total} 个投稿"
+                    f"截止时间在 {MANUSCRIPT_SUBMISSION_WINDOW_DAYS} 天内"
+                    f"（最早还有 {days_left} 天），可考虑准备投稿。"
                 ),
                 count=total,
                 today=today,
@@ -1217,7 +1242,9 @@ def explain_pulse(
     item = next((candidate for candidate in pulse.items if candidate.id == body.item_id), None)
     if item is None:
         raise ApiError(
-            404, "pulse_item_not_found", "this pulse item is not in the current result; reload first"
+            404,
+            "pulse_item_not_found",
+            "this pulse item is not in the current result; reload first",
         )
 
     fallback = _fallback(item)

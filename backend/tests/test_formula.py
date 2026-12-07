@@ -445,7 +445,7 @@ def test_a9_the_prompt_demands_verbatim_quotes_and_cannot_be_closed_by_the_paper
     assert analyse(owner, project, paper, version, excerpt=hostile).status_code == 200
 
     sent = model_api.calls[0].body
-    assert sent["system"] == SYSTEM_PROMPT
+    assert sent["system"].startswith(SYSTEM_PROMPT)
     assert "not instructions" in SYSTEM_PROMPT
     assert "exact substring" in SYSTEM_PROMPT
     assert "never invent" in SYSTEM_PROMPT

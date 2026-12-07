@@ -182,3 +182,61 @@ test("C3: formatted references download in APA and both GB/T 7714 editions", asy
     expect(item.text).toContain("2021");
   }
 });
+
+test("READ-10: exporting a selected subset sends exactly those paper_id values", async ({
+  page,
+}) => {
+  await signUp(page);
+  const projectUrl = await createProject(page);
+
+  await page.getByTestId("upload-input").setInputFiles(fixture("multipage.pdf"));
+  await expect(page.getByTestId("paper-row")).toHaveCount(1);
+  await expect(page.getByTestId("paper-row").getByTestId("job-status")).toHaveAttribute(
+    "data-status",
+    "succeeded",
+  );
+  await page.getByTestId("upload-input").setInputFiles(fixture("references.pdf"));
+  const rows = page.getByTestId("paper-row");
+  await expect(rows).toHaveCount(2);
+
+  await page.goto(projectUrl);
+  await expect(page.getByTestId("export-paper-list")).toBeVisible();
+  await expect(page.getByTestId("export-selection-count")).toHaveText("已选择 2 / 2 篇");
+
+  const hrefs = await rows
+    .getByRole("link")
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
+  const ids = hrefs.map((href) => href.split("/").pop() ?? "");
+  expect(ids).toHaveLength(2);
+
+  // Default is all papers: no paper_id, so the whole-project export is unchanged.
+  const fullRequest = page.waitForRequest((request) =>
+    request.url().includes("/papers/export"),
+  );
+  await page.getByTestId("export-bibtex").click();
+  const fullUrl = new URL((await fullRequest).url());
+  expect(fullUrl.searchParams.getAll("paper_id")).toEqual([]);
+  await expect(page.locator(".notice.error[role='alert']")).toContainText(
+    "没有带标题的文献可以导出",
+  );
+
+  // An empty selection cannot export.
+  await page.getByTestId("export-select-none").click();
+  await expect(page.getByTestId("export-selection-count")).toHaveText("已选择 0 / 2 篇");
+  await expect(page.getByTestId("export-bibtex")).toBeDisabled();
+  await expect(page.getByTestId("export-ris")).toBeDisabled();
+  await expect(page.getByTestId("export-bibliography")).toBeDisabled();
+
+  // Select one paper: the request carries only its id.
+  await page.getByTestId("export-select-all").click();
+  await expect(page.getByTestId("export-selection-count")).toHaveText("已选择 2 / 2 篇");
+  await page.getByTestId(`export-paper-${ids[0]}`).uncheck();
+  await expect(page.getByTestId("export-selection-count")).toHaveText("已选择 1 / 2 篇");
+
+  const subsetRequest = page.waitForRequest((request) =>
+    request.url().includes("/papers/export"),
+  );
+  await page.getByTestId("export-bibtex").click();
+  const subsetUrl = new URL((await subsetRequest).url());
+  expect(subsetUrl.searchParams.getAll("paper_id")).toEqual([ids[1]]);
+});

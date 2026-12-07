@@ -7,15 +7,14 @@ Applying anything is a separate explicit request through the existing task and m
 """
 
 import uuid
-from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, select
+from sqlalchemy.orm import Session, aliased
 
 from researchos.db import get_db
 from researchos.errors import ApiError
@@ -81,7 +80,7 @@ class MilestoneSpec:
 class TaskSpec:
     phase_id: str
     title: str
-    priority: str
+    priority: Literal["low", "normal", "high"]
     rationale_zh: str
     # Zero-based indexes into the same goal's task tuple; resolved to stable client ids.
     depends_on: tuple[int, ...] = ()
@@ -321,7 +320,10 @@ TASKS: dict[str, tuple[TaskSpec, ...]] = {
         ),
     ),
     "experiment_campaign": (
-        TaskSpec("design", "明确假设与评价指标", "high", "没有可证伪假设和指标，运行结果无法解释。"),
+        TaskSpec(
+            "design", "明确假设与评价指标", "high",
+            "没有可证伪假设和指标，运行结果无法解释。",
+        ),
         TaskSpec(
             "design", "准备数据与环境版本", "high",
             "记录数据与环境版本，保证运行可复现。", (0,),
@@ -599,6 +601,24 @@ class AdjustmentSuggestion(BaseModel):
     change: AdjustmentChange
 
 
+class ProjectAdjustmentsBounds(BaseModel):
+    """How much source material was read, and whether a capped read left rows out.
+
+    Progress counts are SQL aggregates over every task and milestone, so they are complete.
+    Suggestion categories are read with a ``CAP + 1`` probe and the final list is capped; the
+    flags make that truncation explicit instead of silent.
+    """
+
+    tasks_scanned: int
+    tasks_truncated: bool
+    dependencies_scanned: int
+    dependencies_truncated: bool
+    milestones_scanned: int
+    milestones_truncated: bool
+    suggestions_scanned: int
+    suggestions_truncated: bool
+
+
 class ProjectAdjustments(BaseModel):
     project_id: uuid.UUID
     project_status: str
@@ -611,6 +631,8 @@ class ProjectAdjustments(BaseModel):
     progress: AdjustmentProgress
     suggestions: list[AdjustmentSuggestion]
     suggestions_empty_reason: Literal["no_suggestions"] | None
+    # Additive: clients that do not understand the bound can ignore it.
+    bounds: ProjectAdjustmentsBounds
 
 
 @dataclass
@@ -645,50 +667,30 @@ def project_adjustments(
     generated_at = datetime.now(UTC)
     today = generated_at.date()
 
-    tasks = [
-        _TaskRow(
-            id=row.id,
-            title=row.title,
-            status=row.status,
-            due_date=row.due_date,
-            assignee_id=row.assignee_id,
-            version=row.version,
-            created_at=row.created_at,
+    status_counts, overdue_count, waiting_count = _task_progress_counts(
+        db, project.id, today
+    )
+    milestone_counts, overdue_milestone_count = _milestone_progress_counts(
+        db, project.id, today
+    )
+    progress = _progress(
+        status_counts,
+        overdue_count,
+        waiting_count,
+        milestone_counts,
+        overdue_milestone_count,
+    )
+    suggestions, suggestions_scanned, suggestions_truncated = _suggestions(
+        db, project, today, generated_at
+    )
+    dependency_count = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TaskDependency)
+            .where(TaskDependency.project_id == project.id)
         )
-        for row in db.scalars(
-            select(Task)
-            .where(Task.project_id == project.id)
-            .order_by(Task.created_at.desc(), Task.id)
-        )
-    ]
-    edges = db.execute(
-        select(TaskDependency.task_id, TaskDependency.prerequisite_id).where(
-            TaskDependency.project_id == project.id
-        )
-    ).all()
-    milestones = [
-        _MilestoneRow(
-            id=row.id,
-            title=row.title,
-            state=row.state,
-            due_date=row.due_date,
-            version=row.version,
-        )
-        for row in db.execute(
-            select(Milestone.id, MilestoneVersion.title, MilestoneVersion.state,
-                   MilestoneVersion.due_date, MilestoneVersion.version)
-            .join(
-                MilestoneVersion,
-                (MilestoneVersion.milestone_id == Milestone.id)
-                & (MilestoneVersion.version == Milestone.current_version),
-            )
-            .where(Milestone.project_id == project.id)
-            .order_by(Milestone.id)
-        )
-    ]
-
-    progress = _progress(tasks, edges, milestones, today)
-    suggestions = _suggestions(db, project, tasks, edges, milestones, today, generated_at)
+        or 0
+    )
     return ProjectAdjustments(
         project_id=project.id,
         project_status=project.status,
@@ -701,56 +703,122 @@ def project_adjustments(
         progress=progress,
         suggestions=suggestions,
         suggestions_empty_reason=None if suggestions else "no_suggestions",
+        bounds=ProjectAdjustmentsBounds(
+            tasks_scanned=sum(status_counts.values()),
+            # Counts are aggregated in SQL over every row, so they are never truncated.
+            tasks_truncated=False,
+            dependencies_scanned=dependency_count,
+            dependencies_truncated=False,
+            milestones_scanned=sum(milestone_counts.values()),
+            milestones_truncated=False,
+            suggestions_scanned=suggestions_scanned,
+            suggestions_truncated=suggestions_truncated,
+        ),
     )
 
 
-def _progress(
-    tasks: list[_TaskRow],
-    edges: list,
-    milestones: list[_MilestoneRow],
-    today: date,
-) -> AdjustmentProgress:
+def _task_progress_counts(
+    db: Session, project_id: uuid.UUID, today: date
+) -> tuple[dict[str, int], int, int]:
+    """Status, overdue and waiting counts in one grouped SQL statement."""
+    prerequisite = aliased(Task)
+    has_unfinished_prerequisite = (
+        select(TaskDependency.task_id)
+        .join(
+            prerequisite,
+            and_(
+                prerequisite.id == TaskDependency.prerequisite_id,
+                prerequisite.project_id == TaskDependency.project_id,
+            ),
+        )
+        .where(
+            TaskDependency.project_id == project_id,
+            TaskDependency.task_id == Task.id,
+            prerequisite.status != "done",
+        )
+        .correlate(Task)
+        .exists()
+    )
+    rows = db.execute(
+        select(
+            Task.status,
+            func.count(),
+            func.count().filter(
+                Task.status.in_(OPEN_TASK_STATUSES),
+                Task.due_date.is_not(None),
+                Task.due_date < today,
+            ),
+            func.count().filter(
+                Task.status.in_(OPEN_TASK_STATUSES), has_unfinished_prerequisite
+            ),
+        )
+        .where(Task.project_id == project_id)
+        .group_by(Task.status)
+    ).all()
+
     counts = {status: 0 for status in TASK_STATUSES}
-    for task in tasks:
-        counts[task.status] += 1
+    overdue = waiting = 0
+    for status, total, overdue_count, waiting_count in rows:
+        counts[status] = int(total)
+        overdue += int(overdue_count)
+        waiting += int(waiting_count)
+    return counts, overdue, waiting
+
+
+def _milestone_progress_counts(
+    db: Session, project_id: uuid.UUID, today: date
+) -> tuple[dict[str, int], int]:
+    """Current-version milestone counts and overdue count in one grouped statement."""
+    rows = db.execute(
+        select(
+            MilestoneVersion.state,
+            func.count(),
+            func.count().filter(
+                MilestoneVersion.state == "planned",
+                MilestoneVersion.due_date.is_not(None),
+                MilestoneVersion.due_date < today,
+            ),
+        )
+        .select_from(Milestone)
+        .join(
+            MilestoneVersion,
+            and_(
+                MilestoneVersion.milestone_id == Milestone.id,
+                MilestoneVersion.version == Milestone.current_version,
+            ),
+        )
+        .where(Milestone.project_id == project_id)
+        .group_by(MilestoneVersion.state)
+    ).all()
+
+    counts = {"planned": 0, "accepted": 0, "archived": 0}
+    overdue = 0
+    for state, total, overdue_count in rows:
+        counts[state] = int(total)
+        overdue += int(overdue_count)
+    return counts, overdue
+
+
+def _progress(
+    counts: dict[str, int],
+    overdue_count: int,
+    waiting_count: int,
+    milestone_counts: dict[str, int],
+    overdue_milestone_count: int,
+) -> AdjustmentProgress:
     open_count = sum(counts[status] for status in OPEN_TASK_STATUSES)
     done = counts["done"]
     eligible = done + open_count
-    status_by_id = {task.id: task.status for task in tasks}
-    prerequisites: dict[uuid.UUID, set[uuid.UUID]] = {}
-    for task_id, prerequisite_id in edges:
-        prerequisites.setdefault(task_id, set()).add(prerequisite_id)
-    waiting = [
-        task
-        for task in tasks
-        if task.status in OPEN_TASK_STATUSES
-        and any(status_by_id.get(item) != "done" for item in prerequisites.get(task.id, set()))
-    ]
-    overdue = [
-        task
-        for task in tasks
-        if task.status in OPEN_TASK_STATUSES
-        and task.due_date is not None
-        and task.due_date < today
-    ]
-    milestone_counts = {"planned": 0, "accepted": 0, "archived": 0}
-    for item in milestones:
-        milestone_counts[item.state] += 1
-    overdue_milestones = [
-        item
-        for item in milestones
-        if item.state == "planned" and item.due_date is not None and item.due_date < today
-    ]
     return AdjustmentProgress(
         completed_tasks=done,
         eligible_tasks=eligible,
         percent=done * 100 // eligible if eligible else None,
-        waiting_tasks=len(waiting),
-        overdue_tasks=len(overdue),
+        waiting_tasks=waiting_count,
+        overdue_tasks=overdue_count,
         milestones=AdjustmentProgressMilestones(
             accepted=milestone_counts["accepted"],
             planned=milestone_counts["planned"],
-            overdue=len(overdue_milestones),
+            overdue=overdue_milestone_count,
         ),
         empty_reason=(
             None if eligible else ("all_cancelled" if counts["cancelled"] else "no_tasks")
@@ -758,27 +826,194 @@ def _progress(
     )
 
 
+def _task_row(row) -> _TaskRow:
+    return _TaskRow(
+        id=row.id,
+        title=row.title,
+        status=row.status,
+        due_date=row.due_date,
+        assignee_id=row.assignee_id,
+        version=row.version,
+        created_at=row.created_at,
+    )
+
+
+def _milestone_row(row) -> _MilestoneRow:
+    return _MilestoneRow(
+        id=row.id,
+        title=row.title,
+        state=row.state,
+        due_date=row.due_date,
+        version=row.version,
+    )
+
+
+def _overdue_milestone_rows(
+    db: Session, project_id: uuid.UUID, today: date
+) -> list[_MilestoneRow]:
+    """Read at most ``CATEGORY_CAP + 1`` rows so overflow is visible without reading all."""
+    rows = db.execute(
+        select(
+            Milestone.id,
+            MilestoneVersion.title,
+            MilestoneVersion.state,
+            MilestoneVersion.due_date,
+            MilestoneVersion.version,
+        )
+        .join(
+            MilestoneVersion,
+            and_(
+                MilestoneVersion.milestone_id == Milestone.id,
+                MilestoneVersion.version == Milestone.current_version,
+            ),
+        )
+        .where(
+            Milestone.project_id == project_id,
+            MilestoneVersion.state == "planned",
+            MilestoneVersion.due_date.is_not(None),
+            MilestoneVersion.due_date < today,
+        )
+        .order_by(MilestoneVersion.due_date, Milestone.id)
+        .limit(CATEGORY_CAP + 1)
+    ).all()
+    return [_milestone_row(row) for row in rows]
+
+
+def _overdue_task_rows(
+    db: Session, project_id: uuid.UUID, today: date
+) -> list[_TaskRow]:
+    rows = db.execute(
+        select(
+            Task.id,
+            Task.title,
+            Task.status,
+            Task.due_date,
+            Task.assignee_id,
+            Task.version,
+            Task.created_at,
+        )
+        .where(
+            Task.project_id == project_id,
+            Task.status.in_(OPEN_TASK_STATUSES),
+            Task.due_date.is_not(None),
+            Task.due_date < today,
+        )
+        .order_by(Task.due_date, Task.id)
+        .limit(CATEGORY_CAP + 1)
+    ).all()
+    return [_task_row(row) for row in rows]
+
+
+def _blocked_prerequisite_rows(
+    db: Session, project_id: uuid.UUID
+) -> list[_TaskRow]:
+    dependent = aliased(Task)
+    has_open_dependent = (
+        select(TaskDependency.task_id)
+        .join(
+            dependent,
+            and_(
+                dependent.id == TaskDependency.task_id,
+                dependent.project_id == TaskDependency.project_id,
+            ),
+        )
+        .where(
+            TaskDependency.project_id == project_id,
+            TaskDependency.prerequisite_id == Task.id,
+            dependent.status.in_(OPEN_TASK_STATUSES),
+        )
+        .correlate(Task)
+        .exists()
+    )
+    rows = db.execute(
+        select(
+            Task.id,
+            Task.title,
+            Task.status,
+            Task.due_date,
+            Task.assignee_id,
+            Task.version,
+            Task.created_at,
+        )
+        .where(
+            Task.project_id == project_id,
+            Task.status == "blocked",
+            has_open_dependent,
+        )
+        .order_by(Task.due_date.is_(None), Task.due_date, Task.id)
+        .limit(CATEGORY_CAP + 1)
+    ).all()
+    return [_task_row(row) for row in rows]
+
+
+def _open_dependents(
+    db: Session, project_id: uuid.UUID, prerequisite_id: uuid.UUID
+) -> tuple[list[_TaskRow], int]:
+    """Bounded evidence rows plus the complete count used in the rationale."""
+    conditions = (
+        TaskDependency.project_id == project_id,
+        TaskDependency.prerequisite_id == prerequisite_id,
+        Task.status.in_(OPEN_TASK_STATUSES),
+    )
+    rows = db.execute(
+        select(
+            Task.id,
+            Task.title,
+            Task.status,
+            Task.due_date,
+            Task.assignee_id,
+            Task.version,
+            Task.created_at,
+        )
+        .join(
+            TaskDependency,
+            and_(
+                TaskDependency.task_id == Task.id,
+                TaskDependency.project_id == Task.project_id,
+            ),
+        )
+        .where(*conditions)
+        .order_by(Task.due_date.is_(None), Task.due_date, Task.id)
+        .limit(EVIDENCE_LIMIT)
+    ).all()
+    total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TaskDependency)
+            .join(
+                Task,
+                and_(
+                    TaskDependency.task_id == Task.id,
+                    TaskDependency.project_id == Task.project_id,
+                ),
+            )
+            .where(*conditions)
+        )
+        or 0
+    )
+    return [_task_row(row) for row in rows], total
+
+
 def _suggestions(
     db: Session,
     project,
-    tasks: list[_TaskRow],
-    edges: list,
-    milestones: list[_MilestoneRow],
     today: date,
     now: datetime,
-) -> list[AdjustmentSuggestion]:
-    open_tasks = [task for task in tasks if task.status in OPEN_TASK_STATUSES]
-    suggestions: list[AdjustmentSuggestion] = []
+) -> tuple[list[AdjustmentSuggestion], int, bool]:
+    """Build bounded suggestions from bounded SQL reads.
 
-    overdue_milestones = sorted(
-        (
-            item
-            for item in milestones
-            if item.state == "planned" and item.due_date is not None and item.due_date < today
-        ),
-        key=lambda item: (item.due_date, str(item.id)),
-    )
-    for item in overdue_milestones[:CATEGORY_CAP]:
+    Every category probe reads one extra row, so ``truncated`` reflects a real overflow rather
+    than guessing. The final list still uses the same severity/kind/id order and total cap.
+    """
+    suggestions: list[AdjustmentSuggestion] = []
+    truncated = False
+
+    overdue_milestones = _overdue_milestone_rows(db, project.id, today)
+    if len(overdue_milestones) > CATEGORY_CAP:
+        truncated = True
+        overdue_milestones = overdue_milestones[:CATEGORY_CAP]
+    for item in overdue_milestones:
+        assert item.due_date is not None  # guaranteed by the filter above
         propose = today + timedelta(days=MILESTONE_EXTENSION_DAYS)
         overdue_days = (today - item.due_date).days
         suggestions.append(
@@ -809,11 +1044,12 @@ def _suggestions(
             )
         )
 
-    overdue_tasks = sorted(
-        (task for task in open_tasks if task.due_date is not None and task.due_date < today),
-        key=lambda task: (task.due_date, str(task.id)),
-    )
-    for task in overdue_tasks[:CATEGORY_CAP]:
+    overdue_tasks = _overdue_task_rows(db, project.id, today)
+    if len(overdue_tasks) > CATEGORY_CAP:
+        truncated = True
+        overdue_tasks = overdue_tasks[:CATEGORY_CAP]
+    for task in overdue_tasks:
+        assert task.due_date is not None  # guaranteed by the filter above
         propose = today + timedelta(days=TASK_EXTENSION_DAYS)
         overdue_days = (today - task.due_date).days
         suggestions.append(
@@ -844,31 +1080,12 @@ def _suggestions(
             )
         )
 
-    dependents: dict[uuid.UUID, list[_TaskRow]] = {}
-    task_by_id = {task.id: task for task in tasks}
-    for task_id, prerequisite_id in edges:
-        dependent = task_by_id.get(task_id)
-        if dependent is not None:
-            dependents.setdefault(prerequisite_id, []).append(dependent)
-    blocked_prerequisites = sorted(
-        (
-            task
-            for task in open_tasks
-            if task.status == "blocked"
-            and any(
-                dependent.status in OPEN_TASK_STATUSES
-                for dependent in dependents.get(task.id, [])
-            )
-        ),
-        key=lambda task: (task.due_date is None, task.due_date, str(task.id)),
-    )
-    for task in blocked_prerequisites[:CATEGORY_CAP]:
-        waiting = [
-            item
-            for item in dependents.get(task.id, [])
-            if item.status in OPEN_TASK_STATUSES
-        ]
-        waiting.sort(key=lambda item: (item.due_date is None, item.due_date, str(item.id)))
+    blocked_prerequisites = _blocked_prerequisite_rows(db, project.id)
+    if len(blocked_prerequisites) > CATEGORY_CAP:
+        truncated = True
+        blocked_prerequisites = blocked_prerequisites[:CATEGORY_CAP]
+    for task in blocked_prerequisites:
+        waiting, waiting_count = _open_dependents(db, project.id, task.id)
         suggestions.append(
             AdjustmentSuggestion(
                 id=f"critical_path_task:{task.id}",
@@ -876,7 +1093,7 @@ def _suggestions(
                 severity="critical",
                 title_zh=f"任务「{task.title}」正在阻塞后续任务",
                 rationale_zh=(
-                    f"该任务处于受阻状态，且有 {len(waiting)} 个未完成后续任务依赖它；"
+                    f"该任务处于受阻状态，且有 {waiting_count} 个未完成后续任务依赖它；"
                     "建议解除受阻并改为进行中，再按实际情况补充说明。"
                 ),
                 evidence=[
@@ -907,8 +1124,11 @@ def _suggestions(
             )
         )
 
-    suggestions.extend(_workload(db, project, open_tasks))
-    suggestions.extend(_slipping(db, project, open_tasks, now))
+    suggestions.extend(_workload(db, project))
+    suggestions.extend(_slipping(db, project, now))
+    scanned = len(suggestions)
+    if scanned > SUGGESTION_CAP:
+        truncated = True
     suggestions.sort(
         key=lambda item: (
             SEVERITY_ORDER[item.severity],
@@ -916,16 +1136,28 @@ def _suggestions(
             item.id,
         )
     )
-    return suggestions[:SUGGESTION_CAP]
+    return suggestions[:SUGGESTION_CAP], scanned, truncated
 
 
-def _workload(db: Session, project, open_tasks: list[_TaskRow]) -> list[AdjustmentSuggestion]:
-    counts = Counter(task.assignee_id for task in open_tasks if task.assignee_id is not None)
-    if not counts:
+def _workload(db: Session, project) -> list[AdjustmentSuggestion]:
+    # Per-assignee aggregates are bounded by workspace membership, not by task count.
+    heavy_row = db.execute(
+        select(Task.assignee_id, func.count().label("open_count"))
+        .where(
+            Task.project_id == project.id,
+            Task.status.in_(OPEN_TASK_STATUSES),
+            Task.assignee_id.is_not(None),
+        )
+        .group_by(Task.assignee_id)
+        .order_by(func.count().desc(), Task.assignee_id)
+        .limit(1)
+    ).first()
+    if heavy_row is None:
         return []
-    heavy_id, heavy_count = sorted(
-        counts.items(), key=lambda pair: (-pair[1], str(pair[0]))
-    )[0]
+    heavy_id, heavy_count = heavy_row
+    if heavy_id is None:  # defensively exclude unassigned work from workload imbalance
+        return []
+    heavy_count = int(heavy_count)
     if heavy_count < WORKLOAD_HEAVY_OPEN:
         return []
     # Only members who can be assigned work are candidates; a viewer stays read-only.
@@ -935,6 +1167,18 @@ def _workload(db: Session, project, open_tasks: list[_TaskRow]) -> list[Adjustme
             select(WorkspaceMember.user_id, User.display_name, WorkspaceMember.role)
             .join(User, User.id == WorkspaceMember.user_id)
             .where(WorkspaceMember.workspace_id == project.workspace_id)
+        ).all()
+    }
+    counts = {
+        user_id: int(total)
+        for user_id, total in db.execute(
+            select(Task.assignee_id, func.count())
+            .where(
+                Task.project_id == project.id,
+                Task.status.in_(OPEN_TASK_STATUSES),
+                Task.assignee_id.is_not(None),
+            )
+            .group_by(Task.assignee_id)
         ).all()
     }
     candidates = [
@@ -947,17 +1191,28 @@ def _workload(db: Session, project, open_tasks: list[_TaskRow]) -> list[Adjustme
     candidate_id, candidate_count = sorted(
         candidates, key=lambda pair: (pair[1], members[pair[0]][0], str(pair[0]))
     )[0]
-    heavy_tasks = sorted(
-        (task for task in open_tasks if task.assignee_id == heavy_id),
-        key=lambda task: (
-            task.due_date is None,
-            -task.due_date.toordinal() if task.due_date else 0,
-            str(task.id),
-        ),
-    )
-    if not heavy_tasks:
+    heavy_task_row = db.execute(
+        select(
+            Task.id,
+            Task.title,
+            Task.status,
+            Task.due_date,
+            Task.assignee_id,
+            Task.version,
+            Task.created_at,
+        )
+        .where(
+            Task.project_id == project.id,
+            Task.status.in_(OPEN_TASK_STATUSES),
+            Task.assignee_id == heavy_id,
+        )
+        # Non-null due dates first, latest first; undated tasks last, then stable id.
+        .order_by(Task.due_date.is_(None), Task.due_date.desc(), Task.id)
+        .limit(1)
+    ).first()
+    if heavy_task_row is None:
         return []
-    task = heavy_tasks[0]
+    task = _task_row(heavy_task_row)
     heavy_name = members[heavy_id][0] if heavy_id in members else str(heavy_id)
     candidate_name = members[candidate_id][0]
     return [
@@ -1000,7 +1255,7 @@ def _workload(db: Session, project, open_tasks: list[_TaskRow]) -> list[Adjustme
 
 
 def _slipping(
-    db: Session, project, open_tasks: list[_TaskRow], now: datetime
+    db: Session, project, now: datetime
 ) -> list[AdjustmentSuggestion]:
     submission = db.scalar(
         select(SubmissionDeadline)
@@ -1018,18 +1273,31 @@ def _slipping(
     if submission is None:
         return []
     deadline_date = submission.deadline_at.astimezone(UTC).date()
-    late = sorted(
-        (
-            task
-            for task in open_tasks
-            if task.due_date is not None and task.due_date > deadline_date
-        ),
-        key=lambda task: (task.due_date, str(task.id)),
-        reverse=True,
-    )
+    late_rows = db.execute(
+        select(
+            Task.id,
+            Task.title,
+            Task.status,
+            Task.due_date,
+            Task.assignee_id,
+            Task.version,
+            Task.created_at,
+        )
+        .where(
+            Task.project_id == project.id,
+            Task.status.in_(OPEN_TASK_STATUSES),
+            Task.due_date.is_not(None),
+            Task.due_date > deadline_date,
+        )
+        # Latest due first; a stable id breaks ties, matching the previous reverse sort.
+        .order_by(Task.due_date.desc(), Task.id.desc())
+        .limit(EVIDENCE_LIMIT)
+    ).all()
+    late = [_task_row(row) for row in late_rows]
     if not late:
         return []
     task = late[0]
+    assert task.due_date is not None  # guaranteed by the filter above
     return [
         AdjustmentSuggestion(
             id=f"slipping_target:{submission.id}:{task.id}",

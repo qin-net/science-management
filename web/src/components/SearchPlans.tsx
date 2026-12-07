@@ -159,6 +159,13 @@ export function SearchPlans({
             <ErrorNotice error={error} />
           </div>
         )}
+        {history.error && (
+          <div data-testid="plan-history-error">
+            <ErrorNotice error={history.error} />
+            <p className="muted small">检索记录加载失败；新解析仍可使用，重新打开面板会再次尝试。</p>
+          </div>
+        )}
+        {history.loading && <p className="muted small">正在加载检索记录…</p>}
         {shown && <PlanView plan={shown} dropped={dropped} busy={busy} onSearch={onSearch} />}
         {items.length > 0 && (
           <div className="stack">

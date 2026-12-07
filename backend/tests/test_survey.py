@@ -8,10 +8,11 @@ import json
 import uuid
 from xml.etree.ElementTree import Element
 
+from researchos.api import survey as survey_api
 from researchos.worker import Worker
 from tests.conftest import Account, add_member, sign_up
 from tests.fake_model import ModelReply, message_reply
-from tests.pdf_samples import text_pdf
+from tests.pdf_samples import text_pdf, unicode_annotation_pdf
 from tests.test_ask import blocks_of, calls_in_db, parsed_paper, sent_blocks
 
 
@@ -51,6 +52,7 @@ def section(
     quote: str | None = None,
     page: int | None = None,
     paper: int = 1,
+    block_number: int = 1,
 ) -> dict:
     return {
         "heading": heading,
@@ -59,7 +61,7 @@ def section(
         "evidence": [
             {
                 "paper": paper,
-                "block": 1,
+                "block": block_number,
                 "quote": block["text"] if quote is None else quote,
                 "page": block["page_no"] if page is None else page,
             }
@@ -298,3 +300,272 @@ def test_survey_reports_model_failures_and_missing_configuration(
     assert response.json()["error"]["code"] == "model_not_configured"
     assert len(model_api.calls) == 2
     assert len(calls_in_db()) == 2
+
+
+def test_survey_truncates_a_large_corpus_at_whole_block_boundaries(
+    owner: Account, model_api, settings
+):
+    project = owner.new_project()["id"]
+    # Short lines on many pages produce many modest blocks without relying on text that
+    # overflows the PDF page box.
+    marker = "Marker study sentence for cohort validation."
+    papers: list[tuple[str, list[dict]]] = []
+    for index in range(6):
+        uploaded = owner.upload(project, text_pdf(marker, pages=8))
+        assert uploaded.status_code == 202, uploaded.text
+        assert Worker().run_once() is True
+        paper_id = uploaded.json()["id"]
+        done = owner.client.patch(
+            f"/api/v1/projects/{project}/papers/{paper_id}",
+            json={"title": f"Paper {index}"},
+        )
+        assert done.status_code == 200, done.text
+        papers.append((paper_id, blocks_of(owner, project, paper_id)))
+    first_paper, first_blocks = papers[0]
+    available = [block for _paper, blocks in papers for block in blocks]
+
+    topic = "Survey the marker"
+    base = survey_api.build_survey_prompt([], topic, "en", 1)
+    # Enough for the first paper and its XML tags, but far too little for six papers.
+    limit = len(base) + sum(len(block["text"]) for block in first_blocks) + 700
+    settings.set(model_context_chars=limit)
+    model_api.queue_reply(message_reply(text=survey_reply(first_blocks[0], sections=1)))
+
+    response = survey(
+        owner,
+        project,
+        [paper for paper, _blocks in papers],
+        topic=topic,
+        language="en",
+        sections=1,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["truncated"] is True
+    assert body["truncation_reason"] == "context_budget"
+
+    corpus = body["corpus"]
+    assert corpus["selected_papers"] == 6
+    assert corpus["available_papers"] == 6
+    assert corpus["available_blocks"] == len(available)
+    assert 0 < corpus["used_blocks"] < corpus["available_blocks"]
+    assert corpus["used_blocks"] == len(sent_blocks(model_api))
+    assert corpus["used_papers"] < corpus["available_papers"]
+    assert corpus["omitted_blocks"] == corpus["available_blocks"] - corpus["used_blocks"]
+    assert corpus["omitted_characters"] > 0
+    assert corpus["character_limit"] == limit
+    # Only a prefix of the whole blocks in request order was sent, never a sliced block.
+    sent = sent_blocks(model_api)
+    assert [block.text for block in sent] == [
+        block["text"] for block in available[: corpus["used_blocks"]]
+    ]
+    assert "context_budget" in [item["reason"] for item in body["unavailable"]]
+
+    evidence = body["survey"]["introduction"]["evidence"][0]
+    assert evidence["paper_id"] == first_paper
+    assert evidence["quote"] == first_blocks[0]["text"]
+    assert evidence["range"] == [0, len(first_blocks[0]["text"])]
+
+
+def test_survey_isolates_unparsed_and_no_file_papers_in_one_request(
+    owner: Account, model_api, upstream
+):
+    project = owner.new_project()["id"]
+    parsed, parsed_blocks = parsed_paper(owner, project, "parsed marker")
+    pending = owner.upload(project, text_pdf("still pending"))
+    assert pending.status_code == 202, pending.text
+    pending_id = pending.json()["id"]
+    imported = owner.client.post(
+        f"/api/v1/projects/{project}/papers/import", json={"doi": "10.1038/nature14539"}
+    )
+    assert imported.status_code == 201, imported.text
+
+    # A missing explicit version is a security refusal for the whole request.
+    missing = survey(
+        owner,
+        project,
+        [{"paper_id": parsed, "version_id": str(uuid.uuid4())}],
+        sections=1,
+    )
+    assert missing.status_code == 404
+    assert model_api.calls == [] and calls_in_db() == []
+
+    model_api.queue_reply(message_reply(text=survey_reply(parsed_blocks[0])))
+    response = survey(
+        owner, project, [parsed, pending_id, imported.json()["id"]], sections=1
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "completed"
+    assert {item["reason"] for item in body["unavailable"]} == {
+        "not_parsed",
+        "no_file",
+    }
+    assert body["corpus"]["selected_papers"] == 3
+    assert body["corpus"]["available_papers"] == 1
+    assert body["corpus"]["used_papers"] == 1
+    assert body["corpus"]["omitted_blocks"] == 0
+    assert body["survey"]["introduction"]["evidence"][0]["paper_id"] == parsed
+    assert [block.text for block in sent_blocks(model_api)] == [
+        block["text"] for block in parsed_blocks
+    ]
+
+
+def test_survey_keeps_duplicate_titles_distinct_and_counts_every_dropped_index(
+    owner: Account, model_api
+):
+    project = owner.new_project()["id"]
+    first, first_blocks = parsed_paper(
+        owner, project, "same title alpha", title="Shared title"
+    )
+    second, _second_blocks = parsed_paper(
+        owner, project, "same title beta", title="Shared title"
+    )
+    model_api.queue_reply(
+        message_reply(
+            text=survey_reply(
+                first_blocks[0],
+                sections=2,
+                papers=[1, 1, 2, 0, -1, 999],
+                references=[1, 1, 2, 0, -1, 999],
+            )
+        )
+    )
+
+    response = survey(owner, project, [first, second], sections=2)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    references = body["survey"]["references"]
+    # Two papers with the same title stay two references in selection order.
+    assert [reference["paper_id"] for reference in references] == [first, second]
+    assert {reference["paper_title"] for reference in references} == {"Shared title"}
+    assert len({reference["version_id"] for reference in references}) == 2
+    # [1, 1, 2, 0, -1, 999] contributes one duplicate and three out-of-range numbers.
+    assert body["dropped_references"] == 4
+    # The same list appears in the introduction, both sections and future directions.
+    assert body["dropped_citations"] == 16
+    assert body["truncated"] is False and body["corpus"]["omitted_blocks"] == 0
+
+
+def test_survey_preserves_repeated_section_headings_in_model_order(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    paper, blocks = parsed_paper(owner, project, "alpha")
+    model_api.queue_reply(
+        message_reply(text=survey_reply(blocks[0], sections=3, heading="Theme"))
+    )
+
+    response = survey(owner, project, [paper], sections=3)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [item["heading"] for item in body["survey"]["sections"]] == ["Theme"] * 3
+    assert body["survey"]["introduction"]["heading"] == "Theme"
+    assert body["survey"]["future_directions"]["heading"] == "Theme"
+
+
+def test_survey_quote_offsets_use_code_points_for_cjk_and_supplementary_characters(
+    owner: Account, model_api
+):
+    project = owner.new_project()["id"]
+    upload = owner.upload(project, unicode_annotation_pdf())
+    assert upload.status_code == 202, upload.text
+    assert Worker().run_once() is True
+    paper = upload.json()["id"]
+    blocks = blocks_of(owner, project, paper)
+    index, block = next(
+        (position, item) for position, item in enumerate(blocks) if len(item["text"]) == 4
+    )
+    # One supplementary-plane code point plus one CJK code point: both are one Python
+    # character, so the server range is [1, 3), not a UTF-16 offset.
+    quote = block["text"][1:3]
+    assert len(quote) == 2
+    body = section(block, block_number=index + 1, quote=quote, paper=1)
+    model_api.queue_reply(
+        message_reply(
+            text=json.dumps(
+                {
+                    "title": "Unicode survey",
+                    "introduction": body,
+                    "sections": [body],
+                    "future_directions": body,
+                    "references": [1],
+                }
+            )
+        )
+    )
+
+    response = survey(owner, project, [paper], sections=1)
+    assert response.status_code == 200, response.text
+    evidence = response.json()["survey"]["introduction"]["evidence"][0]
+    assert evidence["quote"] == quote
+    assert evidence["range"] == [1, 3]
+    assert evidence["block_id"] == block["id"]
+    assert evidence["page_no"] == block["page_no"]
+
+
+def test_survey_bounds_an_oversized_reply_before_validation(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    paper, blocks = parsed_paper(owner, project, "alpha")
+    oversized = section(blocks[0])
+    oversized["evidence"] = [
+        dict(oversized["evidence"][0])
+        for _ in range(survey_api.MAX_REPLY_EVIDENCE + 1)
+    ]
+    model_api.queue_reply(
+        message_reply(
+            text=json.dumps(
+                {
+                    "title": "Too many evidence items",
+                    "introduction": oversized,
+                    "sections": [oversized],
+                    "future_directions": oversized,
+                    "references": [1],
+                }
+            )
+        )
+    )
+
+    response = survey(owner, project, [paper], sections=1)
+    assert response.status_code == 502, response.text
+    error = response.json()["error"]
+    assert error["code"] == "model_bad_output"
+    assert error["details"]["reason"] == "reply_too_large"
+    assert error["details"]["field"] == "evidence"
+
+    # A quote longer than its block cannot be a substring; it is refused by the verbatim
+    # check without searching the stored text.
+    model_api.queue_reply(
+        message_reply(text=survey_reply(blocks[0], quote=blocks[0]["text"] + " extra"))
+    )
+    response = survey(owner, project, [paper], sections=1)
+    assert response.status_code == 502, response.text
+    error = response.json()["error"]
+    assert error["code"] == "survey_evidence_invalid"
+    assert error["details"]["reason"] == "quote_not_in_block"
+    assert [call["status"] for call in calls_in_db()] == ["failed", "failed"]
+    assert all(call["error_class"] == "bad_output" for call in calls_in_db())
+
+
+def test_survey_topic_rejects_every_control_character(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    # _plain_text allows newlines and tabs for free-form fields; a survey topic does not.
+    for topic in ("line\nbreak", "tab\tseparated", "c0\x01char", "del\x7fchar"):
+        response = survey(owner, project, [], topic=topic)
+        assert response.status_code == 422, repr(topic)
+        assert response.json()["error"]["code"] == "validation_error"
+    assert model_api.calls == []
+
+
+def test_survey_reports_context_too_large_when_not_even_one_block_fits(
+    owner: Account, model_api, settings
+):
+    project = owner.new_project()["id"]
+    paper, _blocks = parsed_paper(owner, project, "alpha")
+    settings.set(model_context_chars=1)
+
+    response = survey(owner, project, [paper], sections=1)
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "context_too_large"
+    assert error["details"]["limit"] == 1 and error["details"]["characters"] > 1
+    assert model_api.calls == [] and calls_in_db() == []

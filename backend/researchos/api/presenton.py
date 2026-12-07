@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from researchos import meeting_ppt, presenton
+from researchos import events, meeting_ppt, presenton
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -163,7 +163,7 @@ def generate(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> PresentationOut:
-    _lock_writable_project(db, user, project_id)
+    project = _lock_writable_project(db, user, project_id)
     client = _require_client(settings)
     try:
         content = payload.content()
@@ -213,6 +213,18 @@ def generate(
     )
     db.add(row)
     db.flush()
+    # EXTRA-04 expression dimension counts ``meeting.pptx`` events. Record one in the same
+    # transaction as the stored deck so the generated-file activity is auditable.
+    events.record(
+        db,
+        event_type="meeting.pptx",
+        object_type="generated_presentation",
+        object_id=row.id,
+        workspace_id=project.workspace_id,
+        project_id=project_id,
+        actor_id=user.id,
+        payload={"title": row.title, "slide_count": row.slide_count},
+    )
     result = _out(row)
     db.commit()
     response.headers["Cache-Control"] = PRIVATE

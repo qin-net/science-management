@@ -38,26 +38,18 @@ def reserve(db: Session, key: str, version_id: uuid.UUID, timeout: float) -> uui
     return owned
 
 
-def publish(
+def get(db: Session, key: str) -> PaperSummaryCache | None:
+    """A cached result, including the chunk-level entries the same table also holds."""
+    return db.get(PaperSummaryCache, key, populate_existing=True)
+
+
+def _upsert(
     db: Session,
     key: str,
     version_id: uuid.UUID,
-    token: uuid.UUID,
     result: model.ModelResult[model.RawAnswer],
-) -> datetime:
-    # Fence publication against an expired owner while holding only a short transaction.
-    owner = db.scalar(
-        select(PaperSummaryLease.token)
-        .where(
-            PaperSummaryLease.key == key,
-            PaperSummaryLease.token == token,
-            PaperSummaryLease.expires_at > func.clock_timestamp(),
-        )
-        .with_for_update()
-    )
-    if owner is None:
-        raise in_progress()
-    generated_at = utcnow()
+    generated_at: datetime,
+) -> None:
     statement = insert(PaperSummaryCache).values(
         key=key,
         paper_version_id=version_id,
@@ -79,6 +71,44 @@ def publish(
             },
         )
     )
+
+
+def store(
+    db: Session,
+    key: str,
+    version_id: uuid.UUID,
+    result: model.ModelResult[model.RawAnswer],
+) -> datetime:
+    """Persist one successful chunk. No lease: the caller's whole-summary lease serializes it,
+    and an idempotent upsert makes a race harmless. Committed so later chunks can fail without
+    discarding this result."""
+    generated_at = utcnow()
+    _upsert(db, key, version_id, result, generated_at)
+    db.commit()
+    return generated_at
+
+
+def publish(
+    db: Session,
+    key: str,
+    version_id: uuid.UUID,
+    token: uuid.UUID,
+    result: model.ModelResult[model.RawAnswer],
+) -> datetime:
+    # Fence publication against an expired owner while holding only a short transaction.
+    owner = db.scalar(
+        select(PaperSummaryLease.token)
+        .where(
+            PaperSummaryLease.key == key,
+            PaperSummaryLease.token == token,
+            PaperSummaryLease.expires_at > func.clock_timestamp(),
+        )
+        .with_for_update()
+    )
+    if owner is None:
+        raise in_progress()
+    generated_at = utcnow()
+    _upsert(db, key, version_id, result, generated_at)
     db.commit()
     return generated_at
 

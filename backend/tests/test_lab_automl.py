@@ -120,7 +120,8 @@ def test_permissions_space_validation_and_archived(owner, outsider):
     assert response.headers["cache-control"] == "private, no-store"
     assert response.json()["pareto_trial_numbers"] == []
     assert viewer.client.post(
-        f"{studies}/{created['id']}/trials", json={"evaluations": [_trial({"lr": 0.1, "optimizer": "adam"}, 80)]}
+        f"{studies}/{created['id']}/trials",
+        json={"evaluations": [_trial({"lr": 0.1, "optimizer": "adam"}, 80)]},
     ).status_code == 403
     assert outsider.client.get(f"{studies}/{created['id']}").status_code == 404
 

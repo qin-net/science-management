@@ -12,6 +12,15 @@ MAX_TERMS = 48
 MAX_TERM_CHARS = 48
 MIN_ASCII_LENGTH = 3
 
+# Hard ceilings applied by ``scan_terms``. Shared text can be very large (a paper abstract or a
+# pasted matrix cell), and an unbounded scan made collaboration recommendations scale with the
+# input. The budget is a fixed prefix of the NFKC/case-folded text, so the same rows always
+# produce the same terms; callers that care can read the returned ``truncated`` flag instead of
+# guessing whether a score saw the whole input. The default is far larger than any field the
+# recommendation endpoints accept (a 20,000-character project goal plus its name), so normal
+# calls never truncate; the ceiling only protects against oversized paper metadata.
+MAX_TEXT_CHARS = 24_000
+
 # Function words and generic research words carry no shared interest. Keep this list small and
 # stable: every removal changes recommendation output deterministically.
 STOPWORDS = frozenset(
@@ -106,14 +115,20 @@ def normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
-def terms(text: str, *, limit: int = MAX_TERMS) -> tuple[str, ...]:
-    """Return sorted, unique topic terms from visible text.
+def scan_terms(
+    text: str, *, limit: int = MAX_TERMS, max_chars: int = MAX_TEXT_CHARS
+) -> tuple[tuple[str, ...], bool]:
+    """Return ``(sorted_terms, input_truncated)`` for visible text.
 
-    English tokens are kept when they are at least three characters and not a stopword. Chinese
-    runs contribute overlapping two-character chunks because the project has no tokenizer
-    dependency. Sorting makes the order independent of dictionary or database order.
+    At most ``max_chars`` characters of the normalized text are inspected. The cut is a fixed
+    prefix, not a sample, so repeated calls and different processes agree on the result. The
+    second value reports whether the budget cut the input; callers can surface that instead of
+    silently scoring on a shorter prefix.
     """
     value = normalize(text)
+    truncated = len(value) > max_chars
+    if truncated:
+        value = value[:max_chars]
     found: set[str] = set()
     for token in _ASCII_WORD.findall(value):
         token = token.strip(".-+#")
@@ -124,4 +139,16 @@ def terms(text: str, *, limit: int = MAX_TERMS) -> tuple[str, ...]:
             chunk = run[index : index + 2]
             if chunk not in CJK_STOPWORDS:
                 found.add(chunk)
-    return tuple(sorted(found)[:limit])
+    return tuple(sorted(found)[:limit]), truncated
+
+
+def terms(text: str, *, limit: int = MAX_TERMS, max_chars: int = MAX_TEXT_CHARS) -> tuple[str, ...]:
+    """Return sorted, unique topic terms from visible text.
+
+    English tokens are kept when they are at least three characters and not a stopword. Chinese
+    runs contribute overlapping two-character chunks because the project has no tokenizer
+    dependency. Sorting makes the order independent of dictionary or database order. The scan is
+    bounded by ``max_chars``; use :func:`scan_terms` when the caller needs to know whether the
+    budget cut the input.
+    """
+    return scan_terms(text, limit=limit, max_chars=max_chars)[0]

@@ -30,11 +30,11 @@ export function PaperStructurePanel({
     if (data.parser === "docling") {
       empty = "此次 Docling 解析没有识别到可定位的章节或表格。";
     } else if (data.parser === "pdfium") {
-      empty = "当前解析使用 PDFium，原文和文本块照常可读。";
+      empty = "当前解析使用 PDFium，未从字号变化中识别到章节标题；原文和文本块照常可读。";
     } else {
       empty = "此版本暂无已发布的结构解析。原 PDF 仍可按页浏览。";
     }
-    if (!data.docling_available && data.parser !== "docling") {
+    if (!data.docling_available && data.parser === "docling") {
       empty += " 此服务器未启用 Docling 结构识别。";
     }
   }

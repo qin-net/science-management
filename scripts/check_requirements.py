@@ -14,8 +14,8 @@ STATUSES = {"未做", "进行中", "完成", "实验", "阻塞"}
 def main() -> int:
     doc = (ROOT / "ResearchOS开发文档.md").read_text(encoding="utf-8")
     table = (ROOT / "specs" / "REQUIREMENTS.md").read_text(encoding="utf-8")
-    wanted = set(re.findall(rf"^\| ({ID}) \|", doc, re.M))
-    rows = re.findall(rf"^\| ({ID}) \| .* \| ([^|]*?) \| ([^|]*?) \|$", table, re.M)
+    wanted = set(re.findall(rf"^\| ({ID}) \|", doc, re.MULTILINE))
+    rows = re.findall(rf"^\| ({ID}) \| .* \| ([^|]*?) \| ([^|]*?) \|$", table, re.MULTILINE)
     seen = {fid for fid, _, _ in rows}
     problems = [f"missing from mapping table: {fid}" for fid in sorted(wanted - seen)]
     for fid, status, note in rows:

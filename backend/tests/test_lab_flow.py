@@ -1,5 +1,6 @@
 """Experiment-flow DAG editor, compile seam, run records and digital twin (LAB-18/19/20/22)."""
 
+from researchos import lab_runner
 from tests.conftest import add_member
 
 NODE_LABELS = {
@@ -484,3 +485,122 @@ def test_twin_reads_the_version_bound_to_the_run_not_the_latest_draft(owner):
     assert not any(node["status"] == "succeeded" for node in twin["nodes"])
     listed = owner.client.get(runs).json()
     assert listed["items"][0]["flow_version"]["id"] == first["id"]
+
+
+class SubmittedRunner:
+    name = "submitted-runner"
+
+    def __init__(self):
+        self.jobs = []
+
+    def submit(self, job):
+        self.jobs.append(job)
+        return {
+            "status": "submitted",
+            "code": "",
+            "job_id": "job-1",
+            "backend": self.name,
+        }
+
+
+class FailingRunner:
+    name = "failing-runner"
+
+    def submit(self, job):
+        raise lab_runner.RunnerError("bridge down")
+
+
+def test_submitted_jobs_are_accepted_not_unavailable(owner, monkeypatch):
+    pid = owner.new_project()["id"]
+    flows = f"/api/v1/projects/{pid}/lab/flows"
+    version = save(owner, pid).json()
+    runner = SubmittedRunner()
+    monkeypatch.setattr(lab_runner, "get_runner", lambda: runner)
+
+    compiled = owner.client.post(f"{flows}/{version['id']}/compile", json={})
+    assert compiled.status_code == 201, compiled.text
+    body = compiled.json()
+    assert body["status"] == "queued"
+    assert body["runner"]["status"] == "available"
+    assert body["failure_reason"] is None
+    assert len(runner.jobs) == 1
+
+    looped = owner.client.post(
+        f"{flows}/{version['id']}/auto-loop",
+        json={"max_attempts": 2, "budget_seconds": 600},
+    )
+    assert looped.status_code == 201, looped.text
+    loop = looped.json()["loop"]
+    # An accepted job is not terminal: the loop keeps its bounded attempts and records the id.
+    assert loop["stop_reason"] == "attempt_cap"
+    assert [item["status"] for item in loop["attempts"]] == ["submitted", "submitted"]
+    assert [item["job_id"] for item in loop["attempts"]] == ["job-1", "job-1"]
+    assert looped.json()["status"] == "queued"
+    assert len(runner.jobs) == 3
+
+
+def test_runner_errors_are_explicit_and_record_unavailable_state(owner, monkeypatch):
+    pid = owner.new_project()["id"]
+    flows = f"/api/v1/projects/{pid}/lab/flows"
+    runs = f"/api/v1/projects/{pid}/lab/runs"
+    version = save(owner, pid).json()
+    run = owner.client.post(
+        f"{flows}/{version['id']}/compile", json={"max_attempts": 3}
+    ).json()
+    failed = owner.client.post(
+        f"{runs}/{run['id']}/events",
+        json={
+            "events": [
+                {
+                    "node_key": "train_1",
+                    "status": "failed",
+                    "attempt": 1,
+                    "failure_reason": "loss diverged",
+                }
+            ]
+        },
+    )
+    assert failed.status_code == 200, failed.text
+
+    monkeypatch.setattr(lab_runner, "get_runner", lambda: FailingRunner())
+    compiled = owner.client.post(f"{flows}/{version['id']}/compile", json={})
+    assert compiled.status_code == 502
+    assert error_code(compiled) == "runner_error"
+
+    looped = owner.client.post(
+        f"{flows}/{version['id']}/auto-loop",
+        json={"max_attempts": 2, "budget_seconds": 600},
+    )
+    assert looped.status_code == 201, looped.text
+    looped_body = looped.json()
+    assert looped_body["status"] == "unavailable"
+    assert looped_body["loop"]["stop_reason"] == "runner_unavailable"
+    assert len(looped_body["loop"]["attempts"]) == 1
+    assert looped_body["loop"]["attempts"][0]["status"] == "unavailable"
+    assert all(node["status"] == "not_executed" for node in looped_body["nodes"])
+
+    retried = owner.client.post(f"{runs}/{run['id']}/retry", json={"node_key": "train_1"})
+    assert retried.status_code == 502
+    assert error_code(retried) == "runner_error"
+    # The retry itself was recorded, but the run stays explicitly unavailable.
+    after = owner.client.get(f"{runs}/{run['id']}").json()
+    assert after["status"] == "unavailable"
+    retried_node = {node["node_key"]: node for node in after["nodes"]}["train_1"]
+    assert retried_node["attempt"] == 2 and retried_node["status"] == "pending"
+
+
+def test_flow_history_pages_through_older_versions(owner):
+    pid = owner.new_project()["id"]
+    flows = f"/api/v1/projects/{pid}/lab/flows"
+    for version in range(3):
+        saved = save(owner, pid, expected_version=version, title=f"Flow v{version + 1}")
+        assert saved.status_code == 201, saved.text
+
+    newest = owner.client.get(flows, params={"limit": 2}).json()
+    assert [item["version"] for item in newest] == [3, 2]
+
+    older = owner.client.get(flows, params={"limit": 1, "offset": 2}).json()
+    assert [item["version"] for item in older] == [1]
+
+    for params in ({"limit": 0}, {"limit": 51}, {"offset": -1}):
+        assert owner.client.get(flows, params=params).status_code == 422

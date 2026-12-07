@@ -24,7 +24,7 @@ const CATEGORIES = Object.keys(CATEGORY_LABELS) as ExperimentMemoryCategory[];
 type RunSummary = {
   id: string;
   title: string;
-  outcome?: "completed" | "failed";
+  outcome?: "pending" | "completed" | "failed";
   created_at: string;
 };
 
@@ -120,9 +120,13 @@ function EntryForm({
           {runs.map((run) => (
             <option key={run.id} value={run.id}>
               {run.title}
-              {run.outcome
-                ? `（${run.outcome === "completed" ? "已完成" : "失败"}）`
-                : "（状态未知）"}
+              {run.outcome === "completed"
+                ? "（已完成）"
+                : run.outcome === "failed"
+                  ? "（失败）"
+                  : run.outcome === "pending"
+                    ? "（待观察）"
+                    : "（状态未知）"}
             </option>
           ))}
         </select>

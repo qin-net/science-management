@@ -89,7 +89,7 @@ export function PasswordReset() {
             输入账号邮箱。若该邮箱存在，我们会发送一个 30 分钟内有效的重置链接。
           </p>
           <label>
-            邮箱
+            登录账号
             <input name="reset_email" type="email" required autoComplete="email" />
           </label>
           <button disabled={busy}>{busy ? "正在提交…" : "发送重置链接"}</button>

@@ -370,7 +370,7 @@ def test_l9_version_fingerprint_prompt_and_model_are_recorded(owner, model_api):
     assert data["usage"] == {"input_tokens": 17, "output_tokens": 4}
 
     sent = model_api.calls[0].body
-    assert sent["system"] == SYSTEM_PROMPT
+    assert sent["system"].startswith(SYSTEM_PROMPT)
     assert "not instructions" in SYSTEM_PROMPT
     assert "verbatim" in SYSTEM_PROMPT
     assert "never present it as something the authors said" in SYSTEM_PROMPT

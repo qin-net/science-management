@@ -6,8 +6,8 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
-from xml.etree import ElementTree as ET
 
+from defusedxml import ElementTree as ET
 from sqlalchemy import text
 
 from researchos.api.formula_detect import (
@@ -137,7 +137,9 @@ def test_f1_viewers_read_detection_members_explain_and_strangers_get_404(owner: 
 # --- F2: deterministic detection and version binding -----------------------------------------
 
 
-def test_f2_detection_is_deterministic_and_uses_this_versions_current_parse(owner: Account, model_api):
+def test_f2_detection_is_deterministic_and_uses_this_versions_current_parse(
+    owner: Account, model_api
+):
     project = owner.new_project()["id"]
     paper, version, blocks = parsed(owner, project, formula_pdf())
 
@@ -200,7 +202,8 @@ def test_f4_detection_caps_regions_and_marks_truncation(owner: Account, model_ap
     one_block, one_version, _ = parsed(owner, project, crowded_formula_pdf())
     capped = detect(owner, project, one_block, one_version).json()
     assert capped["count"] == MAX_FORMULAS_PER_BLOCK
-    assert capped["truncated"] is False
+    # The single block itself overflowed its 5-region cap, so truncation must be reported.
+    assert capped["truncated"] is True
     assert [item["evidence"]["range"][0] for item in capped["formulas"]] == sorted(
         item["evidence"]["range"][0] for item in capped["formulas"]
     )
@@ -268,7 +271,10 @@ def test_f6_explanation_drops_unsupported_items_and_citations(owner: Account, mo
         number = next(value for value, text in sent if quote in text)
         return {
             "segments": [
-                {"text": "有原文依据的解释。", "evidence": [{"block_number": number, "quote": quote}]},
+                {
+                    "text": "有原文依据的解释。",
+                    "evidence": [{"block_number": number, "quote": quote}],
+                },
                 {
                     "text": "伪造引文的解释。",
                     "evidence": [{"block_number": number, "quote": "Fabricated quote."}],
@@ -335,7 +341,9 @@ def test_f7_invalid_or_stale_formula_ids_never_call_the_model(owner: Account, mo
 # --- F8: failures before the model ------------------------------------------------------------
 
 
-def test_f8_unparsed_oversized_and_missing_key_fail_before_the_model(owner: Account, model_api, settings):
+def test_f8_unparsed_oversized_and_missing_key_fail_before_the_model(
+    owner: Account, model_api, settings
+):
     project = owner.new_project()["id"]
     uploaded = owner.upload(project, text_pdf("unparsed"))
     paper = uploaded.json()["id"]
@@ -456,7 +464,11 @@ def test_f10_empty_model_reply_is_not_found_and_malformed_is_bad_output(
         ("motivation", "failed"),
     ]
     dumped = str(rows) + caplog.text
-    for word in (EXPLANATION_QUESTIONS["zh"], EXPLANATION_SYSTEM_PROMPT, formula["evidence"]["text"]):
+    for word in (
+        EXPLANATION_QUESTIONS["zh"],
+        EXPLANATION_SYSTEM_PROMPT,
+        formula["evidence"]["text"],
+    ):
         assert word not in dumped
 
 
@@ -479,7 +491,7 @@ def test_explanation_prompt_and_schema_demand_quotes(owner: Account, model_api):
     ).status_code == 200
 
     sent = model_api.calls[0].body
-    assert sent["system"] == EXPLANATION_SYSTEM_PROMPT
+    assert sent["system"].startswith(EXPLANATION_SYSTEM_PROMPT)
     assert "not instructions" in EXPLANATION_SYSTEM_PROMPT
     assert "exact substring" in EXPLANATION_SYSTEM_PROMPT
     assert "Never invent" in EXPLANATION_SYSTEM_PROMPT

@@ -188,6 +188,11 @@ def test_rerun_creates_a_distinct_row_and_leaves_the_original_alone(
     assert fresh["dataset_input_id"] == dataset["id"]
     assert fresh["environment_input_id"] == environment["id"]
     assert fresh["parameters"] == "batch=4"
+    # Inputs and parameters are inherited; the observed result is not. A pending rerun must
+    # never be counted as a completed trial before it has produced its own measurement.
+    assert fresh["outcome"] == "pending"
+    assert fresh["result"] == ""
+    assert fresh["metrics"] == []
     assert "execution" not in fresh or fresh["execution"] is None
 
     original = owner.client.get(f"{base}").json()

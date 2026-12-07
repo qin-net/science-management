@@ -283,6 +283,43 @@ def test_e7_paper_ids_choose_and_a_foreign_id_refuses_everything(owner: Account)
     assert missing.status_code == 404
 
 
+def test_entry_types_follow_the_venue_kind_and_subsets_keep_saved_keys(owner: Account):
+    project = owner.new_project()["id"]
+    journal = new_paper(owner, project, title="Journal paper", venue="Journal of Testing")
+    conference = new_paper(
+        owner, project, title="Conference paper", venue="Proceedings of the Testing Conference"
+    )
+    book = new_paper(owner, project, title="Book paper", venue="Handbook of Testing")
+    new_paper(owner, project, title="Unknown venue", venue="NeurIPS")
+    new_paper(owner, project, title="No venue")
+
+    _, entries = bib(owner, project)
+    assert {field(entry, "title"): entry.entry_type for entry in entries} == {
+        "{Journal paper}": "article",
+        "{Conference paper}": "inproceedings",
+        "{Book paper}": "book",
+        "{Unknown venue}": "misc",
+        "{No venue}": "misc",
+    }
+
+    _, records = ris(owner, project)
+    assert {record["primary_title"]: record["type_of_reference"] for record in records} == {
+        "Journal paper": "JOUR",
+        "Conference paper": "CPAPER",
+        "Book paper": "BOOK",
+        "Unknown venue": "GEN",
+        "No venue": "GEN",
+    }
+
+    saved = {field(entry, "title"): entry.key for entry in entries}
+    subset = bib(owner, project, paper_id=[journal, conference, book])[1]
+    assert {field(entry, "title"): entry.key for entry in subset} == {
+        "{Journal paper}": saved["{Journal paper}"],
+        "{Conference paper}": saved["{Conference paper}"],
+        "{Book paper}": saved["{Book paper}"],
+    }
+
+
 def test_e7_bad_parameters_are_422(owner: Account):
     project = owner.new_project()["id"]
     new_paper(owner, project, title="Alpha")
