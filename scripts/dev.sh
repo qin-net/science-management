@@ -4,6 +4,11 @@
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
+# Agent shells (including Claude Code) export ANTHROPIC_BASE_URL/AUTH_TOKEN for their own
+# gateway. Those values would override the ResearchOS model settings in .env and make every
+# AI call fail with a 404, so local services must start without them.
+unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN
+
 bash "$ROOT/scripts/migrate.sh"
 ensure_database
 
