@@ -5525,6 +5525,9 @@ class PaperAgentRunOut(BaseModel):
     reachable: bool | None = None
     task: dict | None = None
     research: dict | None = None
+    # Latest assistant text from the upstream work history. ``None`` means no reply was
+    # available or the response did not contact upstream; it is never synthesized locally.
+    reply: str | None = None
 
 
 class PaperAgentRunPage(Strict):

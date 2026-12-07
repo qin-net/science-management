@@ -190,11 +190,13 @@ def test_start_uploads_attachments_and_polls_to_completion(owner, service):
         "sections": [{"key": "abstract", "text": "A real generated abstract."}],
         "outline": [{"key": "abstract"}],
     }
+    service.works[work_id].assistant_reply = "已完成真实分析，结果见工作区文件。"
 
     refreshed = _run(owner, pid, run["id"])
     assert refreshed.status_code == 200
     assert refreshed.json()["status"] == "completed"
     assert refreshed.json()["research"] is not None
+    assert refreshed.json()["reply"] == "已完成真实分析，结果见工作区文件。"
 
     outputs = _outputs(owner, pid, run["id"])
     assert outputs.status_code == 200
@@ -288,6 +290,28 @@ def test_failed_task_and_empty_workspace_never_fabricate_a_paper(owner, service)
 
     outputs = _outputs(owner, pid, run["id"]).json()
     assert outputs["files"] == [] and outputs["imported"] == []
+
+
+def test_empty_placeholders_are_not_imported_as_results(owner, service):
+    pid = owner.new_project()["id"]
+    started = _start(owner, pid)
+    assert started.status_code == 201, started.text
+    run = started.json()
+    work_id = run["external_work_id"]
+
+    # Upstream creates an empty paper.md before the agent writes anything. Importing it would
+    # make the UI report a successful result with zero content.
+    service.add_file(work_id, "paper.md", b"")
+    empty = _import(owner, pid, run["id"], include_paper=True)
+    assert empty.status_code == 409
+    assert empty.json()["error"]["code"] == "paperagent_no_outputs"
+    assert empty.json()["error"]["details"] == {"empty_files": 1}
+
+    listed = _outputs(owner, pid, run["id"]).json()
+    assert [(item["path"], item["size_bytes"]) for item in listed["files"]] == [
+        ("paper.md", 0)
+    ]
+    assert listed["imported"] == []
 
 
 def test_references_must_belong_to_the_project(owner, service):

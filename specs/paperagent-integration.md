@@ -37,9 +37,9 @@
 2. 成员填写研究问题，可选从 `GET /templates` 选择 PaperAgent 模板与输出模式（`markdown` / `word` / `latex`），可选选择本地数据文件；前端把文件读为 base64，随启动请求提交。模板列表按上游 `id` 去重合并本账号模板与公开模板。
 3. 后端校验项目权限、研究问题/任务归属、模板/输出模式、入口配置、附件数量/大小/文件名、base64 与 SHA-256；先持久化 `starting` 运行，再调用外部服务。
 4. 外部服务登录（或使用配置的 bearer token）→ 创建 work（带 `template_id`/`output_mode`）→ 若提供 `setup` 则 `PUT research-setup` → 上传附件 → 通过 WebSocket 发送 `problem` → 有界轮询 `task-status`。入口配置必须在上游首个研究轮次/检查点之前应用；任何一步失败都会把运行标记为 `failed`/`unavailable` 并保存真实错误码。
-5. 前端每 2 秒轮询运行列表（仅活动状态）；`GET /runs/{id}` 刷新上游任务状态和研究快照，更新 `last_seen_at`。
-6. 成员查看结果：`GET /runs/{id}/outputs` 返回上游工作区文件（真实列表）与已导入记录；不可达时只返回已导入记录和错误码。
-7. 成员点击“导入全部结果”：服务端按文件路径下载字节、计算 SHA-256、写入 `paperagent_outputs`；可选把 `GET .../paper` 返回的、确实含正文的生成论文保存为 `paper/document.json`。空工作区或空文档返回 `409 paperagent_no_outputs`，不生成任何内容。
+5. 前端每 2 秒轮询运行列表（仅活动状态）；对活动运行每 10 秒调用 `GET /runs/{id}` 刷新上游任务状态、研究快照与最新助手回复，更新 `last_seen_at`。列表接口本身不联系上游。
+6. 成员查看结果：`GET /runs/{id}/outputs` 返回上游工作区文件（真实列表）与已导入记录；`GET /runs/{id}` 同时返回上游聊天历史中最后一条非空助手消息（`reply`，≤20000 字符，不落库），用于解释“仍在研究/等待数据”等真实状态；不可达时只返回已导入记录和错误码。
+7. 成员点击“导入全部结果”：服务端按文件路径下载字节、计算 SHA-256、写入 `paperagent_outputs`；可选把 `GET .../paper` 返回的、确实含正文的生成论文保存为 `paper/document.json`。0 字节占位文件（例如尚未写入的 `paper.md`）不导入；空工作区、仅有占位文件或空文档返回 `409 paperagent_no_outputs`（含 `empty_files` 计数），不生成任何内容。
 8. 成员可暂停；只有上游明确返回 `paused/cancelled` 才把状态改为 `paused`，否则返回 `409 paperagent_pause_ineffective`。
 9. viewer 可读取状态、结果和下载；归档项目读取 200，启动/暂停/导入 409。
 
@@ -129,10 +129,10 @@ OIDC Agent 拥有 `0062`；**合并顺序必须先 OIDC 后本切片**。本分�
 | `GET /templates` | viewer | 合并本账号 + 公开模板并按 `id` 去重；未配置/不可达时 `upstream_available=false` |
 | `POST /runs` | member | 启动；可带 `template_id`、`output_mode`、`setup` 与 base64 附件；`503 not_configured` / `503 unreachable` / `409` / `404` / `403` / `422` / `502` |
 | `GET /runs?offset=&limit=` | viewer | 最近运行，不主动联系上游 |
-| `GET /runs/{run_id}` | viewer | 读取并更新真实任务状态/研究快照；不可达时 `reachable=false` |
+| `GET /runs/{run_id}` | viewer | 读取并更新真实任务状态/研究快照；返回上游 `history` 的最后一条非空助手回复 `reply`（≤20000 字符）；不可达时 `reachable=false` |
 | `GET /runs/{run_id}/outputs` | viewer | 上游文件列表 + 已导入记录；不可达时只返回已导入 |
 | `GET /runs/{run_id}/experiments` | viewer | 上游实验策略、输入文件与比较历史；不可达/未启动时显式错误码 |
-| `POST /runs/{run_id}/import` | member | 下载并追加真实结果；`409 no_outputs` / `404 output_not_found` / `413` |
+| `POST /runs/{run_id}/import` | member | 下载并追加真实结果；跳过 0 字节占位文件；`409 no_outputs` / `404 output_not_found` / `413` |
 | `POST /runs/{run_id}/pause` | member | 只有上游明确暂停才成功 |
 | `GET /runs/{run_id}/outputs/{output_id}/download` | viewer | 下载已导入字节，`private, no-store` |
 
@@ -176,8 +176,9 @@ OIDC Agent 拥有 `0062`；**合并顺序必须先 OIDC 后本切片**。本分�
 | P12 | 启动透传模板/输出模式；入口配置在附件与 WS 之前应用；URL/技能/查询去重与单行校验 | `test_start_passes_template_mode_and_applies_setup_before_any_turn`、`test_template_run_input_validation_is_bounded` |
 | P13 | 上游拒绝入口配置：422 持久化、未提交任何问题、无假输出 | `test_setup_rejection_is_explicit_and_leaves_no_message` |
 | P14 | 上游创建工作错误保留 404/403/400 语义；实验结果真实转发；未启动显式 | `test_work_creation_errors_keep_their_real_status`、`test_experiments_expose_policy_and_comparisons`、`test_experiments_for_an_unstarted_run_are_explicit` |
+| P15 | 运行详情返回上游最后一条非空助手回复；0 字节占位文件不按结果导入 | `test_start_uploads_attachments_and_polls_to_completion`、`test_empty_placeholders_are_not_imported_as_results` |
 
-前端：`npx tsc --noEmit`；项目页面板在未配置时隐藏，活动运行轮询，导入/下载/暂停按钮受 `canWrite` 与归档状态约束。
+前端：`npx tsc --noEmit`；项目页面板在未配置时隐藏，活动运行每 10 秒调用 `GET /runs/{id}` 刷新状态与回复，导入/下载/暂停按钮受 `canWrite` 与归档状态约束。
 
 ## 10. 技术决策与风险
 
@@ -205,11 +206,13 @@ OIDC Agent 拥有 `0062`；**合并顺序必须先 OIDC 后本切片**。本分�
 ## 12. 验收证据
 
 - `cd backend && uv sync --group dev`（pyproject 把 dev 放在 dependency-group，`--extra dev` 不适用）。
-- `RESEARCHOS_PG_OPTIONS="-c timezone=GMT" uv run pytest -q --tb=short -p no:cacheprovider tests/test_paperagent.py` → `17 passed`（本地与验收机 `212.64.14.155` 均为 17）。
+- `RESEARCHOS_PG_OPTIONS="-c timezone=GMT" uv run pytest -q --tb=short -p no:cacheprovider tests/test_paperagent.py` → `18 passed`（含新增 P15；本地）。
 - `tests/test_foundation.py::test_models_and_migrations_do_not_drift` → `1 passed`（测试期间使用未提交的临时 `0062` 占位迁移；提交前已删除）。
 - `cd web && npx tsc --noEmit` → exit 0。
 - `uv run python -c "from researchos.main import app"` → 成功。
 - 未下载、未运行上游 PaperAgent；测试只连接本地 fake。
+- 线上真实运行详情核对（2026-12-07）：完成跑次 `8f7c47c6…` 的任务槽已被上游清空为 `none`，但 `GET /api/chat/work/{id}/history` 仍返回 419 字助手回复；运行中跑次 `dd934c87…` 返回 3525 字最新回复。两者经 `GET /runs/{id}` 的 `reply` 字段原样透出，未本地生成。
+- 导入回归：上游只有 0 字节 `paper.md` 时 `POST /runs/{id}/import` 返回 `409 paperagent_no_outputs` 且 `details.empty_files=1`，不再把空占位当成结果。
 
 ## 13. 线上服务接入与调用测试（2026-12-07）
 

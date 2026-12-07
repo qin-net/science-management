@@ -39,6 +39,7 @@ class FakeWork:
     events: list[str] = field(default_factory=list)
     attachments: dict[str, bytes] = field(default_factory=dict)
     messages: list[str] = field(default_factory=list)
+    assistant_reply: str = ""
     task: dict[str, Any] = field(
         default_factory=lambda: {"has_task": False, "status": "none", "task_id": None}
     )
@@ -370,6 +371,20 @@ class FakePaperAgent:
                 self._count("task_status")
                 work = self._work(work_id)
                 return {**work.task, "work_status": work.status}
+
+        @app.get("/api/chat/work/{work_id}/history")
+        async def history(
+            work_id: str, authorization: str | None = Header(default=None)
+        ) -> dict[str, Any]:
+            self._auth(authorization)
+            self._count("history")
+            work = self._work(work_id)
+            messages = [
+                {"role": "user", "content": question} for question in work.messages
+            ]
+            if work.assistant_reply:
+                messages.append({"role": "assistant", "content": work.assistant_reply})
+            return {"work_id": work_id, "messages": messages}
 
         @app.get("/api/chat/work/{work_id}/research")
         async def research(

@@ -4095,6 +4095,8 @@ export type PaperAgentRun = {
   reachable: boolean | null;
   task: Record<string, unknown> | null;
   research: Record<string, unknown> | null;
+  // Latest upstream assistant text; null when unavailable, never synthesized locally.
+  reply: string | null;
 };
 
 export type PaperAgentRunPage = {

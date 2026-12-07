@@ -222,6 +222,7 @@ def _run_out(
     reachable: bool | None = None,
     task: dict[str, Any] | None = None,
     research: dict[str, Any] | None = None,
+    reply: str | None = None,
 ) -> PaperAgentRunOut:
     return PaperAgentRunOut(
         id=row.id,
@@ -242,7 +243,25 @@ def _run_out(
         reachable=reachable,
         task=task,
         research=research,
+        reply=reply,
     )
+
+
+MAX_REPLY_CHARS = 20_000
+
+
+def _latest_reply(history: dict[str, Any]) -> str | None:
+    """Return the last non-empty assistant message without inventing text."""
+    messages = history.get("messages")
+    if not isinstance(messages, list):
+        return None
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content[:MAX_REPLY_CHARS]
+    return None
 
 
 def _output_out(row: PaperAgentOutput) -> PaperAgentOutputOut:
@@ -526,6 +545,7 @@ def get_run(
     client = paperagent.PaperAgentClient(settings)
     task: dict[str, Any] | None = None
     research: dict[str, Any] | None = None
+    reply: str | None = None
     reachable = True
     try:
         task = client.task_status(row.external_work_id)
@@ -535,6 +555,14 @@ def get_run(
                 research = client.research(row.external_work_id)
             except paperagent.PaperAgentError:
                 research = None
+        # The upstream task slot is process-local and can report ``none`` after a restart,
+        # while the chat history still holds the agent's real final text. Read it regardless
+        # of the task status; the history endpoint is the durable record.
+        try:
+            reply = _latest_reply(client.history(row.external_work_id))
+        except paperagent.PaperAgentError:
+            # A history read is supplementary: task status and files stay authoritative.
+            reply = None
         row.last_seen_at = utcnow()
         db.commit()
     except paperagent.PaperAgentError as exc:
@@ -543,7 +571,7 @@ def get_run(
         row.last_seen_at = utcnow()
         db.commit()
         reachable = False
-    return _run_out(row, reachable=reachable, task=task, research=research)
+    return _run_out(row, reachable=reachable, task=task, research=research, reply=reply)
 
 
 @router.get("/runs/{run_id}/outputs", response_model=PaperAgentOutputsOut)
@@ -728,6 +756,7 @@ def import_outputs(
         )
     downloaded: list[tuple[str, dict[str, Any], bytes, float | None]] = []
     total = 0
+    empty_files = 0
     for entry in selected:
         path = _safe_path(entry.get("path"))
         assert path is not None
@@ -740,6 +769,11 @@ def import_outputs(
             row.error_message = exc.message[:500]
             db.commit()
             raise _failure(exc, row.id) from exc
+        if not content:
+            # Upstream creates placeholders (for example an empty ``paper.md``) before the
+            # agent writes anything. Importing them would look like a successful result.
+            empty_files += 1
+            continue
         total += len(content)
         if total > settings.paperagent_import_max_total_bytes:
             raise ApiError(
@@ -780,7 +814,12 @@ def import_outputs(
         raise ApiError(
             409,
             "paperagent_no_outputs",
-            "PaperAgent has no files or generated paper to import",
+            (
+                "PaperAgent has no non-empty files or generated paper to import"
+                if empty_files
+                else "PaperAgent has no files or generated paper to import"
+            ),
+            {"empty_files": empty_files} if empty_files else None,
         )
 
     existing = {item.path for item in _imported(db, run_id)}

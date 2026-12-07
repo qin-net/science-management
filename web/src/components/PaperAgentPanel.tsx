@@ -92,6 +92,9 @@ export function PaperAgentPanel({
     (page) => page.items.some((run) => isActive(run.status)),
   );
 
+  const runsRef = useRef(runs.data);
+  runsRef.current = runs.data;
+
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [question, setQuestion] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -99,19 +102,50 @@ export function PaperAgentPanel({
   const [error, setError] = useState<ApiFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, PaperAgentRun>>({});
   const [outputs, setOutputs] = useState<Record<string, PaperAgentOutputs>>({});
   const [outputsLoading, setOutputsLoading] = useState(false);
   const [importing, setImporting] = useState<string | null>(null);
+
+  function rememberDetail(run: PaperAgentRun) {
+    setDetails((current) => ({ ...current, [run.id]: run }));
+  }
+
+  function runStatus(run: PaperAgentRun): PaperAgentRunStatus {
+    return details[run.id]?.status ?? run.status;
+  }
+
+  // GET /runs/{id} is the only read that contacts upstream. Poll active runs at a slower
+  // cadence than the list so the status badge and the agent reply stay current without
+  // hammering the external service.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const active = (runsRef.current?.items ?? []).filter((run) => isActive(run.status));
+      for (const run of active) {
+        void api<PaperAgentRun>(`/projects/${projectId}/paperagent/runs/${run.id}`)
+          .then(rememberDetail)
+          .catch(() => {
+            // The list refresh and the explicit error notice already surface failures.
+          });
+      }
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [projectId]);
 
   useEffect(() => {
     if (!selectedRun) return;
     let cancelled = false;
     setOutputsLoading(true);
-    void api<PaperAgentOutputs>(
-      `/projects/${projectId}/paperagent/runs/${selectedRun}/outputs`,
-    )
-      .then((data) => {
-        if (!cancelled) setOutputs((current) => ({ ...current, [selectedRun]: data }));
+    void Promise.all([
+      api<PaperAgentOutputs>(
+        `/projects/${projectId}/paperagent/runs/${selectedRun}/outputs`,
+      ),
+      api<PaperAgentRun>(`/projects/${projectId}/paperagent/runs/${selectedRun}`),
+    ])
+      .then(([data, detail]) => {
+        if (cancelled) return;
+        setOutputs((current) => ({ ...current, [selectedRun]: data }));
+        setDetails((current) => ({ ...current, [detail.id]: detail }));
       })
       .catch((failure: unknown) => {
         if (!cancelled) setError(failure as ApiFailure);
@@ -302,7 +336,7 @@ export function PaperAgentPanel({
           <li className="list-item" key={run.id} data-testid="paperagent-run">
             <div className="row-between">
               <strong>{run.title}</strong>
-              <span className="badge">{STATUS_LABELS[run.status]}</span>
+              <span className="badge">{STATUS_LABELS[runStatus(run)]}</span>
             </div>
             <span className="small muted">{run.question}</span>
             <span className="small muted">
@@ -330,7 +364,7 @@ export function PaperAgentPanel({
               >
                 {selectedRun === run.id ? "收起结果" : "查看结果"}
               </button>
-              {canWrite && isActive(run.status) && (
+              {canWrite && isActive(runStatus(run)) && (
                 <button type="button" onClick={() => void pauseRun(run)}>
                   暂停
                 </button>
@@ -348,6 +382,14 @@ export function PaperAgentPanel({
             </div>
             {selectedRun === run.id && (
               <div className="stack">
+                {details[run.id]?.reply && (
+                  <div>
+                    <span className="small muted">PaperAgent 最新回复</span>
+                    <p className="small" style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+                      {details[run.id]?.reply}
+                    </p>
+                  </div>
+                )}
                 {outputsLoading && <Loading />}
                 {selected && !selected.upstream_available && (
                   <span className="small muted">

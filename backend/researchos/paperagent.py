@@ -565,6 +565,26 @@ class PaperAgentClient:
             return {}
         return payload if isinstance(payload, dict) else {}
 
+    def history(self, work_id: str, *, max_bytes: int = 4 * 1024 * 1024) -> dict[str, Any]:
+        """Return the upstream chat history so the UI can show the agent's actual reply.
+
+        The history is bounded because a long autonomous run can accumulate many tool items.
+        Only the caller-selected final assistant text is exposed by the API; nothing is stored.
+        """
+        target = f"/api/chat/work/{quote(work_id, safe='')}/history"
+        raw = self._stream(target, max_bytes=max_bytes)
+        try:
+            payload = json.loads(raw)
+        except ValueError as exc:
+            raise PaperAgentError(
+                "paperagent_protocol_error", "PaperAgent history was not valid JSON"
+            ) from exc
+        if not isinstance(payload, dict):
+            raise PaperAgentError(
+                "paperagent_protocol_error", "PaperAgent history was not an object"
+            )
+        return payload
+
     def export(self, work_id: str, max_bytes: int) -> bytes:
         target = f"/api/workspace/{quote(work_id, safe='')}/export"
         return self._stream(target, max_bytes=max_bytes)
