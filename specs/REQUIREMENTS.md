@@ -11,7 +11,7 @@
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
-| HOME-01 | 科研进度总览 | P0 | 进行中 | 首页按未取消任务显示完成进度，区分空项目，展示逾期和前置等待数量及统计口径；任务与里程碑各自使用自己的分母分列展示。远端新增空/归档/无截止日期一致性、aware/naive 时间统一 UTC、CJK/空标题方向覆盖上限等用例。首页项目卡加 50 上限，每项目主题只读最新 100 篇，响应显式 `truncated`/`papers_scanned`/`papers_truncated`，总数仍按全工作区 SQL 聚合。远端 `test_overview.py`/`test_team.py` 等 86 项组合回归通过。 |
+| HOME-01 | 科研进度总览 | P0 | 进行中 | 首页按未取消任务显示完成进度，区分空项目，展示逾期和前置等待数量及统计口径；任务与里程碑各自使用自己的分母分列展示。远端新增空/归档/无截止日期一致性、aware/naive 时间统一 UTC、CJK/空标题方向覆盖上限等用例。首页项目卡加 50 上限，每项目主题只读最新 100 篇，响应显式 `truncated`/`papers_scanned`/`papers_truncated`，总数仍按全工作区 SQL 聚合。远端 `test_overview.py`/`test_team.py` 等 86 项组合回归通过。2026-12-07 Flutter Android 客户端按同一统计口径实现首页统计、下次组会/投稿、我的任务与项目卡；`flutter analyze` 无问题、`flutter test` 22 项通过，真机手工验收待补。 |
 | HOME-02 | AI 科研日报 | P1 | 进行中 | 服务端按 UTC 日聚合事件，结构化中文报告与来源校验及首页面板已实现（specs/daily-report）；本地静态检查通过，远端验收待补。 |
 | HOME-03 | 智能任务面板 | P0 | 完成 | 首页汇总本人待办、优先级与等待项。已验收手动增删前置、AI 草案确认后保存依赖、刷新保持及环路拒绝（specs/005、015、046）。 AI 任务草案改用 CJK bigram/词元余弦近义去重（阈值 0.85，含跨批次与现有任务），坏输出有界重试一次且只记一次费用，本地 `test_task_drafts.py` 24 项通过。 |
 | HOME-04 | 论文写作进度 | P1 | 完成 | 按当前稿件版本显示人工确认章节、出处状态和更新时间。远端 API 与 Chromium HOME-04 通过，修订后须重新确认，旧稿可回查。 |
@@ -47,7 +47,7 @@
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
-| READ-01 | PDF 上传与阅读 | P0 | 完成 | specs/001 覆盖上传校验、PDF.js 三栏阅读、原生目录、换版、损坏书签和版本内问答。specs/041 在私有 S3 网关上通过迁移与故障测试，以及 26 项阅读和问答浏览器用例。文献列表由每篇 2 次查询改为整页 2 次批量查询，远端 `test_import.py` 查询计数与列表过滤用例通过。 |
+| READ-01 | PDF 上传与阅读 | P0 | 完成 | specs/001 覆盖上传校验、PDF.js 三栏阅读、原生目录、换版、损坏书签和版本内问答。specs/041 在私有 S3 网关上通过迁移与故障测试，以及 26 项阅读和问答浏览器用例。文献列表由每篇 2 次查询改为整页 2 次批量查询，远端 `test_import.py` 查询计数与列表过滤用例通过。2026-12-07 Flutter 客户端实现 PDF 上传、DOI/arXiv 导入、多源检索、解析文本块阅读、页面问答与贡献总结；不包含 Web 的 PDF 画布/字符框高亮，真机验收待补。 |
 | READ-02 | 结构、章节识别 | P0 | 进行中 | 阅读器展示指定 PDF 版本的章节与表格定位：Docling 提供语义章节/表格（需配置 `DOCLING_PYTHON`）；默认 PDFium 用字号、字重、同列正文和分栏间距识别标题，排除跨页重复页眉，字号平坦时回退 PDF 原生目录（仅页级定位），表格/段落/单元格不重建。真实 15 页 arXiv 论文实测 26 个标题、9 个图表；旋转/裁切/扫描/加密/损坏样本行为明确。远端结构/图表/解析/引文/批注/OCR 定向 102 项通过（1 跳过）。 |
 | READ-03 | 公式识别与解释 | P1 | 进行中 | `specs/read-formula-detect.md`：按当前 PDF 版本确定性识别公式区域并返回块/页码/码点区间证据；选中公式后复用模型网关生成聚焦 AI 解释，逐字引文服务端校验、无效引文丢弃计数、固定标注「AI 解释」。本地静态检查通过，远端验收待补。 |
 | READ-04 | 图表提取 | P0 | 进行中 | PDFium 原文裁图和图注已按版本存储、可在阅读器跳转原页；无图形的表格以已定位图注框为确定性裁图区域，矢量图只报图注不猜区域。新增双栏图注不抢占另一栏图形、跨行图注、矢量图等用例；真实 15 页论文识别 9 个图表。远端 `test_figures.py` 等定向 102 项通过。 |
@@ -106,7 +106,7 @@
 | WRITE-02 | 批注与共同编辑 | P2 | 进行中 | 版本级批注线程（服务端校验原文区间）、回复/解决/作者编辑，以及每稿件 Yjs 文档房间、事件日志、轮询回退和版本化快照已实现（specs/write-collab-comments）。批注列表支持 `offset/limit` 与真实 `total`，前端加载更多而非静默截断；远端 `test_write_collab.py` 12 项通过。 |
 | WRITE-03 | LaTeX 编辑与 PDF 预览 | P1 | 进行中 | specs/manuscript-latex.md：Monaco LaTeX 源码编辑、不可变版本、带行列的确定性 lint、编译适配器未配置时显式 compiler_unavailable，不伪造 PDF；本地静态检查通过，远端验收待补。 |
 | WRITE-04 | BibTeX/公式补全/模板切换 | P1 | 进行中 | specs/manuscript-latex.md：BibTeX 键只读项目真实文献，公式片段与模板来自固定已测目录，模板切换使用显式参数映射与前导预览；本地静态检查通过，远端验收待补。 |
-| WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 进行中 | [paperagent-integration](./paperagent-integration.md)：上游无 LICENSE（D-010 仍禁止复制/分发）；所有者授权后以固定提交 `275ef88` 的外部服务接入。项目级运行、附件上传、WebSocket 提交、有界轮询、真实状态/结果导入与 SHA-256 来源、暂停、viewer/归档权限和未配置/不可达显式状态已实现；本地 10 个后端用例、迁移漂移与 tsc 通过。完整服务需 OpenSandbox 与执行镜像，且不在 1130M 验收窗口内运行。2026-12-07 已对部署方提供的线上实例完成真实端到端调用：注册/登录、模型角色配置、创建 work、附件上传、WebSocket 提交、任务完成、文件列表/下载/paper/export 全部返回真实结果；生成论文含真实均值分析。线上账号凭据只存于 gitignored `.env`。随后又接入模板列表（`GET /templates`、`/templates/public` 合并去重）、创建工作时的 `template_id`/`output_mode`（markdown/word/latex）、首轮前的 `PUT research-setup` 与 `GET .../experiments`；本地与验收机各 17 个 PaperAgent 用例通过。线上实测 `template_id=13/output_mode=word` 真实落库，最小入口配置后的轮次正常完成；设置预算额度时上游因“连接价格未知”拒绝执行且不发起模型请求，ResearchOS 原样展示。浏览器端面板验收仍待补；网关 `DeepSeek-V3.1-W8A8` 的工具调用有 `xgrammar` 500 缺陷，线上配置已改用 `Qwen3.5-122B-A10B`。 |
+| WRITE-05 | 基于项目资料的 AI 协同写作 | P1 | 进行中 | [paperagent-integration](./paperagent-integration.md)：上游无 LICENSE（D-010 仍禁止复制/分发）；所有者授权后以固定提交 `275ef88` 的外部服务接入。项目级运行、附件上传、WebSocket 提交、有界轮询、真实状态/结果导入与 SHA-256 来源、暂停、viewer/归档权限和未配置/不可达显式状态已实现；本地 10 个后端用例、迁移漂移与 tsc 通过。完整服务需 OpenSandbox 与执行镜像，且不在 1130M 验收窗口内运行。2026-12-07 已对部署方提供的线上实例完成真实端到端调用：注册/登录、模型角色配置、创建 work、附件上传、WebSocket 提交、任务完成、文件列表/下载/paper/export 全部返回真实结果；生成论文含真实均值分析。线上账号凭据只存于 gitignored `.env`。随后又接入模板列表（`GET /templates`、`/templates/public` 合并去重）、创建工作时的 `template_id`/`output_mode`（markdown/word/latex）、首轮前的 `PUT research-setup` 与 `GET .../experiments`；本地与验收机各 17 个 PaperAgent 用例通过。线上实测 `template_id=13/output_mode=word` 真实落库，最小入口配置后的轮次正常完成；设置预算额度时上游因“连接价格未知”拒绝执行且不发起模型请求，ResearchOS 原样展示。2026-12-07 Flutter 客户端实现 PaperAgent 状态、模板、运行列表/详情、setup/模板/输出模式与 base64 附件启动、暂停、输出导入和实验策略展示，所有状态来自服务端。浏览器端面板与 Flutter 真机验收仍待补；网关 `DeepSeek-V3.1-W8A8` 的工具调用有 `xgrammar` 500 缺陷，线上配置已改用 `Qwen3.5-122B-A10B`。 |
 | WRITE-06 | 大纲、相关工作、方法、实验章节 | P1 | 进行中 | specs/024 已实现人工大纲和草稿版本；人工切片浏览器已通过；`section_structure` 从已保存大纲/草稿确定性解析 ATX 标题（忽略围栏代码块），返回行号、偏移与来源，详情接口每次读取派生，`test_manuscripts.py` 通过；写作页按层级展示来源与行号；浏览器验收待补 |
 | WRITE-07 | 学术表达润色/中英翻译 | P1 | 进行中 | specs/writing-polish 已实现选区润色/中英翻译、术语与引用标记校验、客户端替换；远端验收待补 |
 | WRITE-08 | 引用真实性检查 | P1 | 进行中 | specs/024：校验键及项目内原文版本、标注出处失效。新增 `POST /papers/{id}/verify-doi`：通过 Crossref 比较 DOI/标题/年份，返回 verified/mismatch/not_found/unavailable，网络或解析失败绝不编造；新增 `POST /manuscripts/{id}/versions/{n}/claim-check`：对每个 `[[cite:key]]` 论断句与所引文献标题、摘要、引用块及当前解析文本做确定性词面覆盖，返回 supported/weak/unsupported 与证据 offset。`test_doi_verification.py`、`test_claim_check.py` 本地通过，远端验收待补。 |
@@ -168,7 +168,7 @@
 
 | ID | 功能 | 文档阶段 | 状态 | 证据/说明 |
 | --- | --- | --- | --- | --- |
-| PROJ-01 | 目标/背景/假设/论文/实验/稿件/会议/成果整合 | P0 | 完成 | 项目资料视图关联目标、背景、假设、文献、实验和组会，按项目列出当前稿件及已归档成果，沿用原权限和版本。见 specs/039。 |
+| PROJ-01 | 目标/背景/假设/论文/实验/稿件/会议/成果整合 | P0 | 完成 | 项目资料视图关联目标、背景、假设、文献、实验和组会，按项目列出当前稿件及已归档成果，沿用原权限和版本。见 specs/039。2026-12-07 Flutter 客户端以项目详情八个标签页复现概览、文献、任务、笔记、组会、稿件、PaperAgent 与成员资料，写操作沿用现有权限和 `expected_version`；静态检查与单元测试通过，真机验收待补。 |
 | PROJ-02 | 看板 | P0 | 完成 | 状态、负责人、期限、筛选、分页与跨列拖动。specs/004 第 7、8 节记录权限、版本冲突和浏览器验收；日历等视图见 PROJ-03。 |
 | PROJ-03 | 甘特图/时间轴/日历 | P1 | 进行中 | 任务新增可选开始日期，三个视图共用任务数据；时间轴条块整体拖动与左右边缘改期，保存走既有 PATCH 的权限与乐观并发，冲突刷新；日历按天展示跨度并列出当日任务。specs/042 第 7 节记录后端与 Chromium 证据；升级 Next.js 后本地 `check.sh` 通过，Chromium 6/6 同轮通过，远程机或 CI 待复验。 |
 | PROJ-04 | 任务依赖图/里程碑 | P1 | 完成 | 同项目依赖、防环、阻塞提示和可点选的图已验收。里程碑有条件、验收记录和可回查版本；远端迁移往返、后端及 Chromium G1/G2 通过。 |
