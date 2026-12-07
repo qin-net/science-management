@@ -23,8 +23,12 @@ int? optionalInt(dynamic value) {
   return int.tryParse(value?.toString() ?? '');
 }
 
-bool boolOf(dynamic value, [bool fallback = false]) =>
-    value is bool ? value : (value == 1 || value == 'true' ? true : fallback);
+bool boolOf(dynamic value, [bool fallback = false]) {
+  if (value is bool) return value;
+  if (value == 1 || value == '1' || value == 'true') return true;
+  if (value == 0 || value == '0' || value == 'false') return false;
+  return fallback;
+}
 
 DateTime? dateOf(dynamic value) {
   final text = optionalText(value);

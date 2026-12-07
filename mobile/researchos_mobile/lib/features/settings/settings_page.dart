@@ -4,6 +4,7 @@ import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../state/app_scope.dart';
 import '../../ui/widgets.dart';
+import '../modules/account/account_modules_page.dart';
 import 'notifications_page.dart';
 
 const String appVersion = '1.0.0';
@@ -119,6 +120,23 @@ class SettingsPage extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         Panel(
+          title: '账号工具',
+          subtitle: '找回密码与工作区时间机器。',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.manage_accounts_outlined),
+            title: const Text('找回密码与时间机器'),
+            subtitle: const Text('重置账号密码，回看工作区历史快照'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AccountModulesPage()),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 14),
+        Panel(
           title: '关于',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -127,8 +145,9 @@ class SettingsPage extends StatelessWidget {
               const Padding(
                 padding: EdgeInsets.only(top: 10),
                 child: Text(
-                  '移动端专注文献、项目、实验与通知的日常流程。PDF 画布、Monaco 代码编辑器与 '
-                  'React Flow 流程图仍未在移动端实现，这些功能请继续使用 Web 端。',
+                  '项目详情右上角的「功能中心」按业务域提供 Web 端的全部面板：规划、研究问题、'
+                  '任务图、智能分析、关系图、文献检索/矩阵、阅读器深度分析、实验、实验室、组会、'
+                  '写作与团队。PDF 画布、Monaco 与 React Flow 使用 Flutter 原生等价实现。',
                 ),
               ),
             ],

@@ -1,6 +1,6 @@
 # Flutter Android 客户端（Web → APK）
 
-- 状态：进行中（代码完成，`flutter analyze` 与 `flutter test` 通过；未打包 APK）
+- 状态：进行中（核心流程已通过静态验收；第二阶段按第 8 节做全功能复刻，未打包 APK）
 - 需求映射：`PROJ-01`、`READ-01`、`HOME-01`、`WRITE-05`；界面与交互对齐 `web/` 现有 Next.js 客户端。
 - 目标平台：Android（Flutter 3.38 / Dart 3.10）；本轮只完成代码与静态验收，不执行 APK 打包。
 
@@ -21,11 +21,12 @@
 | 不做 | 原因 |
 | --- | --- |
 | 复制或改写后端 | 复用现有 `/api/v1` 契约 |
-| 原生 PDF 画布/字符框高亮、Monaco、React Flow、3D 星图 | 这些依赖 Web 专有能力；本轮保留解析文本块阅读，重交互页面留在 Web |
-| DOCX/PDF 二进制稿件导出 | 后端只提供 `docx/pdf/tex`；移动端本轮只做可预览复制的 `tex`，二进制导出留在 Web |
-| 离线缓存与后台同步 | 需要新的冲突/同步协议，本轮不做 |
+| 与 Web DOM/CSS 逐像素一致 | 采用 Flutter/Material 3 布局；以第 8 节“功能等价”验收，不追求像素级一致 |
+| 离线缓存与后台同步 | Web 也没有离线协议；本轮不做 |
 | 打包 APK 或签名 | 用户明确要求先只完成代码 |
 | 新的数据库迁移或 API | 客户端只消费已验收接口 |
+
+“全功能复刻”的判定是**功能等价**：同一后端端点、同一数据、同一操作结果与权限；Monaco、React Flow、3D 星图、PDF 画布等桌面组件允许用 Flutter 原生图表、画布、文本编辑器或简化交互实现，但不能用静态占位数据冒充。
 
 ## 2. 用户场景与行为
 
@@ -136,5 +137,64 @@ $ flutter test
 - 集成修复：file_picker 13.5 已移除 `FilePicker.platform.pickFiles`/`FilePickerResult`，PDF 上传改用 `FilePicker.pickFile` + `PlatformFile.readAsBytes()`。
 - 契约审查后修复：写权限改由 `capabilities` 的 `edit`/`run`/`manage` 判定；检索与解析按 `run` 单独放行；稿件导出改用后端接受的 `format=tex`；组会编辑改发 `starts_at` 绝对时刻；归档/改名通过回调同步到父页面；401 弹出所有已入栈页面；并补齐 `mounted` 检查与 PaperAgent 参数上限校验。
 - 代码落地：`lib/features/` 下 auth/shell/home/projects/literature/reader/writing/paperagent/settings 共约 11k 行，直接调用规格第 3.2 节端点。
-- **未执行**：`flutter build apk`（用户明确要求本轮不打包）；未在模拟器/真机上连接真实后端做手工 M5–M9；未做原生 PDF 画布、Monaco、React Flow/3D 星图。因此上述手工项仍待后续验收，不能记为已完成。
+- **未执行**：`flutter build apk`（用户明确要求本轮不打包）；未在模拟器/真机上连接真实后端做手工 M5–M9。因此上述手工项仍待后续验收，不能记为已完成。
+
+第二阶段（全功能复刻）在 `E:\HUAWEIAIGC\mobile\researchos_mobile` 实际执行：
+
+```text
+$ flutter analyze
+Analyzing researchos_mobile...
+No issues found! (ran in 2.0s)
+
+$ flutter test
+00:01 +28: All tests passed!
+```
+
+- 新增 `lib/ui/module_widgets.dart`、`lib/features/modules/` 共 16 个分组页、1 个功能中心 `ProjectModulesPage` 与账号工具页；`web/src/components` 的 109 个 TSX 组件在 README 覆盖矩阵中逐项对应（已实现/功能等价/受限，受限项写明原因）。
+- 第二批测试在原有 23 项上增加 5 项模块数据辅助函数用例，共 28 项。
+- 修复 `dart fix --apply` 的 79 处安全建议后，手工处理了 lab 的非空字段初始化、未使用成员与异步 `BuildContext` 守卫；最终静态检查零问题。
+- **仍未执行**：`flutter build apk`（按要求不打包、不产生 APK/AAB），也未在模拟器/真机连接真实后端做 M11–M14 手工验收；M11–M14 的“可打开、真实端点、原生替代、覆盖矩阵”目前由代码审查、端点核对和静态检查支撑，不能记为真机通过。
+
+## 8. 全功能复刻目录（2026-12-07 第二阶段）
+
+Web 项目详情页把 100+ 个功能面板放在同一长页。移动端改为“项目功能中心”：
+项目详情右上角进入 `ProjectModulesPage`，按业务域进入各分组页，每个分组页再用标签或分区承载原 Web 组件。
+所有分组页共享 `project`、`workspace`、`canWrite`（= `edit` 能力且项目活跃），只读/归档时隐藏写操作。
+
+| 分组页 | 覆盖的 Web 组件 | 说明 |
+| --- | --- | --- |
+| `PlanningModulesPage` | ProjectMaterials、ProjectMemory、ProjectOutcomes、Submissions、SubmissionWorkflow、ProjectPlanning、ProjectUpdateSettings、Milestones、Decisions、Glossary、Memories | 资料、成果、投稿、计划、里程碑、决策、术语 |
+| `ResearchQuestionsPage` | ResearchQuestions、ResearchPlan、LabOpportunityPanel | 研究问题、假设、方案、实验室机会 |
+| `TaskModulesPage` | TaskDrafts、TaskDependencies、TaskGraph、TaskSchedule | AI 任务草稿、依赖图、排期视图 |
+| `IntelligenceModulesPage` | WorkspaceCopilot、ProjectAnalytics、ResearchPulse、NextSteps、RadarPanel、RadarSummary、DailyReport、WeeklyReport、WorkspaceReminders | 助手、分析、雷达、日报/周报、提醒 |
+| `GraphModulesPage` | BrainGraph、BrainStarMap、ResearchDna、DigitalTwinPanel、IdeaGalaxy、MindmapPanel、DebatePanel、AnalysisPanel | 关系图、星图、DNA、数字孪生、想法星系、思维导图、辩论/分析 |
+| `LiteratureSearchModulesPage` | LiteratureSearch、MultiRoundSearch、SearchPlans、SurveyPanel、MultiSummaryPanel、ExportCitations、ReferencePanel | 多轮检索、检索计划、综述、批量总结、引用导出 |
+| `BrowserWorkerPage` | BrowserWorkerPanel | 网页抓取、下载列表、截图与 PDF 导入文献库 |
+| `LiteratureMatrixModulesPage` | LiteratureMatrix、MatrixTrend、LiteratureComparison、RelatedWorkPanel、RelatedResearchPanel、ConflictsPanel、CitationNetworkPanel、CitationFlow | 文献矩阵、趋势、对比、相关工作、冲突、引文网络 |
+| `ReaderDeepModulesPage` | PaperStructurePanel、FiguresPanel、FormulaPanel、TranslationPanel、BilingualView、PaperReadingMark、PaperCodePanel、LimitationsPanel、MotivationPanel、MethodAnimationPanel、SummaryPanel | 结构、图表、公式、翻译、阅读标记、代码、局限/动机/方法 |
+| `PdfCanvasPage` | PdfView、PdfOutline、PdfSelection | 原生 PDF 分页渲染与目录；字符框批注以页内文本块选择实现 |
+| `ExperimentModulesPage` | ExperimentProtocols、ExperimentRuns、ExperimentMemory、ExperimentConsistencyPanel、ExperimentProgress、ExperimentDesignPanel、ExperimentDataPanel、ExperimentTwin、ExperimentMetricCharts、MeetingExperimentControls | 实验协议、运行、记忆、一致性、进度、设计、数据、孪生、指标图 |
+| `LabModulesPage` | LabNotebook、LabAutoml、LabFlowPanel、FlowGraphNode、CodeWorkspace、EvaluationPanel、ReproducibilityPanel、TeamHub、LabView | 实验记录、AutoML、实验流、代码、评估、可复现性、团队中心 |
+| `MeetingModulesPage` | MeetingIntelligence、MeetingRecordingPanel、MeetingPptImport、SpeechControls | 组会智能、录音、PPT 导入、语音控制 |
+| `WritingModulesPage` | Manuscript、ManuscriptRichDoc、ManuscriptRichDocEditor、ManuscriptLatex、LatexSourceEditor、WriteCollab、QualityReport、MockReview | 富文本、LaTeX、协同、质量报告、模拟审稿 |
+| `TeamModulesPage` | Members、TeamRolesPanel、CapabilityProfile、Notifications、NoteBody、ui | 成员、团队角色、能力档案、通知（已有基础页） |
+| `AccountModulesPage` | PasswordReset、TimeMachine | 找回密码、时间机器 |
+| `ProjectModulesPage` | 上述分组页入口 | 功能中心 |
+
+纯子组件（`FlowGraphNode`、`PdfOutline`、`PdfSelection`、`NoteBody`、`SpeechControls`、`MatrixTrend`、`ExperimentMetricCharts`、`ui`、`LatexSourceEditor`）不单独建页，由所属分组内联实现。
+
+第二阶段验收：
+
+| 编号 | 检查 |
+| --- | --- |
+| M11 | 从项目详情进入功能中心，12 个分组页均可打开；每个原 Web 组件都有对应的真实数据视图或表单 |
+| M12 | 分组页全部调用真实 `/api/v1` 端点；不得出现 demo 数组、静态“示例数据”或假成功提示 |
+| M13 | 图表/关系图/3D 视图至少有功能性 Flutter 替代（`fl_chart`、`CustomPainter` 或列表+边关系），PDF 画布用 `pdfx` 渲染真实 PDF，代码/LaTeX 用可编辑源码区，不伪造内容 |
+| M14 | 规格第 8 节覆盖的组件全部在 `mobile/researchos_mobile/README.md` 的覆盖矩阵中标记为“已实现/功能等价/受限”，受限项必须写明原因 |
+
+DAG（每个分组页写集独立，最后统一集成）：
+
+1. `mobile-modules.foundation`：共享模块组件、依赖、功能中心入口。
+2. 并行 `mobile-modules.planning`、`mobile-modules.questions`、`mobile-modules.tasks`、`mobile-modules.intelligence`、`mobile-modules.graphs`、`mobile-modules.literature-search`、`mobile-modules.browser`、`mobile-modules.literature-matrix`、`mobile-modules.reader-deep`、`mobile-modules.pdf-canvas`、`mobile-modules.experiments`、`mobile-modules.lab`、`mobile-modules.meetings`、`mobile-modules.writing`、`mobile-modules.team`、`mobile-modules.account`。
+3. `mobile-modules.integration`：功能中心导入所有分组页、项目详情入口、覆盖矩阵、`flutter analyze`/`flutter test` 与修复。
 
