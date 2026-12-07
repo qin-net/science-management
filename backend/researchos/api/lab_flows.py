@@ -690,7 +690,12 @@ def compile_flow_version(
         budget_seconds=payload.budget_seconds,
         submitted_at=submitted_at,
     )
-    submission = lab_runner.get_runner().submit(job)
+    try:
+        submission = lab_runner.get_runner().submit(job)
+    except lab_runner.RunnerError as exc:
+        raise ApiError(
+            502, "runner_error", "the experiment runner did not accept the job"
+        ) from exc
     run = _new_run(
         db,
         project=project,
@@ -827,12 +832,28 @@ def start_auto_loop(
         if utcnow() >= deadline:
             stop_reason = "budget_exhausted"
             break
-        submission = lab_runner.get_runner().submit(job)
+        try:
+            submission = lab_runner.get_runner().submit(job)
+        except lab_runner.RunnerError:
+            # The bridge could not accept the job; record the attempt as not submitted.
+            attempts.append(
+                {
+                    "attempt": index,
+                    "status": "unavailable",
+                    "code": lab_runner.RUNNER_UNAVAILABLE,
+                    "job_id": None,
+                    "at": utcnow().isoformat(),
+                }
+            )
+            final = {"status": "unavailable", "code": lab_runner.RUNNER_UNAVAILABLE}
+            stop_reason = lab_runner.RUNNER_UNAVAILABLE
+            break
         attempts.append(
             {
                 "attempt": index,
                 "status": submission.get("status"),
                 "code": submission.get("code"),
+                "job_id": submission.get("job_id"),
                 "at": utcnow().isoformat(),
             }
         )
@@ -844,9 +865,11 @@ def start_auto_loop(
         if state in {"failed", "cancelled"}:
             stop_reason = str(submission.get("code") or state)
             break
-        if state != "available" and state != "running":
-            # The only configured adapter answers unavailable; stop rather than pretend.
-            stop_reason = str(submission.get("code") or "runner_unavailable")
+        if state == "unavailable":
+            # Only an explicit unavailable answer stops the loop as unavailable. An accepted
+            # job ("submitted"/"available"/"running") is not terminal, so keep trying within
+            # the bounded attempt budget instead of pretending it was rejected.
+            stop_reason = str(submission.get("code") or lab_runner.RUNNER_UNAVAILABLE)
             break
     loop = {
         "requested_attempts": payload.max_attempts,
@@ -1097,7 +1120,21 @@ def retry_failed_node(
         by_key,
         f"blocked: upstream node {node.node_key} is being retried",
     )
-    submission = lab_runner.get_runner().submit(run.compiled_job)
+    try:
+        submission = lab_runner.get_runner().submit(run.compiled_job)
+    except lab_runner.RunnerError as exc:
+        # The retry was recorded, but the bridge could not accept the submission. Keep the
+        # attempt and its blocked downstream visible as an unavailable run, then report the
+        # infrastructure failure explicitly instead of a generic 500.
+        run.runner_status = "unavailable"
+        run.runner_code = "runner_error"
+        run.failure_reason = "runner_error: the retry was recorded but not submitted"
+        run.finished_at = None
+        _derive_run_status(run, nodes)
+        db.commit()
+        raise ApiError(
+            502, "runner_error", "the experiment runner did not accept the retry"
+        ) from exc
     if submission.get("status") == "unavailable":
         run.runner_status = "unavailable"
         run.runner_code = str(submission.get("code") or lab_runner.RUNNER_UNAVAILABLE)

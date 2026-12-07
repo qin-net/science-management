@@ -234,7 +234,10 @@ def _identity_keys(merged: Merged) -> set[str]:
     if not keys:
         key = title_key(merged.title)
         if key:
-            keys.add(f"title:{key}")
+            # Without an identifier, a title is only unique within its source: two
+            # databases may describe different papers with the same title.
+            for source in merged.sources:
+                keys.add(f"title:{source}:{key}")
     return keys
 
 
@@ -245,6 +248,7 @@ class _Item:
     queries: list[dict] = field(default_factory=list)
     sources: set[str] = field(default_factory=set)
     score: float = 0.0
+    order: int = 0
 
 
 class Accumulator:
@@ -258,6 +262,7 @@ class Accumulator:
         self.items: dict[str, _Item] = {}
         self.owner: dict[str, str] = {}
         self.parent: dict[str, str] = {}
+        self._next_order = 0
 
     def _find(self, canonical: str) -> str:
         while self.parent.get(canonical, canonical) != canonical:
@@ -267,14 +272,19 @@ class Accumulator:
     def _merge(self, target: str, other: str) -> None:
         if target == other:
             return
-        keep, drop = sorted((target, other))
-        target_item, drop_item = self.items[keep], self.items.pop(drop)
-        target_item.keys |= drop_item.keys
-        target_item.sources |= drop_item.sources
+        # Keep the item that was inserted first, so its metadata is not rewritten by a later
+        # query that merely bridged the two identifiers with different field values.
+        if self.items[target].order <= self.items[other].order:
+            keep, drop = target, other
+        else:
+            keep, drop = other, target
+        keep_item, drop_item = self.items[keep], self.items.pop(drop)
+        keep_item.keys |= drop_item.keys
+        keep_item.sources |= drop_item.sources
         for reference in drop_item.queries:
-            if reference not in target_item.queries:
-                target_item.queries.append(reference)
-        target_item.score = max(target_item.score, drop_item.score)
+            if reference not in keep_item.queries:
+                keep_item.queries.append(reference)
+        keep_item.score = max(keep_item.score, drop_item.score)
         for key in drop_item.keys:
             self.owner[key] = keep
         self.parent[drop] = keep
@@ -293,12 +303,15 @@ class Accumulator:
                     keys=set(keys),
                     sources=set(merged.sources),
                     score=merged.score,
+                    order=self._next_order,
                 )
+                self._next_order += 1
                 new_count += 1
             else:
                 for other in existing[1:]:
                     self._merge(canonical, other)
-                canonical = self._find(canonical)
+                    # A merge keeps the earlier item, which may be `other`.
+                    canonical = self._find(canonical)
                 item = self.items[canonical]
                 item.keys |= keys
                 item.sources |= set(merged.sources)

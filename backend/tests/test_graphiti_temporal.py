@@ -76,6 +76,37 @@ def seed_objects(owner, project_id: str) -> dict[str, uuid.UUID]:
         }
 
 
+def test_note_episode_prefers_the_anchored_quote_over_the_whole_block(owner, settings):
+    project_id = owner.new_project()["id"]
+    parse_paper(owner, project_id)
+    with session_factory()() as db:
+        project = db.get(Project, uuid.UUID(project_id))
+        paper = db.scalar(select(Paper).where(Paper.project_id == project.id))
+        note = Note(
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            paper_id=paper.id,
+            version_id=paper.current_version_id,
+            author_id=uuid.UUID(owner.user["id"]),
+            body="The mentor suggested a narrower validation scope.",
+            body_format="plain",
+            anchor={
+                "quote": "the anchored sentence",
+                "text": "the entire source block text",
+            },
+        )
+        db.add(note)
+        db.commit()
+        note_id = note.id
+
+    with session_factory()() as db:
+        spec = graphiti_backend.episode_for_object(
+            db, uuid.UUID(project_id), "note", note_id
+        )
+    assert "Anchored quote: the anchored sentence" in spec.body
+    assert "the entire source block text" not in spec.body
+
+
 def test_graphiti_is_explicitly_unavailable_when_not_configured(owner, settings):
     project = owner.new_project()["id"]
     outsider = sign_up()

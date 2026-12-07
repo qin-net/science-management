@@ -138,9 +138,12 @@ def _detected(
         raise ApiError(404, "not_found", "paper not found")
 
     found: list[DetectedFormulaOut] = []
+    block_truncated = False
     for number, block in enumerate(blocks):
         source = Source(number=number, block=block, paper=paper)
-        for region in detect_formulas(block.text):
+        regions, overflow = detect_formulas(block.text)
+        block_truncated = block_truncated or overflow
+        for region in regions:
             found.append(
                 DetectedFormulaOut(
                     formula_id=formula_id(block.id, region.start, region.end),
@@ -150,7 +153,8 @@ def _detected(
                     evidence=evidence_slice(source, region.start, region.end),
                 )
             )
-    return found[:MAX_FORMULAS], len(found) > MAX_FORMULAS
+    truncated = block_truncated or len(found) > MAX_FORMULAS
+    return found[:MAX_FORMULAS], truncated
 
 
 def _question(body: FormulaExplanationRequest, formula: DetectedFormulaOut, number: int) -> str:

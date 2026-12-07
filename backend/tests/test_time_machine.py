@@ -110,6 +110,31 @@ def test_range_includes_both_boundaries_and_serializes_utc(owner: Account):
         assert "nan" not in item["created_at"].lower()
 
 
+def test_emitted_event_types_get_chinese_labels(owner: Account):
+    project = owner.new_project()["id"]
+    since = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+    until = since + timedelta(hours=1)
+    expected = {
+        "submission.create": "登记投稿",
+        "submission.update": "修改投稿",
+        "submission.delete": "删除投稿",
+        "meeting.cancelled": "取消组会",
+    }
+    for offset, event_type in enumerate(expected):
+        seed(
+            owner.workspace_id,
+            project,
+            owner.user["id"],
+            event_type,
+            object_type=event_type.split(".", 1)[0],
+            created_at=since + timedelta(minutes=offset),
+        )
+
+    data = tm(owner, since, until).json()
+    labels = {item["event_type"]: item["label"] for item in data["items"]}
+    assert labels == expected
+
+
 def test_empty_range_returns_no_items(owner: Account):
     project = owner.new_project()["id"]
     seed(

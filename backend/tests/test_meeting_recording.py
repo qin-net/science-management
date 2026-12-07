@@ -224,6 +224,20 @@ def test_chunk_idempotency_order_and_validation(owner: Account, settings):
     assert conflict.status_code == 409
     assert conflict.json()["error"]["code"] == "idempotency_conflict"
 
+    # Same sequence and bytes but a different content type is a different chunk identity.
+    different_type = chunk(
+        owner,
+        project_id,
+        meeting["id"],
+        sid,
+        1,
+        "key-abcdef-1",
+        b"aaaa",
+        content_type="audio/ogg",
+    )
+    assert different_type.status_code == 409
+    assert different_type.json()["error"]["code"] == "idempotency_conflict"
+
     jumped = chunk(owner, project_id, meeting["id"], sid, 3, "key-abcdef-3")
     assert jumped.status_code == 409
     assert jumped.json()["error"]["code"] == "chunk_out_of_order"

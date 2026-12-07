@@ -527,6 +527,37 @@ def test_experiment_explicit_record_refs_draw_only_resolvable_edges(owner):
     assert invalid["coverage"]["dropped_by_reason"]["invalid_reference"] >= 1
 
 
+def test_method_nodes_dedupe_full_width_and_spacing_variants(owner):
+    project_id = owner.new_project()["id"]
+    first = owner.upload(project_id, text_pdf("first method")).json()
+    second = owner.upload(project_id, text_pdf("second method")).json()
+    for paper, method in (
+        (first, "Transformer  Model"),
+        (second, "Ｔｒａｎｓｆｏｒｍｅｒ Model"),
+    ):
+        saved = owner.client.put(
+            f"/api/v1/projects/{project_id}/literature-matrix/{paper['id']}/method",
+            json={"text": method, "expected_version": 0},
+        )
+        assert saved.status_code == 200, saved.text
+    body = graph(owner, project_id).json()
+    methods = [node for node in body["nodes"] if node["type"] == "method"]
+    assert len(methods) == 1
+    # The first line is normalized only for the id, never for display.
+    assert methods[0]["title"] in {"Transformer Model", "Ｔｒａｎｓｆｏｒｍｅｒ Model"}
+
+
+def test_dropped_pairs_are_counted_once_independent_of_reason():
+    builder = brain_graph._Builder(uuid.uuid4())
+    builder.drop("missing_target", "paper:a", "paper:b")
+    builder.drop("unsupported_entity_type", "paper:a", "paper:b")
+    assert builder.dropped_pairs() == {("paper:a", "paper:b")}
+    assert builder.candidate_pairs() == {("paper:a", "paper:b")}
+    # Both reasons remain visible for the coverage breakdown.
+    assert builder.dropped["missing_target"] == 1
+    assert builder.dropped["unsupported_entity_type"] == 1
+
+
 # --- BRAIN-04: bounded graph search ----------------------------------------------------------
 
 

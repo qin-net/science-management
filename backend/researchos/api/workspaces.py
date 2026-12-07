@@ -351,8 +351,10 @@ def change_role(
     explicit_expiry = "expires_at" in payload.model_fields_set
     if explicit_expiry:
         expires_at = payload.expires_at
-    elif payload.research_role is not None and member.research_role == "external":
-        expires_at = None if research_role != "external" else member.expires_at
+    elif member.research_role == "external" and research_role != "external":
+        # Leaving the external role clears the implicit expiry, whether the caller named the
+        # new role with `research_role` or the legacy `role` field.
+        expires_at = None
     else:
         expires_at = member.expires_at
 

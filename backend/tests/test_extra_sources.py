@@ -3,6 +3,7 @@
 from pydantic import SecretStr
 
 from researchos.config import get_settings
+from researchos.literature import gateway
 from tests.test_literature_search import ok, search
 
 
@@ -98,6 +99,16 @@ def test_conference_view_filters_openalex_proceedings(owner, upstream):
     assert data["results"][0]["sources"] == ["conference"]
     assert data["results"][0]["provenance"]["title"] == "conference"
     assert upstream.count("conference") == 0
+
+
+def test_conference_view_does_not_share_the_arxiv_lock(owner, upstream):
+    # The conference view is OpenAlex metadata, so it must not queue behind arXiv. OpenAlex
+    # sources use the atomic pacing reservation instead of an advisory lock.
+    assert gateway.LOCK_KEYS.get("conference") != gateway.LOCK_KEYS["arxiv"]
+    assert "conference" in gateway.OPENALEX_VIEWS
+    project = owner.new_project()["id"]
+    ok(search(owner, project, query="conference", sources=["conference"]))
+    assert upstream.count("conference") == 0 and upstream.count("openalex") == 1
 
 
 def test_year_filters_are_rejected_for_no_year_sources_before_any_request(owner, upstream):

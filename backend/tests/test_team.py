@@ -8,6 +8,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import event as sql_event
+from sqlalchemy import update
 
 from researchos.db import get_engine, session_factory
 from researchos.models import (
@@ -26,6 +27,7 @@ from researchos.models import (
     ResearchEvent,
     ResearchQuestion,
     SubmissionDeadline,
+    User,
     UserMemory,
     WeeklyReportVersion,
 )
@@ -404,6 +406,17 @@ def test_t4_2_hub_aggregates_existing_objects_with_links(owner: Account):
     assert data["privacy_note"]
 
 
+def test_t4_8_feedback_truncates_to_exactly_280_characters(owner: Account):
+    project = owner.new_project("Long feedback")["id"]
+    add_weekly_report(owner, project, problems="问题" * 200)
+
+    data = hub(owner).json()
+    item = next(entry for entry in data["feedback"]["items"] if entry["kind"] == "problem")
+    assert item["text_truncated"] is True
+    assert len(item["text"]) == 280
+    assert item["text"].endswith("…")
+
+
 def test_t4_3_project_status_filter_applies_to_every_section(owner: Account):
     active = owner.new_project("Active")["id"]
     archived = owner.new_project("Old")["id"]
@@ -534,6 +547,56 @@ def test_t5_1_only_readable_shared_activity_is_reported(owner: Account, outsider
         report(outsider, owner.workspace_id, start=DAY.isoformat(), timezone="UTC").status_code
         == 404
     )
+
+
+def test_t5_9_labels_are_chinese_and_unlisted_types_get_a_generic_label(owner: Account):
+    project = owner.new_project("Labels")["id"]
+    expected = {
+        "meeting.cancelled": "取消组会",
+        "meeting.imported": "导入组会",
+        "meeting.consent_granted": "记录组会同意",
+        "meeting.consent_revoked": "撤销组会同意",
+        "meeting.recording_started": "开始录音",
+        "meeting.recording_stopped": "停止录音",
+        "meeting.speaker_named": "命名发言人",
+        "meeting.speaker_unnamed": "恢复匿名发言人",
+        "meeting.minutes_drafted": "保存会议纪要草稿",
+        "meeting.minutes_finalized": "定稿会议纪要",
+        "glossary.imported": "导入术语",
+        "experiment_run.rerun": "重新运行实验",
+        "project.update_proposed": "提交项目更新提议",
+        "project.update_applied": "应用项目更新",
+        "project.update_confirmed": "确认项目更新",
+        "project.update_rejected": "拒绝项目更新",
+        "project.update_policy_changed": "修改项目更新策略",
+    }
+    object_types = {"glossary.imported": "glossary_term", "experiment_run.rerun": "experiment_run"}
+    ids: dict[str, str] = {}
+    for event_type in expected:
+        ids[event_type] = add_event(
+            owner,
+            project,
+            event_type=event_type,
+            object_type=object_types.get(event_type, event_type.split(".", 1)[0]),
+        )
+    # A known prefix with an unlisted verb and a completely unknown prefix both stay Chinese.
+    known_prefix = add_event(
+        owner, project, event_type="task.reopened", object_type="task"
+    )
+    unknown_prefix = add_event(
+        owner, project, event_type="mystery.thing", object_type="task"
+    )
+
+    data = report(
+        owner, start=DAY.isoformat(), end=DAY.isoformat(), timezone="UTC"
+    ).json()
+    labels = {item["event_id"]: item["label"] for item in data["items"]}
+    for event_type, label in expected.items():
+        assert labels[ids[event_type]] == label
+    assert labels[known_prefix] == "任务更新"
+    assert labels[unknown_prefix] == "活动更新"
+    # No raw event type leaks through, and every label starts with a Chinese character.
+    assert all("." not in label and not label[0].isascii() for label in labels.values())
 
 
 def test_t5_2_window_boundaries_follow_the_display_timezone(owner: Account):
@@ -931,6 +994,52 @@ def test_t6_7_other_workspaces_do_not_create_overlap(owner: Account, outsider: A
         for evidence in side
     }
     assert foreign_project not in evidence_projects
+
+
+def test_t6_9_score_uses_full_topic_intersection_not_the_display_cap(owner: Account):
+    project = owner.new_project()["id"]
+    high = add_member(owner, "member")
+    low = add_member(owner, "member")
+    ten = [
+        "alphatopic",
+        "betatopic",
+        "gammatopic",
+        "deltatopic",
+        "epsilontopic",
+        "zetatopic",
+        "etatopic",
+        "thetatopic",
+        "iotatopic",
+        "kappatopic",
+    ]
+    # The shared title gives each candidate exactly one paper intersection.
+    add_paper(owner, project, "sharedpaper", owner.user["id"])
+    add_paper(owner, project, " ".join(ten) + " ownerx", owner.user["id"])
+    add_paper(high, project, "sharedpaper", high.user["id"])
+    add_paper(high, project, " ".join(ten) + " highx", high.user["id"])
+    add_paper(low, project, "sharedpaper", low.user["id"])
+    add_paper(low, project, " ".join(ten[:7]) + " lowx", low.user["id"])
+
+    # The low-overlap member sorts first by name, so a score tie would put it first.
+    with session_factory()() as db:
+        db.execute(
+            update(User).where(User.id == uuid.UUID(high.user["id"])).values(display_name="Zeta")
+        )
+        db.execute(
+            update(User).where(User.id == uuid.UUID(low.user["id"])).values(display_name="Alpha")
+        )
+        db.commit()
+
+    data = recommendations(owner).json()
+    candidates = {item["member_id"]: item for item in data["items"]}
+    high_item, low_item = candidates[high.user["id"]], candidates[low.user["id"]]
+    # 10 shared topics + the shared paper title (also one topic): 3 * 11 + 3 * 1 + 1 project.
+    assert high_item["score"] == 37
+    assert len(high_item["overlap"]["topics"]) == 8  # display stays capped
+    # 7 shared topics + the shared paper title: 3 * 8 + 3 * 1 + 1 project.
+    assert low_item["score"] == 28
+    order = [item["member_id"] for item in data["items"]]
+    assert order.index(high.user["id"]) < order.index(low.user["id"])
 
 
 def test_t6_8_term_scan_budget_is_deterministic_and_visible():

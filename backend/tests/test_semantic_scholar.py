@@ -95,7 +95,10 @@ def test_scholar_api_key_is_header_only_and_upstream_error_is_redacted(
     upstream.set(SOURCE, Reply(400, json.dumps({"error": key})))
     project = owner.new_project()["id"]
     response = search(owner, project, query="rejected", sources=[SOURCE, "crossref"])
-    assert ok(response)["sources"][SOURCE]["status"] == "bad_request"
+    view = ok(response)["sources"][SOURCE]
+    assert view["status"] == "bad_request"
+    # The upstream explanation is kept (spec 002 F7) but any credential in it is redacted.
+    assert "拒绝了请求" in view["message"] and "[redacted]" in view["message"]
     (request,) = upstream.seen[SOURCE]
     assert request.headers["x-api-key"] == key
     assert key not in request.request_line

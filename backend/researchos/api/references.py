@@ -371,7 +371,14 @@ def read_references(
 
     headers = {"Cache-Control": "private, no-store", "X-References-Version": str(version.id)}
     if block_count == 0:
-        response.headers.update(headers)
+        grobid_status = "not_configured" if not grobid.configured(settings) else "empty"
+        response.headers.update(
+            {
+                **headers,
+                "X-References-Mode": "parsed_blocks",
+                "X-References-Grobid": grobid_status,
+            }
+        )
         return ReferencesOut(
             paper_id=paper.id,
             version_id=version.id,
@@ -381,7 +388,7 @@ def read_references(
             mode="parsed_blocks",
             grobid=GrobidOut(
                 configured=grobid.configured(settings),
-                status="not_configured" if not grobid.configured(settings) else "empty",
+                status=cast(GrobidState, grobid_status),
             ),
             references=[],
             citations=[],

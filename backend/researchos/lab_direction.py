@@ -91,7 +91,9 @@ class EvidenceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     paper_id: uuid.UUID
-    quote: str = Field(min_length=1, max_length=MAX_QUOTE_CHARS)
+    # The quote is truncated to MAX_QUOTE_CHARS when returned (spec 047 §3.5); accepting a
+    # longer model quote here avoids turning a truncatable answer into model_bad_output.
+    quote: str = Field(min_length=1)
 
 
 class GapIn(BaseModel):

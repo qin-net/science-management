@@ -1,6 +1,5 @@
 """A researcher's own directions and preferences, private to them (specs/017)."""
 
-import re
 import uuid
 from datetime import timedelta
 from typing import Literal
@@ -11,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from researchos import model
+from researchos import collaboration, model
 from researchos.config import Settings, get_settings
 from researchos.db import get_db
 from researchos.errors import ApiError, not_found
@@ -39,7 +38,6 @@ KIND_ORDER = {"direction": 0, "preference": 1}
 MEMORY_BLOCK_CHARS = 2000
 TRUNCATED_MARK = "（已截断）"
 ORIGIN_LABELS = {"stated": "我说的", "inferred": "AI 推断"}
-_WORD = re.compile(r"[0-9a-zA-Z一-鿿]+")
 
 
 def bounded_prompt_lines(lines: list[str], cap: int) -> tuple[list[str], bool]:
@@ -60,10 +58,13 @@ def bounded_prompt_lines(lines: list[str], cap: int) -> tuple[list[str], bool]:
 
 
 def _overlap(request: str, text: str) -> int:
-    """How many request words appear in a memory, a cheap relevance signal for ordering."""
-    needle = text.casefold()
-    words = {word for word in _WORD.findall(request.casefold()) if len(word) >= 2}
-    return sum(1 for word in words if word in needle)
+    """How many request terms appear in a memory, a cheap relevance signal for ordering.
+
+    Uses the same deterministic extractor as collaboration: Latin words plus overlapping CJK
+    bigrams. Treating an unpunctuated Chinese run as one token would never match a memory.
+    """
+    needle = collaboration.normalize(text)
+    return sum(1 for term in collaboration.terms(request) if term in needle)
 
 SYSTEM_PROMPT = (
     "You help a researcher keep a short memory of their research directions and preferences. "

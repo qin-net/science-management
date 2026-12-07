@@ -188,12 +188,14 @@ def _line_ranges(text: str) -> list[tuple[int, int]]:
     return [(match.start(), match.end()) for match in re.finditer(r"[^\n]+", text)]
 
 
-def _reference_region(blocks: list[Block]) -> tuple[list[Block], bool, int | None]:
-    """The blocks that make up the reference list, whether a heading was found, and its seq."""
+def _reference_region(
+    blocks: list[Block],
+) -> tuple[list[Block], bool, int | None, bool]:
+    """The reference blocks, whether a heading was found, its seq, and whether they are kinded."""
     kinded = [block for block in blocks if block.kind in REFERENCE_KINDS]
     if kinded:
         # The parser already labelled these as references; no heading heuristic is needed.
-        return kinded, True, None
+        return kinded, True, None, True
 
     heading: Block | None = None
     for block in blocks:
@@ -207,27 +209,44 @@ def _reference_region(blocks: list[Block]) -> tuple[list[Block], bool, int | Non
             if STOP_HEADING.match(block.text.strip()):
                 break
             region.append(block)
-        return region, True, heading.seq
+        return region, True, heading.seq, False
 
-    # No heading at all: accept a run of at least two numbered entries in the second half of
-    # the document. Anything less would turn ordinary numbered sentences into references.
-    numbered = [block for block in blocks if _entry_number(block.text)[0] is not None]
-    if len(numbered) >= 2:
-        first = numbered[0]
-        position = blocks.index(first)
-        number = _entry_number(first.text)[0]
-        if position >= len(blocks) / 2 and number is not None and number <= 3:
-            return blocks[position:], False, None
-    return [], False, None
+    # No heading at all: accept a run of at least two adjacent numbered entries in the second
+    # half of the document. Scanning from the halfway point ignores an earlier numbered heading
+    # or list, and taking the run itself (not the first numbered block) keeps that earlier list
+    # out of the reference region. Anything less would treat ordinary numbered sentences as refs.
+    halfway = len(blocks) / 2
+    for index in range(len(blocks) - 1):
+        if index < halfway:
+            continue
+        if _entry_number(blocks[index].text)[0] is None:
+            continue
+        if _entry_number(blocks[index + 1].text)[0] is not None:
+            return blocks[index:], False, None, False
+    return [], False, None, False
 
 
 def _slices_to_text(slices: list[Slice]) -> str:
     return "\n".join(item.text for item in slices)
 
 
-def _split_entries(region: list[Block], warnings: list[str]) -> list[ReferenceEntry]:
+def _entries_from_groups(groups: list[list[Slice]]) -> list[ReferenceEntry]:
+    entries: list[ReferenceEntry] = []
+    for group in groups[:MAX_REFERENCE_ENTRIES]:
+        raw = _slices_to_text(group).strip()
+        if not raw:
+            continue
+        entry = _parse_entry(raw, group)
+        entry.index = len(entries) + 1
+        entries.append(entry)
+    return entries
+
+
+def _split_entries(region: list[Block]) -> tuple[list[ReferenceEntry], bool]:
+    """Split the region into entries by line and report whether a real entry was dropped."""
     groups: list[list[Slice]] = []
     current: list[Slice] = []
+    overflow = False
     for block in region:
         if not block.text.strip():
             continue
@@ -241,29 +260,43 @@ def _split_entries(region: list[Block], warnings: list[str]) -> list[ReferenceEn
             if _looks_like_entry_start(line) and current:
                 groups.append(current)
                 current = []
+                if len(groups) >= MAX_REFERENCE_ENTRIES:
+                    # A further entry exists, so this is real truncation rather than a full list.
+                    overflow = True
+                    break
             if current and len(_slices_to_text(current)) + len(line) > MAX_ENTRY_CHARS:
                 groups.append(current)
                 current = []
+                if len(groups) >= MAX_REFERENCE_ENTRIES:
+                    overflow = True
+                    break
             current.append(Slice(block, start, end))
-            if len(groups) >= MAX_REFERENCE_ENTRIES:
-                _warn(warnings, "参考文献条目过多，已截断。")
-                break
-        if len(groups) >= MAX_REFERENCE_ENTRIES:
+        if overflow:
             break
-    if current:
+    if current and not overflow:
         groups.append(current)
+    return _entries_from_groups(groups), overflow
 
-    entries: list[ReferenceEntry] = []
-    for group in groups[:MAX_REFERENCE_ENTRIES]:
-        raw = _slices_to_text(group).strip()
-        if not raw:
+
+def _kinded_entries(region: list[Block]) -> tuple[list[ReferenceEntry], bool]:
+    """Docling's reference/bibliography blocks are one entry each; do not re-split their text."""
+    groups: list[list[Slice]] = []
+    overflow = False
+    for block in region:
+        if not block.text.strip():
             continue
-        entry = _parse_entry(raw, group)
-        entry.index = len(entries) + 1
-        entries.append(entry)
-    if len(groups) > MAX_REFERENCE_ENTRIES:
-        _warn(warnings, "参考文献条目超过上限，只保留前 300 条。")
-    return entries
+        if len(groups) >= MAX_REFERENCE_ENTRIES:
+            overflow = True
+            break
+        ranges = [
+            (start, end)
+            for start, end in _line_ranges(block.text)
+            if block.text[start:end].strip()
+        ]
+        if not ranges:
+            continue
+        groups.append([Slice(block, start, end) for start, end in ranges])
+    return _entries_from_groups(groups), overflow
 
 
 def _author_prefix(text: str) -> tuple[list[str], int]:
@@ -431,7 +464,9 @@ def _numeric_numbers(inner: str) -> list[int] | None:
         if not span:
             return None
         low, high = int(span.group(1)), int(span.group(2))
-        if not 1 <= low <= high <= MAX_CITATION_NUMBER or high - low > MAX_RANGE_SPAN:
+        # A range is inclusive: low..high holds high - low + 1 numbers, so at most 50 means
+        # high - low < 50 (i.e. reject a 51-number span).
+        if not 1 <= low <= high <= MAX_CITATION_NUMBER or high - low >= MAX_RANGE_SPAN:
             return None
         numbers.extend(range(low, high + 1))
     if not numbers or len(numbers) > MAX_MARKER_NUMBERS:
@@ -439,17 +474,21 @@ def _numeric_numbers(inner: str) -> list[int] | None:
     return list(dict.fromkeys(numbers))
 
 
-def _detect_citations(blocks: list[Block], reference_seqs: set[int]) -> list[Citation]:
+def _detect_citations(
+    blocks: list[Block], reference_seqs: set[int]
+) -> tuple[list[Citation], bool]:
     found: list[Citation] = []
-    for block in blocks:
+    overflow = False
+    for block in sorted(blocks, key=lambda item: item.seq):
         if block.seq in reference_seqs or block.kind in REFERENCE_KINDS:
             continue
+        block_found: list[Citation] = []
         taken: list[tuple[int, int]] = []
         for match in NUMERIC_MARKER.finditer(block.text):
             numbers = _numeric_numbers(match.group(1))
             if numbers is None:
                 continue
-            found.append(
+            block_found.append(
                 Citation(
                     raw_marker=match.group(0),
                     style="numeric",
@@ -468,7 +507,7 @@ def _detect_citations(blocks: list[Block], reference_seqs: set[int]) -> list[Cit
                     continue
                 surname_value = re.split(r"\s+(?:et\s+al|and|&)", match.group(1))[0]
                 year_value = int(match.group(2)[:4])
-                found.append(
+                block_found.append(
                     Citation(
                         raw_marker=match.group(0),
                         style="author_year",
@@ -481,10 +520,15 @@ def _detect_citations(blocks: list[Block], reference_seqs: set[int]) -> list[Cit
                     )
                 )
                 taken.append((match.start(), match.end()))
-        if len(found) >= MAX_CITATION_MARKERS:
+        block_found.sort(key=lambda item: item.start)
+        found.extend(block_found)
+        if len(found) > MAX_CITATION_MARKERS:
+            # At least one marker beyond the cap exists; keeping the block's own markers in
+            # position order means the first 1000 are the true first 1000.
+            overflow = True
             break
     found.sort(key=lambda item: (item.block.seq, item.start))
-    return found[:MAX_CITATION_MARKERS]
+    return found[:MAX_CITATION_MARKERS], overflow
 
 
 def _entry_surnames(entry: ReferenceEntry) -> set[str]:
@@ -524,18 +568,18 @@ def _match(
         year_key = _ascii(citation.author_surname)
         with_year = [entry for entry in references if entry.year == citation.year]
         exact = [entry for entry in with_year if year_key in _entry_surnames(entry)]
-        if len(exact) == 1:
-            citation.reference_indices = [exact[0].index]
-            citation.confidence = "high"
-        elif len(exact) > 1:
+        if len(with_year) == 1:
+            # The year is unique: a surname agreement is high, a disagreement is medium.
+            citation.reference_indices = [with_year[0].index]
+            citation.confidence = "high" if exact else "medium"
+        elif exact:
+            # Several same-year entries and the surname picks one of them: not unique, so the
+            # match is low confidence and the caller is warned.
             citation.reference_indices = [exact[0].index]
             citation.confidence = "low"
             citation.ambiguous = True
-            _warn(warnings, "有多个同年同姓的参考文献，作者-年份引用按条目顺序匹配第一条。")
-        elif len(with_year) == 1:
-            citation.reference_indices = [with_year[0].index]
-            citation.confidence = "medium"
-        elif len(with_year) > 1:
+            _warn(warnings, "有多个同年的参考文献，作者-年份引用按条目顺序匹配第一条。")
+        else:
             citation.ambiguous = True
             _warn(warnings, "有多个同年的参考文献，作者-年份引用无法唯一匹配。")
 
@@ -553,18 +597,29 @@ def analyse(
 
     # The parsed reference region is detected in both modes: even when GROBID supplies the
     # entries, its text must never be scanned as in-text citations.
-    reference_blocks, heading_found, _heading_seq = _reference_region(blocks)
+    reference_blocks, heading_found, _heading_seq, kinded = _reference_region(blocks)
     reference_seqs = {block.seq for block in reference_blocks}
+    reference_truncated = False
     if grobid_entries is None:
         if not heading_found and reference_blocks:
             _warn(warnings, "未找到参考文献标题，按文末编号条目推断参考文献区。")
-        references = _split_entries(reference_blocks, warnings)
+        if kinded:
+            references, reference_truncated = _kinded_entries(reference_blocks)
+        else:
+            references, reference_truncated = _split_entries(reference_blocks)
     else:
+        # A GROBID payload with a 301st entry carries that overflow to us; only a real extra
+        # entry counts as truncation, not a list that happens to be exactly 300 long.
+        reference_truncated = len(grobid_entries) > MAX_REFERENCE_ENTRIES
         references = grobid_entries[:MAX_REFERENCE_ENTRIES]
         for position, entry in enumerate(references, start=1):
             entry.index = position
+    if reference_truncated:
+        _warn(warnings, "参考文献条目过多，已截断并只保留前 300 条。")
 
-    citations = _detect_citations(blocks, reference_seqs)
+    citations, citations_truncated = _detect_citations(blocks, reference_seqs)
+    if citations_truncated:
+        _warn(warnings, "正文引文标记过多，已截断并只保留前 1000 个。")
     _match(references, citations, warnings)
 
     cited: set[int] = set()
@@ -579,7 +634,7 @@ def analyse(
     else:
         empty_reason = None
 
-    truncated = bool(references) and len(references) >= MAX_REFERENCE_ENTRIES
+    truncated = reference_truncated or citations_truncated
     return Analysis(
         references=references,
         citations=citations,

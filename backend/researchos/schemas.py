@@ -1615,6 +1615,10 @@ class SurveyRequest(Strict):
     @classmethod
     def _topic_ok(cls, value: str) -> str:
         value = _plain_text(value, limit=500, field="the topic")
+        # A survey topic is one line; unlike free-form text it allows no C0 (including
+        # newlines/tabs) and no DEL.
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError("the topic contains control characters")
         if not value:
             raise ValueError("the topic is empty")
         return value
@@ -3787,6 +3791,9 @@ class ManuscriptCommentPatch(Strict):
 class CollabEventIn(Strict):
     kind: Literal["update", "awareness"]
     data: str = Field(min_length=1, max_length=400000)
+    # Documented client identity fields are accepted but ignored; identity is session-derived.
+    actor_id: str | None = None
+    user_id: str | None = None
 
 
 class CollabEventOut(BaseModel):
@@ -3815,7 +3822,9 @@ class CollabStatusOut(BaseModel):
 
 
 class CollabSnapshotIn(Strict):
-    data: str = Field(min_length=1, max_length=1400000)
+    # No schema-level upper bound: oversized (but decodable) base64 must reach
+    # _decode_base64 so the API returns 413, not a 422 validation error.
+    data: str = Field(min_length=1)
 
 
 class CollabSnapshotOut(BaseModel):
@@ -4740,7 +4749,9 @@ class CodeTestCommandsOut(BaseModel):
 
 class CodeTestRunRequest(Strict):
     change_set_id: uuid.UUID
-    command: Literal["pytest", "npm_test", "cargo_test", "go_test"]
+    # A bounded label, not a Literal: unknown labels must reach the route so it can answer the
+    # documented 422 code_test_command_invalid instead of a generic validation error.
+    command: str = Field(min_length=1, max_length=32)
     timeout_seconds: StrictInt = Field(default=120, ge=1, le=600)
 
 

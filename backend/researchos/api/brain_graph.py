@@ -320,7 +320,10 @@ class _Builder:
         self.nodes: dict[str, _MutableNode] = {}
         self.edges: dict[tuple[str, str, Relation], _MutableEdge] = {}
         self.dropped: Counter[str] = Counter()
-        self._dropped_keys: set[tuple[str, str, str]] = set()
+        # One candidate pair can fail for more than one reason (for example an unsupported
+        # entity type whose row is also missing). It is still a single dropped candidate, so
+        # pair dedupe ignores the reason while keeping every reason for the coverage report.
+        self._dropped_pairs: dict[tuple[str, str], set[str]] = {}
         self.source_objects: dict[str, int] = {}
         self.source_caps: dict[str, int] = {}
         self.omitted_by_source: dict[str, int] = {}
@@ -367,10 +370,24 @@ class _Builder:
             current.provenance.append(prov)
 
     def drop(self, reason: str, source: str, target: str) -> None:
-        key = (reason, source, target)
-        if key not in self._dropped_keys:
-            self._dropped_keys.add(key)
+        key = (source, target)
+        reasons = self._dropped_pairs.get(key)
+        if reasons is None:
+            self._dropped_pairs[key] = {reason}
             self.dropped[reason] += 1
+        elif reason not in reasons:
+            reasons.add(reason)
+            self.dropped[reason] += 1
+
+    def dropped_pairs(self) -> set[tuple[str, str]]:
+        """Distinct source/target pairs that could not be drawn, independent of reason."""
+        return set(self._dropped_pairs)
+
+    def candidate_pairs(self) -> set[tuple[str, str]]:
+        """Distinct source/target pairs considered, accepted or dropped."""
+        return {(edge.source, edge.target) for edge in self.edges.values()} | set(
+            self._dropped_pairs
+        )
 
 
 def _parse_uuid(value: object) -> uuid.UUID | None:
@@ -859,7 +876,9 @@ def _build(db: Session, project_id: uuid.UUID) -> _Builder:
         line = next((part.strip() for part in text.splitlines() if part.strip()), "")
         if not line:
             continue
-        normalized = line.casefold()
+        # Normalize before hashing so full-width/case/spacing variants of the same method
+        # collapse to one node; the original first line stays the display title (BRAIN-01).
+        normalized = collaboration.normalize(line)
         method_id = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
         source = f"paper:{cell.paper_id}"
         if source not in builder.nodes:
@@ -1094,10 +1113,11 @@ def _response(
     nodes = [_public_node(builder, node) for node in selected_nodes]
     edges = [_public_edge(edge) for edge in selected_edges]
     accepted = len(builder.edges)
-    dropped = sum(builder.dropped.values())
+    dropped = len(builder.dropped_pairs())
     coverage = GraphCoverage(
         source_objects=builder.source_objects,
-        candidate_edges=accepted + dropped,
+        # Distinct source/target pairs, so a pair dropped for two reasons is counted once.
+        candidate_edges=len(builder.candidate_pairs()),
         accepted_edges=accepted,
         dropped_edges=dropped,
         dropped_by_reason=dict(sorted(builder.dropped.items())),
@@ -1153,10 +1173,11 @@ def _search_response(db: Session, project_id: uuid.UUID, query: str) -> GraphRes
     if len(selected_edges) > EDGE_CAP:
         selected_edges = selected_edges[:EDGE_CAP]
         truncated = True
-    dropped = sum(builder.dropped.values())
+    selected_pairs = {(edge.source, edge.target) for edge in selected_edges}
+    dropped = len(builder.dropped_pairs())
     coverage = GraphCoverage(
         source_objects=builder.source_objects,
-        candidate_edges=len(selected_edges) + dropped,
+        candidate_edges=len(selected_pairs | builder.dropped_pairs()),
         accepted_edges=len(selected_edges),
         dropped_edges=dropped,
         dropped_by_reason=dict(sorted(builder.dropped.items())),

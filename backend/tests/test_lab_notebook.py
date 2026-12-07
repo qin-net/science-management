@@ -589,3 +589,41 @@ def test_gpu_lease_expires_at_exact_boundary_and_promotes_queue(owner, monkeypat
     assert expired["status"] == "expired"
     assert promoted["status"] == "granted"
     assert promoted["granted_at"] is not None and promoted["expires_at"] is not None
+
+
+def test_disabled_gpu_resource_does_not_promote_queued(owner):
+    project = owner.new_project()
+    pid = project["id"]
+    resources = f"/api/v1/projects/{pid}/gpu-resources"
+    allocations = f"/api/v1/projects/{pid}/gpu-allocations"
+    resource = owner.client.post(
+        resources,
+        json={"name": "A100", "gpu_model": "A100 80GB", "memory_gb": 80, "total_count": 1},
+    ).json()
+    granted = owner.client.post(
+        allocations,
+        json={"resource_id": resource["id"], "gpu_count": 1, "duration_minutes": 60},
+    ).json()
+    waiting = owner.client.post(
+        allocations,
+        json={"resource_id": resource["id"], "gpu_count": 1, "duration_minutes": 15},
+    ).json()
+    assert granted["status"] == "granted" and waiting["status"] == "queued"
+
+    assert owner.client.patch(
+        f"{resources}/{resource['id']}", json={"status": "disabled"}
+    ).status_code == 200
+    # Cancelling the granted lease frees capacity, but a disabled resource must not promote.
+    assert owner.client.post(f"{allocations}/{granted['id']}/cancel").status_code == 200
+    listed = owner.client.get(allocations).json()
+    assert next(row for row in listed if row["id"] == waiting["id"])["status"] == "queued"
+    capacity = owner.client.get(resources).json()[0]
+    assert capacity["status"] == "disabled"
+    assert capacity["active_grants"] == 0 and capacity["queued_requests"] == 1
+
+    # Re-enabling the resource runs the same sweep and promotes the FIFO waiter.
+    assert owner.client.patch(
+        f"{resources}/{resource['id']}", json={"status": "active"}
+    ).status_code == 200
+    listed = owner.client.get(allocations).json()
+    assert next(row for row in listed if row["id"] == waiting["id"])["status"] == "granted"

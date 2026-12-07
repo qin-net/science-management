@@ -413,10 +413,10 @@ def test_proj08_duplicate_research_uses_normalized_title_jaccard(owner: Account)
     task(owner, project, "a late task", due_date=day(-1))
 
     data = analytics(owner, project)
-    # New PROJ-08 rules append after the established, separately sorted risk rules.
+    # All rules share one documented order: severity, then rule ID.
     assert [item["id"] for item in data["risks"]] == [
-        "overdue_tasks",
         "duplicate_research",
+        "overdue_tasks",
     ]
     hit = rule(data, "duplicate_research")
     assert hit is not None
@@ -477,6 +477,21 @@ def test_proj08_duplicate_research_tokenizes_cjk_titles(owner: Account):
     assert hit["affected_papers"] == 2
     assert "2 篇不同论文" in hit["message_zh"]
     assert all(" ↔ " in example["name"] for example in hit["examples"])
+
+
+def test_proj08_short_cjk_titles_are_not_dropped_by_the_minimum_token_rule(owner: Account):
+    project = owner.new_project("短标题重复")["id"]
+    # Three CJK characters yield only two bigrams, below the three-token gate that still
+    # applies to Latin titles. Two distinct papers carrying this short title are duplicates.
+    title = "蛋白质"
+    set_title(owner, project, upload_paper(owner, project, "short-a"), title)
+    set_title(owner, project, upload_paper(owner, project, "short-b"), title)
+
+    hit = rule(analytics(owner, project), "duplicate_research")
+    assert hit is not None
+    assert hit["count"] == 1
+    assert hit["affected_papers"] == 2
+    assert "2 篇不同论文" in hit["message_zh"]
 
 
 def test_proj08_resource_insufficiency_warns_at_ninety_percent_and_critical_at_quota(

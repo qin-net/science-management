@@ -19,6 +19,7 @@ from sqlalchemy import Connection, text
 from researchos.config import Settings
 from researchos.db import get_engine
 from researchos.literature import sources as http
+from researchos.literature.parsers import ArxivErrorEntry
 from researchos.literature.types import BadResponse, Record, SourceOutcome
 
 log = logging.getLogger("researchos.literature")
@@ -33,10 +34,10 @@ LOCK_KEYS = {
     # The ACM view is Crossref metadata, so it shares Crossref's advisory lock.
     "acm": 740_002,
     # EXTRA-03 sources have their own pacing state. The conference view is OpenAlex
-    # metadata, so it shares OpenAlex's lock rather than calling it in parallel.
+    # metadata, so it uses the OpenAlex reservation below rather than an advisory lock;
+    # it must never serialize behind arXiv's lock.
     "github": 740_007,
     "zenodo": 740_008,
-    "conference": 740_001,
 }
 NAMES = {
     "arxiv": "arXiv",
@@ -290,7 +291,7 @@ def _blocked(state, source: str, name: str) -> SourceOutcome | None:
 def _pace(conn, state, source, name, interval, deadline) -> SourceOutcome | None:
     """Wait for the next permitted send time, or refuse when that is too far away."""
     wait = 0.0
-    if source == "openalex":
+    if source in OPENALEX_VIEWS:
         # Reserve a slot atomically so that concurrent processes queue up instead of bursting.
         row = conn.execute(
             text(
@@ -339,6 +340,9 @@ def _execute(
             result, failure = None, "unavailable"
         except BadResponse as exc:
             _finish(conn, source, interval, {})
+            if op == "lookup" and isinstance(exc, ArxivErrorEntry):
+                # A 200 error entry says the requested arXiv ID does not exist (spec 002 2.5).
+                return SourceOutcome(source, "not_found", message=f"{name} 没有这条记录")
             return SourceOutcome(source, "bad_response", message=f"{name} 的响应不可用：{exc}")
         if result is not None and result.status < 500:
             break
@@ -376,7 +380,13 @@ def _execute(
         return SourceOutcome(source, "not_found", message=f"{name} 没有这条记录")
     if status == 400:
         _finish(conn, source, interval, extra_state)
-        reason = None if source == "semantic_scholar" else http.error_reason(result.body)
+        reason = http.error_reason(result.body)
+        if reason and source == "semantic_scholar":
+            # Keep the upstream explanation (spec 002 F7) but never echo the credential if the
+            # provider repeated it in its error body.
+            secret = settings.semantic_scholar_api_key.get_secret_value()
+            if secret:
+                reason = reason.replace(secret, "[redacted]")
         return SourceOutcome(
             source, "bad_request", message=f"{name} 拒绝了请求" + (f"：{reason}" if reason else "")
         )

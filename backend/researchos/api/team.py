@@ -152,6 +152,16 @@ EVENT_LABELS = {
     "meeting.created": "新建组会",
     "meeting.updated": "修改组会",
     "meeting.deleted": "删除组会",
+    "meeting.cancelled": "取消组会",
+    "meeting.imported": "导入组会",
+    "meeting.consent_granted": "记录组会同意",
+    "meeting.consent_revoked": "撤销组会同意",
+    "meeting.recording_started": "开始录音",
+    "meeting.recording_stopped": "停止录音",
+    "meeting.speaker_named": "命名发言人",
+    "meeting.speaker_unnamed": "恢复匿名发言人",
+    "meeting.minutes_drafted": "保存会议纪要草稿",
+    "meeting.minutes_finalized": "定稿会议纪要",
     "milestone.created": "新建里程碑",
     "milestone.updated": "修改里程碑",
     "milestone.accept": "验收里程碑",
@@ -161,6 +171,7 @@ EVENT_LABELS = {
     "glossary.created": "添加术语",
     "glossary.updated": "修改术语",
     "glossary.deleted": "删除术语",
+    "glossary.imported": "导入术语",
     "submission.create": "登记投稿",
     "submission.update": "修改投稿",
     "submission.delete": "删除投稿",
@@ -172,10 +183,47 @@ EVENT_LABELS = {
     "decision.delete": "删除决策",
     "experiment.created": "登记实验",
     "experiment.updated": "更新实验",
+    "experiment_run.rerun": "重新运行实验",
     "experiment_input.created": "登记实验输入",
     "experiment_input.deleted": "删除实验输入",
     "experiment_artifact.created": "上传结果附件",
     "experiment_artifact.deleted": "删除结果附件",
+    "project.update_proposed": "提交项目更新提议",
+    "project.update_applied": "应用项目更新",
+    "project.update_confirmed": "确认项目更新",
+    "project.update_rejected": "拒绝项目更新",
+    "project.update_policy_changed": "修改项目更新策略",
+    "project.policy_changed": "修改项目更新策略",
+}
+
+# Chinese names by event-type prefix, so a known object with an unlisted verb still gets a
+# readable label instead of leaking the raw English event type into the team report.
+OBJECT_LABELS = {
+    "project": "项目",
+    "paper": "文献",
+    "paper_version": "文献版本",
+    "note": "笔记",
+    "task": "任务",
+    "meeting": "组会",
+    "submission": "投稿",
+    "milestone": "里程碑",
+    "glossary": "术语",
+    "glossary_term": "术语",
+    "memory": "项目记忆",
+    "decision": "决策",
+    "experiment": "实验",
+    "experiment_run": "实验运行",
+    "experiment_input": "实验输入",
+    "experiment_artifact": "结果附件",
+    "member": "成员",
+    "workspace": "工作区",
+    "workspace_member": "成员",
+    "shared_literature": "共享文献",
+    "outcome": "成果",
+    "manuscript": "稿件",
+    "experiment_protocol": "实验协议",
+    "reading": "阅读",
+    "user_memory": "个人记忆",
 }
 
 TeamStatus = Literal["active", "archived"]
@@ -183,14 +231,19 @@ ReportZone = Literal["UTC", "Asia/Shanghai"]
 
 
 def _event_label(event_type: str) -> str:
-    return EVENT_LABELS.get(event_type, event_type)
+    label = EVENT_LABELS.get(event_type)
+    if label is not None:
+        return label
+    prefix = event_type.split(".", 1)[0]
+    name = OBJECT_LABELS.get(prefix)
+    return f"{name}更新" if name is not None else "活动更新"
 
 
 def _short(value: str, limit: int) -> tuple[str, bool]:
     text = " ".join(value.split())
     if len(text) <= limit:
         return text, False
-    return text[:limit] + "…", True
+    return text[: limit - 1] + "…", True
 
 
 def _utc(value: datetime) -> datetime:
@@ -1943,22 +1996,29 @@ def collaboration_recommendations(
         topics = _shared_topics(user.id, member_id, signals)
         papers = _shared_papers(user.id, member_id, signals)
         methods = _shared_methods(user.id, member_id, signals)
-        total_shared = (
-            len(signals.involved.get(user.id, set()) & signals.involved.get(member_id, set()))
-            + len(set(signals.topics.get(user.id, {})) & set(signals.topics.get(member_id, {})))
-            + len(
-                set(signals.paper_titles.get(user.id, {}))
-                & set(signals.paper_titles.get(member_id, {}))
-            )
-            + len(set(signals.methods.get(user.id, {})) & set(signals.methods.get(member_id, {})))
+        # Score the full key-set intersection, not the display lists: those are truncated to
+        # 8 topics/papers and 6 methods for the response, which would flatten the ranking.
+        shared_projects = len(
+            signals.involved.get(user.id, set()) & signals.involved.get(member_id, set())
         )
+        shared_topics = len(
+            set(signals.topics.get(user.id, {})) & set(signals.topics.get(member_id, {}))
+        )
+        shared_papers = len(
+            set(signals.paper_titles.get(user.id, {}))
+            & set(signals.paper_titles.get(member_id, {}))
+        )
+        shared_methods = len(
+            set(signals.methods.get(user.id, {})) & set(signals.methods.get(member_id, {}))
+        )
+        total_shared = shared_projects + shared_topics + shared_papers + shared_methods
         if total_shared == 0:
             continue
         dimensions = sorted({item.dimension for item in methods})
         reason = _reason(projects, topics, papers, methods)
         if not reason:
             continue
-        score = 3 * len(topics) + 3 * len(papers) + 2 * len(methods) + len(projects)
+        score = 3 * shared_topics + 3 * shared_papers + 2 * shared_methods + shared_projects
         candidates.append(
             CollaborationCandidate(
                 viewer_id=user.id,

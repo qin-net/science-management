@@ -20,10 +20,12 @@ from tests.pdf_samples import text_pdf
 from tests.test_ask import (
     ask,
     calls_in_db,
+    memory_block_lines,
     parsed_paper,
     reply_with,
     seed_calls,
     sent_blocks,
+    sent_prompt,
 )
 from tests.test_search_plans import archive, plan
 
@@ -408,6 +410,19 @@ def test_u9_search_plans_carry_the_memories(owner: Account, model_api):
 
 
 # --- BRAIN-06: memories reach Q&A and summaries without becoming evidence ----------------------
+
+
+def test_brain06_chinese_request_ranks_the_overlapping_memory_first(owner, model_api):
+    project = owner.new_project()["id"]
+    parsed_paper(owner, project, "alpha")
+    relevant = ok(add(owner, "轻量级视觉模型"), 201)
+    for index in range(3):
+        ok(add(owner, f"无关主题{index}"), 201)
+    reply_with(model_api, [{"text": "ok", "block_numbers": [1]}])
+
+    assert ask(owner, project, "我们使用哪些轻量级视觉模型？").status_code == 200
+    lines = memory_block_lines(sent_prompt(model_api), "user_memories")
+    assert lines[0].startswith(f"[memory:{relevant['id']}]")
 
 
 def test_brain06_inferred_user_memory_is_labelled_for_the_model(owner: Account, model_api):

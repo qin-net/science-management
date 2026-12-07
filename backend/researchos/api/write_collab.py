@@ -369,7 +369,8 @@ def create_reply(
         .select_from(ManuscriptComment)
         .where(ManuscriptComment.thread_id == thread.id)
     )
-    if (count or 0) >= MAX_REPLIES:
+    # The count includes the thread's initial comment; the documented cap is 200 replies.
+    if (count or 0) > MAX_REPLIES:
         raise ApiError(409, "reply_limit", "this thread has too many replies")
     row = ManuscriptComment(
         thread_id=thread.id,
@@ -428,7 +429,9 @@ def edit_comment(
 ) -> ManuscriptCommentOut:
     require_writable_project(db, user, project_id)
     _manuscript(db, project_id, manuscript_id)
-    _thread(db, project_id, manuscript_id, thread_id)
+    thread = _thread(db, project_id, manuscript_id, thread_id)
+    if thread.status == "resolved":
+        raise ApiError(409, "comment_thread_resolved", "reopen the thread before editing")
     row = db.scalar(
         select(ManuscriptComment)
         .where(
@@ -539,7 +542,7 @@ def _read_events(
             ManuscriptCollabEvent.manuscript_id == manuscript_id
         )
     )
-    truncated = after > 0 and minimum is not None and after < minimum - 1
+    truncated = minimum is not None and after < minimum - 1
     rows = list(
         db.execute(
             select(ManuscriptCollabEvent, User.display_name)

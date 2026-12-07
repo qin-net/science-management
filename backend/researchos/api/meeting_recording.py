@@ -497,10 +497,16 @@ def _insert_chunk(
         )
     )
     if existing is not None:
-        if existing.sequence == sequence and existing.sha256 == digest:
+        if (
+            existing.sequence == sequence
+            and existing.sha256 == digest
+            and existing.content_type == content_type
+        ):
             return _chunk_out(session, existing, duplicate=True)
         raise ApiError(
-            409, "idempotency_conflict", "this idempotency key was used for different bytes"
+            409,
+            "idempotency_conflict",
+            "this idempotency key was used for different bytes or content type",
         )
 
     expected = session.last_seq + 1

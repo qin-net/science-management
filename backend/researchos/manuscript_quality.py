@@ -678,7 +678,10 @@ def _terminology_issues(
             continue
         seen_terms.add(canonical.casefold())
         usable += 1
-        pattern = re.compile(re.escape(canonical), re.IGNORECASE)
+        # Whitespace inside a canonical term is allowed to vary, so "machine  learning"
+        # is still recognised as a variant of the glossary term "machine learning".
+        tokens = canonical.split()
+        pattern = re.compile(r"\s+".join(re.escape(token) for token in tokens), re.IGNORECASE)
         variant: tuple[_Line, int, int, str] | None = None
         canonical_hit: tuple[_Line, int, int] | None = None
         for line in all_lines:

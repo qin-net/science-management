@@ -199,12 +199,15 @@ def experiment_progress(
         )
 
     outcome = ExperimentRun.record["outcome"].astext
+    # A pending rerun has not produced an observation yet: it is not progress evidence, so it
+    # never counts and never becomes a project's latest run or metrics snapshot.
+    not_pending = outcome.is_distinct_from("pending")
     # One grouped query for all active projects, never one query per project.
     counts: dict[tuple[uuid.UUID, str], int] = {
         (project_id, value): count
         for project_id, value, count in db.execute(
             select(ExperimentRun.project_id, outcome, func.count())
-            .where(ExperimentRun.project_id.in_(active_ids))
+            .where(ExperimentRun.project_id.in_(active_ids), not_pending)
             .group_by(ExperimentRun.project_id, outcome)
         ).all()
     }
@@ -215,7 +218,7 @@ def experiment_progress(
     # The newest run per project, and the newest run that actually stored metrics.
     latest_rows = db.scalars(
         select(ExperimentRun)
-        .where(ExperimentRun.project_id.in_(active_ids))
+        .where(ExperimentRun.project_id.in_(active_ids), not_pending)
         .ext(distinct_on(ExperimentRun.project_id))
         .order_by(
             ExperimentRun.project_id,
@@ -233,7 +236,7 @@ def experiment_progress(
     has_metrics = func.jsonb_array_length(metrics_value) > 0
     metric_rows = db.scalars(
         select(ExperimentRun)
-        .where(ExperimentRun.project_id.in_(active_ids), has_metrics)
+        .where(ExperimentRun.project_id.in_(active_ids), has_metrics, not_pending)
         .ext(distinct_on(ExperimentRun.project_id))
         .order_by(
             ExperimentRun.project_id,

@@ -202,7 +202,8 @@ def test_f4_detection_caps_regions_and_marks_truncation(owner: Account, model_ap
     one_block, one_version, _ = parsed(owner, project, crowded_formula_pdf())
     capped = detect(owner, project, one_block, one_version).json()
     assert capped["count"] == MAX_FORMULAS_PER_BLOCK
-    assert capped["truncated"] is False
+    # The single block itself overflowed its 5-region cap, so truncation must be reported.
+    assert capped["truncated"] is True
     assert [item["evidence"]["range"][0] for item in capped["formulas"]] == sorted(
         item["evidence"]["range"][0] for item in capped["formulas"]
     )

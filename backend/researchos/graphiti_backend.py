@@ -313,7 +313,13 @@ def episode_for_object(
         )
         if note is None:
             raise not_found("note")
-        quote = note.anchor.get("text") if isinstance(note.anchor, dict) else None
+        # The anchored excerpt is the quote; ``text`` is the whole source block and is only a
+        # fallback for legacy anchors stored before quotes were captured (spec 4).
+        quote = (
+            (note.anchor.get("quote") or note.anchor.get("text"))
+            if isinstance(note.anchor, dict)
+            else None
+        )
         body = "\n".join(
             part
             for part in (

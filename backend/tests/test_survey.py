@@ -546,6 +546,16 @@ def test_survey_bounds_an_oversized_reply_before_validation(owner: Account, mode
     assert all(call["error_class"] == "bad_output" for call in calls_in_db())
 
 
+def test_survey_topic_rejects_every_control_character(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    # _plain_text allows newlines and tabs for free-form fields; a survey topic does not.
+    for topic in ("line\nbreak", "tab\tseparated", "c0\x01char", "del\x7fchar"):
+        response = survey(owner, project, [], topic=topic)
+        assert response.status_code == 422, repr(topic)
+        assert response.json()["error"]["code"] == "validation_error"
+    assert model_api.calls == []
+
+
 def test_survey_reports_context_too_large_when_not_even_one_block_fits(
     owner: Account, model_api, settings
 ):

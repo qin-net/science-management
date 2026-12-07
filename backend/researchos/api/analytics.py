@@ -363,7 +363,10 @@ def _duplicate_research(db: Session, project_id: uuid.UUID) -> DuplicateFindings
         if not title:
             continue
         tokens = _title_tokens(title)
-        if len(tokens) >= DUPLICATE_MIN_TOKENS:
+        # CJK-only titles become character bigrams; a two- or three-character title yields
+        # fewer than the minimum token count but can still be an exact duplicate. Keep it.
+        cjk_only = bool(tokens) and all(_CJK_RUN.fullmatch(token) for token in tokens)
+        if len(tokens) >= DUPLICATE_MIN_TOKENS or cjk_only:
             tokenized.append((row.id, title, tokens))
 
     # A pair below the threshold cannot share no tokens, so only same-token candidates need a
@@ -673,15 +676,15 @@ def project_analytics(
                 examples=facts.cancelled_examples,
             )
         )
-    risks.sort(key=lambda risk: (SEVERITY_ORDER[risk.severity], risk.id))
-
-    # PROJ-08 risks are appended after the established rules, never woven into their order.
+    # PROJ-08 rules are added to the same list, then the whole list is sorted once so the
+    # documented order holds for every rule: severity first, then rule ID.
     duplicate = _duplicate_research(db, project.id)
     if duplicate.risk is not None:
         risks.append(duplicate.risk)
     resource = _resource_insufficiency(db, project.id)
     if resource is not None:
         risks.append(resource)
+    risks.sort(key=lambda risk: (SEVERITY_ORDER[risk.severity], risk.id))
 
     return ProjectAnalytics(
         project_id=project.id,

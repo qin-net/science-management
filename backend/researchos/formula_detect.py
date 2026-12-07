@@ -214,10 +214,14 @@ def _latex_regions(text: str) -> list[DetectedRegion]:
     return found
 
 
-def detect_formulas(text: str) -> list[DetectedRegion]:
-    """All formula-like spans of one block, sorted by position and capped per block."""
+def detect_formulas(text: str) -> tuple[list[DetectedRegion], bool]:
+    """Formula-like spans of one block, sorted by position.
+
+    The second value is true when the per-block cap actually dropped a region, so the API can
+    report ``truncated`` for a single crowded block and not only for the per-version cap.
+    """
     if not text or not text.strip():
-        return []
+        return [], False
     found = _latex_regions(text)
     for match in _RELATION_RE.finditer(text):
         region = _plain_region(text, match)
@@ -234,4 +238,4 @@ def detect_formulas(text: str) -> list[DetectedRegion]:
         if not overlapping:
             unique.append(region)
     unique.sort(key=lambda item: item.start)
-    return unique[:MAX_FORMULAS_PER_BLOCK]
+    return unique[:MAX_FORMULAS_PER_BLOCK], len(unique) > MAX_FORMULAS_PER_BLOCK

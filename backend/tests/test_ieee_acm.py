@@ -145,6 +145,11 @@ def test_ieee_timeout_retries_once_and_does_not_crash(owner, upstream, monkeypat
     [
         Reply(body="{not json", headers={"Content-Type": "application/json"}),
         Reply(body='{"total_records": 2}', headers={"Content-Type": "application/json"}),
+        Reply(body='{"total_records": 2, "articles": []}'),
+        Reply(
+            body='{"total_records": 1, "articles": '
+            '[{"article_number": "90000001"}, {"article_number": "90000002"}]}'
+        ),
         Reply(body='{"total_records": 1, "articles": [{"abstract": "no identifier"}]}'),
         Reply(200, "<xml>not the requested JSON</xml>"),
     ],
@@ -174,6 +179,19 @@ def test_ieee_parser_accepts_empty_and_rejects_unusable_documents():
         parse_ieee_search(b"{not json", 25)
     with pytest.raises(BadResponse, match="no usable"):
         parse_ieee_search(b'{"total_records": 1, "articles": [{"article_number": "x"}]}', 25)
+
+
+def test_ieee_parser_rejects_contradictory_total_record_counts():
+    # A positive count with no rows, and more rows than the claimed total, are both
+    # contradictions rather than plausible empty/partial results.
+    with pytest.raises(BadResponse, match="positive result count"):
+        parse_ieee_search(b'{"total_records": 2, "articles": []}', 25)
+    with pytest.raises(BadResponse, match="inconsistent"):
+        parse_ieee_search(
+            b'{"total_records": 1, "articles": '
+            b'[{"article_number": "90000001"}, {"article_number": "90000002"}]}',
+            25,
+        )
 
 
 # --- ACM Digital Library view ------------------------------------------------------

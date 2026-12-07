@@ -288,9 +288,14 @@ def test_s3_reading_unions_my_current_reads_and_notes(owner: Account):
 
 def test_s4_experiment_counts_recorded_runs_both_outcomes(owner: Account):
     project = owner.new_project()["id"]
-    for _ in range(3):
-        add_run(owner, project, "completed")
+    completed = [add_run(owner, project, "completed") for _ in range(3)]
     add_run(owner, project, "failed")
+    # A rerun starts as pending: no result has been observed yet, so S4 must not count it.
+    rerun = owner.client.post(
+        f"/api/v1/projects/{project}/experiment-runs/{completed[0]['id']}/rerun"
+    )
+    assert rerun.status_code == 201, rerun.text
+    assert rerun.json()["outcome"] == "pending"
     viewer = add_member(owner, "viewer")
 
     item = dims(dna(owner))["experiment"]
@@ -299,6 +304,7 @@ def test_s4_experiment_counts_recorded_runs_both_outcomes(owner: Account):
     assert evidence["completed_runs"]["count"] == 3
     assert evidence["failed_runs"]["count"] == 1
     assert len(evidence["experiment_runs"]["ids"]) == 4
+    assert rerun.json()["id"] not in evidence["experiment_runs"]["ids"]
 
     theirs = dims(dna(viewer))["experiment"]
     assert theirs["value"] is None and theirs["empty_reason"] == "no_experiment_runs"

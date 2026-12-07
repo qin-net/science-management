@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from researchos.config import Settings
 from researchos.reference_analysis import ReferenceEntry
@@ -180,7 +181,8 @@ def parse_tei(payload: bytes) -> list[GrobidReference]:
         raise GrobidError("GROBID response is too large")
     try:
         root = ET.fromstring(payload)
-    except ET.ParseError as exc:
+    except (ET.ParseError, DefusedXmlException) as exc:
+        # defusedxml refuses DTDs and entity expansion; that is an unusable response too.
         raise GrobidError("GROBID returned malformed XML") from exc
 
     references: list[GrobidReference] = []
@@ -249,6 +251,8 @@ def parse_tei(payload: bytes) -> list[GrobidReference]:
                 page_no=_page(element),
             )
         )
-        if len(references) >= MAX_GROBID_REFERENCES:
+        # Keep one entry beyond the cap so the caller can distinguish a full list of exactly 300
+        # from a response that really had more, and warn/flag truncation only in the latter case.
+        if len(references) > MAX_GROBID_REFERENCES:
             break
     return references

@@ -337,12 +337,14 @@ def _experiment(
     counts = {value: count for value, count in rows}
     completed = counts.get("completed", 0)
     failed = counts.get("failed", 0)
-    raw = sum(counts.values())
+    # Pending rows are created by reruns before any result exists; they are not completed or
+    # failed trials and must not inflate the activity value or its evidence ids (S4).
+    raw = completed + failed
     ids, truncated = _bounded_ids(
         db,
         select(ExperimentRun.id)
         .join(Project, Project.id == ExperimentRun.project_id)
-        .where(*filters),
+        .where(*filters, outcome.in_(("completed", "failed"))),
         ExperimentRun.id,
     )
     return _dimension(

@@ -242,10 +242,6 @@ def reorder_dimensions(
     db: Session = Depends(get_db),
 ) -> DimensionsPage:
     project = require_writable_project(db, user, project_id)
-    if len(set(payload.ordered_ids)) != len(payload.ordered_ids):
-        raise ApiError(
-            422, "invalid_dimension_order", "each dimension must appear exactly once"
-        )
     _locked_project(db, project.id)
     rows = list(
         db.scalars(

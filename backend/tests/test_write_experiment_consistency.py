@@ -14,6 +14,14 @@ from datetime import UTC, datetime
 from sqlalchemy import text
 
 from researchos.db import get_engine
+from researchos.manuscript_experiment import (
+    MAX_CLAIMS,
+    MAX_RUNS,
+    MAX_TABLES,
+    Metric,
+    Run,
+    assess,
+)
 from tests.conftest import Account, add_member
 from tests.fake_model import message_reply
 from tests.test_ask import calls_in_db
@@ -238,6 +246,56 @@ def test_w3_unknown_direction_is_unverifiable(owner: Account):
     assert findings(response.json(), category="numeric")[0]["status"] == "match"
 
 
+def test_w3_range_approx_and_between_rounding(owner: Account):
+    draft = (
+        "# 结果\n"
+        "准确率 80 到 90。\n"
+        "准确率约等于 80。\n"
+        "F1 介于 0.8 和 0.85 之间。\n"
+    )
+    fixture = project_with_manuscript(owner, draft=draft)
+    record_run(
+        owner,
+        fixture["project_id"],
+        title="Ours",
+        metrics=[metric("准确率", 80.0, "%"), metric("F1", 0.8549)],
+    )
+    response = get_report(owner, fixture["project_id"], fixture["manuscript_id"])
+    assert response.status_code == 200, response.text
+    numeric = findings(response.json(), category="numeric")
+    assert len(numeric) == 3
+    by_claim = {
+        (item["claim"]["operator"], item["claim"]["value"]): item for item in numeric
+    }
+
+    ranged = by_claim[("between", 80.0)]
+    assert ranged["claim"]["value_end"] == 90.0
+    assert ranged["claim"]["precision"] == 0
+    assert ranged["status"] == "match"
+
+    approximate = by_claim[("approx", 80.0)]
+    assert approximate["status"] == "match"
+
+    # 0.8549 rounds to 0.85 at the claim's two decimal places and is inside the range.
+    boundary = by_claim[("between", 0.8)]
+    assert boundary["claim"]["value_end"] == 0.85
+    assert boundary["claim"]["precision"] == 2
+    assert boundary["status"] == "match"
+
+
+def test_w4_ordering_with_ambiguous_method_is_unverifiable(owner: Account):
+    draft = "# 结果\n准确率优于上一版。\nOurs 准确率优于 Ours。\n"
+    fixture = project_with_manuscript(owner, draft=draft)
+    record_run(owner, fixture["project_id"], title="Ours", metrics=[metric("准确率", 87.5, "%")])
+    response = get_report(owner, fixture["project_id"], fixture["manuscript_id"])
+    assert response.status_code == 200, response.text
+    numeric = findings(response.json(), category="numeric")
+    assert len(numeric) == 2
+    assert all(item["status"] == "unverifiable" for item in numeric)
+    assert all("method_ambiguous" in item["reasons"] for item in numeric)
+    assert {item["claim"]["operator"] for item in numeric} == {"better"}
+
+
 # --- W4: ambiguity is never guessed -------------------------------------------------
 
 
@@ -434,6 +492,56 @@ def test_w9_model_evidence_is_verified_and_dropped(owner: Account, model_api):
     assert deterministic.status_code == 200
     assert deterministic.json()["ai_assisted"] is False
     assert len(model_api.calls) == 1
+
+
+def _run() -> Run:
+    return Run(
+        run_id="run-1",
+        title="Ours",
+        method="Ours",
+        dataset="eval-v1",
+        dataset_key="eval-v1",
+        seed=0,
+        outcome="completed",
+        metrics=(
+            Metric(
+                run_id="run-1",
+                run_title="Ours",
+                method="Ours",
+                dataset="eval-v1",
+                dataset_key="eval-v1",
+                metric_name="准确率",
+                metric_unit="%",
+                value=87.5,
+                outcome="completed",
+                seed=0,
+            ),
+        ),
+    )
+
+
+def test_w10_exact_limits_are_not_truncated():
+    claims_text = "# 结果\n" + "\n".join(["准确率 87.5%。"] * MAX_CLAIMS)
+    claims_result = assess(
+        version_id="v1", title="稿件", outline="", draft=claims_text, runs=(_run(),)
+    )
+    assert claims_result.claims_extracted == MAX_CLAIMS
+    assert claims_result.truncated is False
+
+    table = "| 方法 | 准确率 |\n| --- | --- |\n| Ours | 87.5 |"
+    tables_text = "\n".join([f"段落{index}\n{table}" for index in range(MAX_TABLES)])
+    tables_result = assess(
+        version_id="v1", title="稿件", outline="", draft=tables_text, runs=()
+    )
+    assert len(tables_result.tables) == MAX_TABLES
+    assert tables_result.truncated is False
+
+    # Run-count truncation is owned by the API loader; exactly the allowed number is not
+    # itself a reason to claim the report was truncated.
+    runs_result = assess(
+        version_id="v1", title="稿件", outline="", draft="正文。", runs=(_run(),) * MAX_RUNS
+    )
+    assert runs_result.truncated is False
 
 
 # --- W10: bounds and stable IDs ------------------------------------------------------

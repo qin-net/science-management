@@ -278,8 +278,9 @@ def _refs(
 def _rows(raw: RawTable) -> list[list[str]]:
     rows: list[list[str]] = []
     for raw_row in raw.rows:
-        cells = [cell.strip() for cell in raw_row][:MAX_TABLE_CELLS]
-        if any(cells):
+        # Keep the model's original cell strings; stripping is only for emptiness checks.
+        cells = list(raw_row)[:MAX_TABLE_CELLS]
+        if any(cell.strip() for cell in cells):
             rows.append(cells)
         if len(rows) >= MAX_TABLE_ROWS:
             break
@@ -296,7 +297,9 @@ def _tables(
         dropped_citations += citations
         dropped_quotes += quotes
         rows = _rows(raw)
-        if evidence is None or not rows:
+        # A table with no non-blank rows is still a table when its quote is valid; only a
+        # missing/unfindable quote drops it. Blank rows are removed by _rows, not the whole item.
+        if evidence is None:
             dropped_items += 1
             continue
         if len(tables) >= MAX_TABLES:

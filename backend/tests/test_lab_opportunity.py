@@ -160,6 +160,24 @@ def corpus_from(body: dict) -> list[dict]:
     return refs
 
 
+def test_overlong_quote_is_truncated_not_rejected(owner: Account, model_api):
+    project = owner.new_project()["id"]
+    first = parsed_paper(owner, project, "x" * 700)
+    second = parsed_paper(owner, project, "Short two", year=2020)
+    third = parsed_paper(owner, project, "Short three", year=2021)
+    queue_report(model_api, report_payload([first, second, third], "x" * 601))
+
+    response = owner.client.post(f"/api/v1/projects/{project}/lab/opportunity-report", json={})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "ok"
+    evidence = body["gaps"][0]["evidence"][0]
+    assert evidence["paper_id"] == first
+    # Spec 047 §3.5: the server truncates the quote before returning it.
+    assert evidence["quote"] == "x" * 600
+    assert calls_in_db()[0]["status"] == "succeeded"
+
+
 def test_invented_ids_quotes_and_years_are_dropped(owner: Account, model_api):
     project = owner.new_project()["id"]
     first = parsed_paper(owner, project, "Valid evidence one", year=2017)

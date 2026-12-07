@@ -724,6 +724,10 @@ def _sweep_resource(db: Session, resource: GpuResource, now: datetime) -> None:
     free = resource.total_count - sum(
         row.gpu_count for row in rows if row.status == "granted"
     )
+    if resource.status != "active":
+        # A disabled resource denies queued work. Expiry above still runs, but no queued
+        # request is promoted until the resource is active again.
+        return
     for row in rows:
         if row.status != "queued":
             continue

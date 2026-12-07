@@ -434,9 +434,13 @@ def build_diagnosis_prompt(
 
 
 def evidence_sources(body: DiagnosisRequest) -> list[str]:
-    """Every text a finding's quote may come from, exactly as the model was shown it."""
+    """Every text a finding's quote may come from, exactly as the model was shown it.
+
+    A structured Q&A pair yields two separate sources, so a quote that only spans the
+    question/answer boundary is not accepted as evidence for either one.
+    """
     if body.qa_pairs is not None:
-        return [f"{pair.question}\n{pair.answer}" for pair in body.qa_pairs]
+        return [text for pair in body.qa_pairs for text in (pair.question, pair.answer)]
     assert body.transcript is not None
     return [body.transcript]
 

@@ -193,6 +193,35 @@ def test_external_membership_requires_expiry_and_expires_exclusively(owner: Acco
     assert other.status_code == 404
 
 
+def test_external_leaving_role_with_legacy_field_clears_expiry(owner: Account):
+    workspace = f"{API}/workspaces/{owner.workspace_id}"
+    external = sign_up()
+    added = add_role(
+        owner,
+        external,
+        research_role="external",
+        expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+    )
+    assert added["expires_at"] is not None
+
+    # A legacy-only `{"role": "member"}` leaves the external role without naming an expiry.
+    changed = owner.client.patch(
+        f"{workspace}/members/{external.user['id']}", json={"role": "member"}
+    )
+    assert changed.status_code == 200, changed.text
+    body = changed.json()
+    assert body["research_role"] == "student" and body["role"] == "member"
+    assert body["expires_at"] is None
+    with session_factory()() as db:
+        stored = db.scalar(
+            select(WorkspaceMember.expires_at).where(
+                WorkspaceMember.workspace_id == uuid.UUID(owner.workspace_id),
+                WorkspaceMember.user_id == uuid.UUID(external.user["id"]),
+            )
+        )
+        assert stored is None
+
+
 def test_capability_downgrade_is_immediate(owner: Account):
     member = add_member(owner, "member")
     project = owner.new_project()

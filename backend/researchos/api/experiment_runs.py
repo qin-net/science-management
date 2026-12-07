@@ -29,7 +29,15 @@ from researchos.experiment_stats import (
     holm_bonferroni,
     sample_summary,
 )
-from researchos.models import ExperimentInputVersion, ExperimentRun, Project, User
+from researchos.models import (
+    ExperimentInputVersion,
+    ExperimentRun,
+    Project,
+    ResearchHypothesis,
+    ResearchPlan,
+    ResearchQuestion,
+    User,
+)
 from researchos.security import current_user, require_project, require_writable_project
 
 router = APIRouter(prefix="/projects/{project_id}/experiment-runs", tags=["experiment runs"])
@@ -59,6 +67,11 @@ class RunInput(BaseModel):
     environment: str = Field(default="", max_length=4000)
     dataset_input_id: uuid.UUID | None = None
     environment_input_id: uuid.UUID | None = None
+    # Explicit research references. They become 验证/依赖 edges in the project graph, so each
+    # must resolve to a row of this project; foreign ids are rejected rather than dropped.
+    hypothesis_id: uuid.UUID | None = None
+    question_id: uuid.UUID | None = None
+    plan_id: uuid.UUID | None = None
     seed: int = Field(strict=True, ge=-(2**31), le=2**31 - 1)
     parameters: str = Field(default="", max_length=4000)
     result: str = Field(default="", max_length=4000)
@@ -120,8 +133,43 @@ class RunPage(BaseModel):
     has_more: bool
 
 
+RUN_REFERENCE_FIELDS = ("hypothesis_id", "question_id", "plan_id")
+
+
 def _scope(project_id: uuid.UUID):
     return select(ExperimentRun).where(ExperimentRun.project_id == project_id)
+
+
+def _require_project_reference(
+    db: Session, project_id: uuid.UUID, field: str, ident: uuid.UUID
+) -> None:
+    """Reject an explicit run reference that does not belong to this project (BRAIN-02)."""
+    if field == "hypothesis_id":
+        stmt = (
+            select(ResearchHypothesis.id)
+            .join(ResearchQuestion, ResearchQuestion.id == ResearchHypothesis.question_id)
+            .where(
+                ResearchHypothesis.id == ident,
+                ResearchQuestion.project_id == project_id,
+            )
+        )
+    elif field == "question_id":
+        stmt = select(ResearchQuestion.id).where(
+            ResearchQuestion.id == ident, ResearchQuestion.project_id == project_id
+        )
+    else:
+        stmt = (
+            select(ResearchPlan.id)
+            .join(ResearchQuestion, ResearchQuestion.id == ResearchPlan.question_id)
+            .where(ResearchPlan.id == ident, ResearchQuestion.project_id == project_id)
+        )
+    if db.scalar(stmt) is None:
+        raise ApiError(
+            422,
+            "experiment_reference",
+            f"{field} does not belong to this project",
+            {"field": field},
+        )
 
 
 def _output(db: Session, row: ExperimentRun) -> RunOut:
@@ -189,7 +237,19 @@ def record_run(
     project = db.get_one(Project, project_id, with_for_update=True, populate_existing=True)
     if project.status != "active":
         raise ApiError(409, "project_archived", "archived projects are read-only")
+    for field in RUN_REFERENCE_FIELDS:
+        ident = getattr(payload, field)
+        if ident is not None:
+            _require_project_reference(db, project_id, field, ident)
     record = payload.model_dump(exclude={"dataset_input_id", "environment_input_id"})
+    # Store the resolvable ids as JSON strings; omit absent ones so the graph does not count a
+    # null as an invalid reference on every run.
+    for field in RUN_REFERENCE_FIELDS:
+        ident = getattr(payload, field)
+        if ident is None:
+            record.pop(field, None)
+        else:
+            record[field] = str(ident)
     inputs: tuple[tuple[str, uuid.UUID | None, Kind], ...] = (
         ("dataset_version", payload.dataset_input_id, "dataset"),
         ("environment", payload.environment_input_id, "environment"),
@@ -944,8 +1004,10 @@ def create_rerun(
             "rerun_of",
         }
     }
-    # A rerun reuses inputs and parameters, never the observed result. Counting the copied
-    # outcome/metrics would create a phantom completed trial before anything has run.
+    # A rerun reuses inputs, parameters and explicit research references
+    # (hypothesis_id/question_id/plan_id are copied by the comprehension above), never the
+    # observed result. Counting the copied outcome/metrics would create a phantom completed
+    # trial before anything has run.
     record.update(outcome="pending", result="", metrics=[], rerun_of=str(original.id))
     row = ExperimentRun(
         project_id=project.id,

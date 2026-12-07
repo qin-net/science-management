@@ -1292,10 +1292,13 @@ def _candidate_prompt(corpus: list[CandidatePaper], settings: Settings) -> str:
             cells = "".join(f"<cell>{model.xml_text(text)}</cell>" for text in paper.matrix)
             lines.append(f"<matrix>{cells}</matrix>")
         lines.append("<excerpt>")
+        # Bound each paper independently (spec 3.5): the global budget alone lets a paper with
+        # several blocks contribute MAX_EXCERPT_CHARS per block. All corpora share ``used``.
+        paper_used = 0
         for number, block in enumerate(paper.blocks, start=1):
-            if used >= budget:
+            if used >= budget or paper_used >= MAX_EXCERPT_CHARS:
                 break
-            room = min(MAX_EXCERPT_CHARS, budget - used)
+            room = min(MAX_EXCERPT_CHARS - paper_used, budget - used)
             text = block.text[:room]
             if not text:
                 continue
@@ -1303,6 +1306,7 @@ def _candidate_prompt(corpus: list[CandidatePaper], settings: Settings) -> str:
                 f'<block n="{number}" page="{block.page_no}">{model.xml_text(text)}</block>'
             )
             used += len(text)
+            paper_used += len(text)
         lines.append("</excerpt>")
         lines.append("</paper>")
         if used >= budget:
@@ -1402,8 +1406,9 @@ def _validate_candidates(
                     range=found,
                 )
             )
-        if not valid or len(claims) != 2:
-            dropped_candidates += 1
+        if not valid:
+            # Missing or forged quotes were already counted in ``dropped_quotes``. The spec
+            # reserves ``dropped_candidates`` for two claims drawn from the same paper.
             continue
         if claims[0].paper_id == claims[1].paper_id:
             dropped_candidates += 1

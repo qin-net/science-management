@@ -166,7 +166,13 @@ def start_run(
         db, project_id, payload.change_set_id
     )
     options = code_test.detect_commands([row.path for row in rows])
-    chosen = next(option for option in options if option.label == payload.command)
+    chosen = next((option for option in options if option.label == payload.command), None)
+    if chosen is None:
+        raise ApiError(
+            422,
+            "code_test_command_invalid",
+            "unknown test command label",
+        )
     if not chosen.available:
         raise ApiError(
             422,

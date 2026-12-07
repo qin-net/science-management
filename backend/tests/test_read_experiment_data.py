@@ -268,8 +268,9 @@ def test_r5_items_without_a_matching_quote_are_dropped_and_counted(owner, model_
     assert response.status_code == 200
     data = response.json()
     assert [item["name"] for item in data["datasets"]] == ["Real data"]
-    assert data["tables"] == []
-    assert data["dropped_items"] == 4  # three unusable datasets and one empty table
+    # A valid quote keeps the table even when every row is blank; blank rows are just removed.
+    assert len(data["tables"]) == 1 and data["tables"][0]["rows"] == []
+    assert data["dropped_items"] == 3  # the three unusable datasets only
     assert data["dropped_quotes"] == 2
     assert data["dropped_citations"] == 1
     assert data["warnings"] and "舍弃" in data["warnings"][0]
@@ -297,7 +298,11 @@ def test_r6_datasets_metrics_baselines_tables_and_cells_are_preserved(owner, mod
                 quote,
                 table_no="Table 1",
                 caption="Results on ImageNet-1K.",
-                rows=[["Method", "Top-1 (%)"], ["Ours", "82.3"], ["", ""]],
+                rows=[
+                    [" Method ", "Top-1 (%)"],
+                    ["Ours", " 82.3 "],
+                    ["", "   "],
+                ],
             )
         ],
     )
@@ -310,7 +315,8 @@ def test_r6_datasets_metrics_baselines_tables_and_cells_are_preserved(owner, mod
     assert preserved["table_no"] == "Table 1"
     assert preserved["caption"] == "Results on ImageNet-1K."
     assert preserved["page_no"] == blocks[0]["page_no"]
-    assert preserved["rows"] == [["Method", "Top-1 (%)"], ["Ours", "82.3"]]
+    # Cell strings are the model's originals; only wholly blank rows are removed.
+    assert preserved["rows"] == [[" Method ", "Top-1 (%)"], ["Ours", " 82.3 "]]
     assert preserved["quote"] == quote
 
 
