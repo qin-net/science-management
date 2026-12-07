@@ -877,3 +877,83 @@ depends_on = ["base.platform"]
 requirements = []
 priority = 1
 acceptance = "先用单 E2E 通道采集等待，排队明显后拆三端口、数据目录和控制服务。"
+
+[[node]]
+id = "mobile.flutter-client"
+title = "Flutter Android 客户端核心流程"
+status = "queued"
+kind = "impl"
+depends_on = ["base.platform", "base.home", "base.writing", "base.delivery", "base.experiments"]
+requirements = ["PROJ-01", "READ-01", "HOME-01", "WRITE-05"]
+priority = 1
+touches = [
+  "mobile/researchos_mobile/.gitignore",
+  "mobile/researchos_mobile/.metadata",
+  "mobile/researchos_mobile/pubspec.yaml",
+  "mobile/researchos_mobile/pubspec.lock",
+  "mobile/researchos_mobile/analysis_options.yaml",
+  "mobile/researchos_mobile/README.md",
+  "mobile/researchos_mobile/android/.gitignore",
+  "mobile/researchos_mobile/android/build.gradle.kts",
+  "mobile/researchos_mobile/android/settings.gradle.kts",
+  "mobile/researchos_mobile/android/gradle.properties",
+  "mobile/researchos_mobile/android/gradle/wrapper/gradle-wrapper.properties",
+  "mobile/researchos_mobile/android/app/build.gradle.kts",
+  "mobile/researchos_mobile/android/app/src/main/AndroidManifest.xml",
+  "mobile/researchos_mobile/android/app/src/debug/AndroidManifest.xml",
+  "mobile/researchos_mobile/android/app/src/profile/AndroidManifest.xml",
+  "mobile/researchos_mobile/android/app/src/main/kotlin/com/researchos/researchos_mobile/MainActivity.kt",
+  "mobile/researchos_mobile/android/app/src/main/res/drawable/launch_background.xml",
+  "mobile/researchos_mobile/android/app/src/main/res/drawable-v21/launch_background.xml",
+  "mobile/researchos_mobile/android/app/src/main/res/values/styles.xml",
+  "mobile/researchos_mobile/android/app/src/main/res/values-night/styles.xml",
+  "mobile/researchos_mobile/android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+  "mobile/researchos_mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+  "mobile/researchos_mobile/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+  "mobile/researchos_mobile/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+  "mobile/researchos_mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+  "mobile/researchos_mobile/lib/main.dart",
+  "mobile/researchos_mobile/lib/app.dart",
+  "mobile/researchos_mobile/lib/core/api.dart",
+  "mobile/researchos_mobile/lib/core/models.dart",
+  "mobile/researchos_mobile/lib/core/session_store.dart",
+  "mobile/researchos_mobile/lib/core/format.dart",
+  "mobile/researchos_mobile/lib/state/app_state.dart",
+  "mobile/researchos_mobile/lib/state/app_scope.dart",
+  "mobile/researchos_mobile/lib/ui/theme.dart",
+  "mobile/researchos_mobile/lib/ui/widgets.dart",
+  "mobile/researchos_mobile/lib/features/auth/login_page.dart",
+  "mobile/researchos_mobile/lib/features/shell/app_shell.dart",
+  "mobile/researchos_mobile/lib/features/home/home_page.dart",
+  "mobile/researchos_mobile/lib/features/projects/projects_page.dart",
+  "mobile/researchos_mobile/lib/features/projects/project_detail_page.dart",
+  "mobile/researchos_mobile/lib/features/projects/project_overview_tab.dart",
+  "mobile/researchos_mobile/lib/features/projects/papers_tab.dart",
+  "mobile/researchos_mobile/lib/features/projects/tasks_tab.dart",
+  "mobile/researchos_mobile/lib/features/projects/notes_tab.dart",
+  "mobile/researchos_mobile/lib/features/projects/meetings_tab.dart",
+  "mobile/researchos_mobile/lib/features/projects/manuscripts_tab.dart",
+  "mobile/researchos_mobile/lib/features/projects/paperagent_tab.dart",
+  "mobile/researchos_mobile/lib/features/projects/project_members_tab.dart",
+  "mobile/researchos_mobile/lib/features/literature/literature_search_page.dart",
+  "mobile/researchos_mobile/lib/features/reader/paper_reader_page.dart",
+  "mobile/researchos_mobile/lib/features/writing/manuscript_detail_page.dart",
+  "mobile/researchos_mobile/lib/features/paperagent/paperagent_run_page.dart",
+  "mobile/researchos_mobile/lib/features/settings/settings_page.dart",
+  "mobile/researchos_mobile/lib/features/settings/notifications_page.dart",
+  "mobile/researchos_mobile/test/widget_test.dart",
+  "mobile/researchos_mobile/test/models_test.dart",
+  "mobile/researchos_mobile/test/login_page_test.dart",
+  "mobile/researchos_mobile/test/app_state_test.dart",
+  "specs/mobile-flutter-client.md",
+  "specs/README.md",
+  "specs/REQUIREMENTS.md",
+  "specs/task-graph.toml",
+]
+resources = ["flutter-analyze"]
+needs = ["flutter-sdk"]
+acceptance = "Flutter 工程可在 Android 上构建代码：登录/会话、首页/项目、文献/阅读器、任务/笔记、组会/稿件、PaperAgent、成员/设置均有真实 API 调用及加载/空/错误/权限状态；`flutter analyze` 无错误、`flutter test` 通过；不执行 APK 打包。"
+verify = [
+  { cwd = "mobile/researchos_mobile", argv = ["flutter", "analyze"] },
+  { cwd = "mobile/researchos_mobile", argv = ["flutter", "test"] },
+]

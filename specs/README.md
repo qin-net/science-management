@@ -8,6 +8,7 @@
 | [DECISIONS.md](./DECISIONS.md) | 技术决策记录，含偏离开发文档的原因 |
 | [DEVELOPMENT-DAG.md](./DEVELOPMENT-DAG.md) | 子任务依赖、冲突、并行批次、会话和合并步骤 |
 | [task-graph.toml](./task-graph.toml) | 可供 `scripts/spec_graph.py` 验证和 dry-run 的子任务清单 |
+| [mobile-flutter-client.md](./mobile-flutter-client.md) | Flutter Android 客户端：Web 核心流程的 APK 化代码、接口、验收与非目标 |
 | [round-nineteen-integration-report.md](./round-nineteen-integration-report.md) | 第 19 轮 OSS 集成：组件清单、远端验收证据、未完成项与审查顺序 |
 | [round-twenty-gap-report.md](./round-twenty-gap-report.md) | 第 20 轮缺口收尾：22 项未实现子项的实现、测试、限制与远端验收建议 |
 | [000-foundation.md](./000-foundation.md) | 阶段 0：工程底座 |
