@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
-import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../state/app_scope.dart';
 import '../../state/app_state.dart';
@@ -78,7 +77,6 @@ class _ProjectsPageState extends State<ProjectsPage> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          const PageHeader(title: '项目', subtitle: '按工作区查看研究项目'),
           const EmptyView(
             message: '你还没有加入任何工作区。请联系管理员邀请你，或刷新重试。',
             icon: Icons.workspaces_outline,
@@ -138,28 +136,40 @@ class _ProjectsList extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          PageHeader(
-            title: '项目',
-            subtitle: '${workspace.name} · ${roleLabel(workspace.role)} · '
-                '共 ${data.projects.length} 个项目',
-            actions: [
-              IconButton(
-                tooltip: '刷新项目',
-                onPressed: reload,
-                icon: const Icon(Icons.refresh),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '所有研究项目',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '共 ${data.projects.length} 个 · 下拉可刷新',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
               if (workspace.canWrite)
                 FilledButton.icon(
                   onPressed: () =>
                       _openCreateProjectDialog(context, workspace, reload),
                   icon: const Icon(Icons.add),
-                  label: const Text('新建项目'),
+                  label: const Text('新建'),
                 ),
             ],
           ),
           if (!workspace.canWrite)
             Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.only(top: 10),
               child: Text(
                 '你是只读成员，可以浏览全部项目，但不能创建项目。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -167,6 +177,7 @@ class _ProjectsList extends StatelessWidget {
                 ),
               ),
             ),
+          const SizedBox(height: 14),
           if (data.projects.isEmpty)
             Panel(
               child: EmptyView(
@@ -177,154 +188,29 @@ class _ProjectsList extends StatelessWidget {
               ),
             )
           else
-            Panel(
-              title: '全部项目',
-              subtitle: '下拉可刷新，点击项目进入详情。',
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Column(
-                children: [
-                  for (var index = 0;
-                      index < data.projects.length;
-                      index++) ...[
-                    if (index > 0) const Divider(height: 1),
-                    _ProjectTile(
-                      project: data.projects[index],
-                      card: cards[data.projects[index].id],
-                      workspace: workspace,
-                      reload: reload,
-                    ),
-                  ],
-                ],
+            for (final project in data.projects)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: ProjectCard(
+                  project: project,
+                  card: cards[project.id],
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ProjectDetailPage(
+                          project: project,
+                          workspace: workspace,
+                        ),
+                      ),
+                    );
+                    await reload();
+                  },
+                ),
               ),
-            ),
         ],
       ),
     );
   }
-}
-
-class _ProjectTile extends StatelessWidget {
-  const _ProjectTile({
-    required this.project,
-    required this.card,
-    required this.workspace,
-    required this.reload,
-  });
-
-  final Project project;
-  final OverviewProject? card;
-  final Workspace workspace;
-  final Future<void> Function() reload;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () async {
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) =>
-                ProjectDetailPage(project: project, workspace: workspace),
-          ),
-        );
-        await reload();
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Text(
-                    project.name,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                StatusBadge(
-                  label: project.archived ? '已归档' : '进行中',
-                  tone: statusTone(project.status),
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  Icons.chevron_right,
-                  size: 20,
-                  color: theme.colorScheme.outline,
-                ),
-              ],
-            ),
-            if (project.goal.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  project.goal,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            const SizedBox(height: 5),
-            Text(
-              _countsText(card),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            if (card?.progressPercent != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: LinearProgressIndicator(
-                          value:
-                              (card!.progressPercent! / 100).clamp(0, 1).toDouble(),
-                          minHeight: 6,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${card!.progressPercent!.round()}%',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Text(
-                '更新于 ${formatTime(project.updatedAt)}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-String _countsText(OverviewProject? card) {
-  if (card == null) return '暂无项目统计';
-  final tasks = card.tasks;
-  final open = (tasks['todo'] ?? 0) +
-      (tasks['doing'] ?? 0) +
-      (tasks['blocked'] ?? 0);
-  return '文献 ${card.paperCount} · 已解析 ${card.parsedPaperCount} · '
-      '有笔记 ${card.notedPaperCount} · 未完成 $open · 逾期 ${tasks['overdue'] ?? 0}';
 }
 
 class _CreateProjectDialog extends StatefulWidget {

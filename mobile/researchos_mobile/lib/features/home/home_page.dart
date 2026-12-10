@@ -103,10 +103,6 @@ class _HomePageState extends State<HomePage> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          const PageHeader(
-            title: '研究总览',
-            subtitle: '把文献、任务和组会放在一处',
-          ),
           const EmptyView(
             message: '你还没有加入任何工作区。请联系管理员邀请你，或刷新重试。',
             icon: Icons.workspaces_outline,
@@ -149,47 +145,119 @@ class _HomeContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return RefreshIndicator(
       onRefresh: reload,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          PageHeader(
-            title: '研究总览',
-            subtitle: '${workspace.name} · ${roleLabel(workspace.role)}',
-            actions: [
-              if (workspace.canWrite)
-                FilledButton.icon(
-                  onPressed: () =>
-                      _openCreateProjectDialog(context, workspace, reload),
-                  icon: const Icon(Icons.add),
-                  label: const Text('新建项目'),
-                ),
-            ],
-          ),
-          if (!workspace.canWrite)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                '你是只读成员，可以查看全部内容，但不能创建或修改项目。',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+          _greetingHero(context, workspace),
+          const SizedBox(height: 16),
+          _totalsPanel(context),
+          const SizedBox(height: 16),
+          _schedulePanel(context),
+          const SizedBox(height: 16),
+          _myTasksPanel(context),
+          const SizedBox(height: 16),
+          _eventsPanel(context),
+          const SizedBox(height: 16),
+          _projectsPanel(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _greetingHero(BuildContext context, Workspace workspace) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final openTasks = optionalInt(overview.totals['open_tasks']) ?? 0;
+    final rawName = AppScope.of(context).user?.displayName.trim() ?? '';
+    final name = rawName.isEmpty ? '研究者' : rawName;
+    final hour = DateTime.now().hour;
+    final greeting = hour < 12
+        ? '早上好'
+        : hour < 18
+        ? '下午好'
+        : '晚上好';
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.12)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      greeting,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: scheme.onPrimaryContainer,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '${roleLabel(workspace.role)} · '
+                      '${openTasks > 0 ? '$openTasks 个待办等你处理' : '今天没有待办'}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(width: 12),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: scheme.surface.withValues(alpha: 0.75),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.science_outlined,
+                  size: 23,
+                  color: scheme.primary,
+                ),
+              ),
+            ],
+          ),
+          if (workspace.canWrite) ...[
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () =>
+                  _openCreateProjectDialog(context, workspace, reload),
+              icon: const Icon(Icons.add),
+              label: const Text('新建项目'),
             ),
-          _totalsPanel(context),
-          const SizedBox(height: 12),
-          _nextMeetingPanel(context),
-          const SizedBox(height: 12),
-          _nextSubmissionPanel(context),
-          const SizedBox(height: 12),
-          _myTasksPanel(context),
-          const SizedBox(height: 12),
-          _eventsPanel(context),
-          const SizedBox(height: 12),
-          _projectsPanel(context),
+          ] else ...[
+            const SizedBox(height: 12),
+            Text(
+              '你是只读成员，可以查看全部内容，但不能创建或修改项目。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -198,16 +266,13 @@ class _HomeContent extends StatelessWidget {
   Widget _totalsPanel(BuildContext context) {
     final totals = overview.totals;
     final archived = optionalInt(totals['archived_projects']) ?? 0;
+    final parsed = formatCount(totals['parsed_papers']);
+    final noted = formatCount(totals['noted_papers']);
     final metrics = <Widget>[
       MetricTile(
         label: '活跃项目',
         value: formatCount(totals['active_projects']),
         icon: Icons.folder_outlined,
-      ),
-      MetricTile(
-        label: '文献',
-        value: formatCount(totals['papers']),
-        icon: Icons.menu_book_outlined,
       ),
       MetricTile(
         label: '未完成任务',
@@ -220,14 +285,9 @@ class _HomeContent extends StatelessWidget {
         icon: Icons.alarm_outlined,
       ),
       MetricTile(
-        label: '已解析文献',
-        value: formatCount(totals['parsed_papers']),
-        icon: Icons.article_outlined,
-      ),
-      MetricTile(
-        label: '有笔记的文献',
-        value: formatCount(totals['noted_papers']),
-        icon: Icons.edit_note_outlined,
+        label: '文献',
+        value: formatCount(totals['papers']),
+        icon: Icons.menu_book_outlined,
       ),
     ];
     return Panel(
@@ -249,146 +309,153 @@ class _HomeContent extends StatelessWidget {
               );
             },
           ),
-          if (archived > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                '另有 $archived 个已归档项目（不计入任务数）。',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
+          const SizedBox(height: 12),
+          Text(
+            '已解析 $parsed 篇 · 有笔记 $noted 篇'
+            '${archived > 0 ? ' · 另有 $archived 个已归档项目' : ''}',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _nextMeetingPanel(BuildContext context) {
+  Widget _schedulePanel(BuildContext context) {
     final meeting = overview.nextMeeting;
-    final theme = Theme.of(context);
+    final submission = overview.nextSubmission;
     return Panel(
-      title: '下一次组会',
-      child: meeting == null
-          ? const EmptyView(
-              message: '没有安排组会',
-              icon: Icons.event_busy_outlined,
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        textOf(meeting['title'], '未命名组会'),
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      _countdown(meeting['seconds_until']),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _join([
+      title: '接下来',
+      subtitle: '组会与投稿节点',
+      child: Column(
+        children: [
+          _scheduleRow(
+            context,
+            icon: Icons.event_outlined,
+            label: '下一次组会',
+            title: meeting == null
+                ? '还没有安排组会'
+                : textOf(meeting['title'], '未命名组会'),
+            meta: meeting == null
+                ? '可以在项目组会页登记'
+                : [
                     textOf(meeting['project_name']),
                     formatTime(dateOf(meeting['starts_at'])),
                     optionalText(meeting['location']) ?? '',
-                  ]),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                if (optionalText(meeting['timezone']) != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      '时区 ${meeting['timezone']}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+                  ].where((part) => part.trim().isNotEmpty).join(' · '),
+            trailing: meeting == null
+                ? null
+                : _countdown(meeting['seconds_until']),
+            muted: meeting == null,
+          ),
+          const Divider(height: 24),
+          _scheduleRow(
+            context,
+            icon: Icons.send_outlined,
+            label: '下一次投稿',
+            title: submission == null
+                ? '还没有登记投稿'
+                : textOf(submission['venue'], '未命名投稿'),
+            meta: submission == null
+                ? '可以在投稿计划中登记'
+                : [
+                    textOf(submission['project_name']),
+                    formatTime(dateOf(submission['deadline_at'])),
+                  ].where((part) => part.trim().isNotEmpty).join(' · '),
+            trailing: submission == null
+                ? null
+                : _countdown(submission['seconds_until']),
+            muted: submission == null,
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _nextSubmissionPanel(BuildContext context) {
-    final submission = overview.nextSubmission;
+  Widget _scheduleRow(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required String title,
+    required String meta,
+    required String? trailing,
+    required bool muted,
+  }) {
     final theme = Theme.of(context);
-    return Panel(
-      title: '下一次投稿',
-      child: submission == null
-          ? const EmptyView(
-              message: '没有登记投稿',
-              icon: Icons.send_outlined,
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        textOf(submission['venue'], '未命名投稿'),
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      _countdown(submission['seconds_until']),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
+    final scheme = theme.colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(
+            icon,
+            size: 20,
+            color: muted ? scheme.outline : scheme.primary,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.5,
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  _join([
-                    textOf(submission['project_name']),
-                    formatTime(dateOf(submission['deadline_at'])),
-                  ]),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
                 ),
+              ),
+              if (meta.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(top: 2),
+                  padding: const EdgeInsets.only(top: 3),
                   child: Text(
-                    '日期来源：${textOf(submission['date_source'], '未标注')}',
+                    meta,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ),
-                if (dateOf(submission['verified_at']) != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      '核实于 ${formatTime(dateOf(submission['verified_at']))}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-              ],
+            ],
+          ),
+        ),
+        if (trailing != null) ...[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+            decoration: BoxDecoration(
+              color: scheme.primaryContainer,
+              borderRadius: BorderRadius.circular(999),
             ),
+            child: Text(
+              trailing,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: scheme.onPrimaryContainer,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -419,6 +486,7 @@ class _HomeContent extends StatelessWidget {
 
   Widget _taskTile(BuildContext context, Map<String, dynamic> task) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final projectId = textOf(task['project_id']);
     Project? target;
     for (final item in data.projects) {
@@ -448,37 +516,62 @@ class _HomeContent extends StatelessWidget {
       };
     }
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-        child: Column(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Text(
-                    textOf(task['title'], '未命名任务'),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (boolOf(task['overdue'])) ...[
-                  const SizedBox(width: 8),
-                  const StatusBadge(label: '已逾期', tone: BadgeTone.danger),
-                ],
-              ],
-            ),
-            const SizedBox(height: 3),
-            Text(
-              subtitle,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                Icons.task_alt_outlined,
+                size: 18,
+                color: scheme.primary,
               ),
             ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          textOf(task['title'], '未命名任务'),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (boolOf(task['overdue'])) ...[
+                        const SizedBox(width: 8),
+                        const StatusBadge(label: '已逾期', tone: BadgeTone.danger),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (onTap != null) ...[
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right, size: 18, color: scheme.outline),
+            ],
           ],
         ),
       ),
@@ -500,12 +593,29 @@ class _HomeContent extends StatelessWidget {
               children: [
                 for (final raw in events)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Text(
-                      _eventLine(jsonMap(raw)),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          margin: const EdgeInsets.only(top: 6),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primary.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _eventLine(jsonMap(raw)),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -521,123 +631,87 @@ class _HomeContent extends StatelessWidget {
   }
 
   Widget _projectsPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final cards = <String, OverviewProject>{};
     for (final card in overview.projects) {
       cards[card.id] = card;
     }
-    return Panel(
-      title: '项目',
-      subtitle: '共 ${data.projects.length} 个',
-      trailing: TextButton.icon(
-        onPressed: reload,
-        icon: const Icon(Icons.refresh, size: 18),
-        label: const Text('刷新'),
-      ),
-      child: data.projects.isEmpty
-          ? EmptyView(
+    final visible = data.projects.take(3).toList();
+    final more = data.projects.length - visible.length;
+    Future<void> open(Project project) async {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              ProjectDetailPage(project: project, workspace: workspace),
+        ),
+      );
+      await reload();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              '研究项目',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '${data.projects.length} 个',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const Spacer(),
+            TextButton(
+              onPressed: reload,
+              child: const Text('刷新'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (data.projects.isEmpty)
+          Panel(
+            child: EmptyView(
               message: workspace.canWrite
                   ? '还没有项目，先创建一个吧。'
                   : '这个工作区还没有项目。',
               icon: Icons.folder_outlined,
-            )
-          : Column(
-              children: [
-                for (var index = 0; index < data.projects.length; index++) ...[
-                  if (index > 0) const Divider(height: 1),
-                  _projectTile(context, data.projects[index], cards[data.projects[index].id]),
-                ],
-              ],
             ),
-    );
-  }
-
-  Widget _projectTile(
-    BuildContext context,
-    Project project,
-    OverviewProject? card,
-  ) {
-    final theme = Theme.of(context);
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () async {
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) =>
-                ProjectDetailPage(project: project, workspace: workspace),
-          ),
-        );
-        await reload();
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Text(
-                    project.name,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                StatusBadge(
-                  label: project.archived ? '已归档' : '进行中',
-                  tone: statusTone(project.status),
-                ),
-              ],
-            ),
-            if (project.goal.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  project.goal,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            const SizedBox(height: 4),
-            Text(
-              _projectCounts(card),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+          )
+        else ...[
+          for (final project in visible)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ProjectCard(
+                project: project,
+                card: cards[project.id],
+                onTap: () => open(project),
               ),
             ),
+          if (more > 0)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
-                '更新于 ${formatTime(project.updatedAt)}',
+                '还有 $more 个项目，可在「项目」页查看全部。',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
             ),
-          ],
-        ),
-      ),
+        ],
+      ],
     );
   }
 }
 
 String _join(List<String> parts) =>
     parts.where((part) => part.trim().isNotEmpty).join(' · ');
-
-String _projectCounts(OverviewProject? card) {
-  if (card == null) return '暂无项目统计';
-  final tasks = card.tasks;
-  final open = (tasks['todo'] ?? 0) +
-      (tasks['doing'] ?? 0) +
-      (tasks['blocked'] ?? 0);
-  return '文献 ${card.paperCount} · 已解析 ${card.parsedPaperCount} · '
-      '有笔记 ${card.notedPaperCount} · 未完成 $open · 逾期 ${tasks['overdue'] ?? 0}';
-}
 
 class _CreateProjectDialog extends StatefulWidget {
   const _CreateProjectDialog({required this.workspace});

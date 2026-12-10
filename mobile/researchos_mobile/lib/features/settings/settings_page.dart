@@ -35,10 +35,6 @@ class SettingsPage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
-        const PageHeader(
-          title: '设置',
-          subtitle: '账号、服务器与通知偏好',
-        ),
         Panel(
           title: '当前账号',
           subtitle: workspace == null ? '尚未加入工作区' : '所在工作区：${workspace.name}',
