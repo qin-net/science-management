@@ -316,8 +316,7 @@ export function ExperimentTwin({
               nodes={nodes}
               edges={view.edges}
               nodeTypes={FLOW_NODE_TYPES}
-              forceColorMode="dark"
-              nodesDraggable={false}
+                            nodesDraggable={false}
               nodesConnectable={false}
               edgesReconnectable={false}
               elementsSelectable
@@ -328,7 +327,7 @@ export function ExperimentTwin({
               minZoom={0.25}
               fitViewOptions={{ maxZoom: 1, padding: 0.18 }}
             >
-              <Background color="#27314a" />
+              <Background />
               <Controls showInteractive={false} />
             </ReactFlow>
           </div>

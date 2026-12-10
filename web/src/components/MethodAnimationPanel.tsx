@@ -89,7 +89,7 @@ function MethodFlow({
           selectable: false,
           ariaLabel: edge.label ?? undefined,
           className: active ? styles.activeEdge : undefined,
-          style: { stroke: active ? "#62c9cf" : undefined, strokeWidth: active ? 2.4 : 1.4 },
+          style: { stroke: active ? "var(--blue)" : undefined, strokeWidth: active ? 2.4 : 1.4 },
           markerEnd: { type: MarkerType.ArrowClosed },
         };
       }),
@@ -117,7 +117,7 @@ function MethodFlow({
           "controls.fitView.ariaLabel": "适配方法结构图",
         }}
       >
-        <Background color="#2b3d4e" gap={18} />
+        <Background gap={18} />
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>

@@ -300,7 +300,7 @@ function OutcomeRow({ item, projectId, canWrite, options, onChanged, reloadOptio
       {item.manuscript ? (
         <span className="small" data-testid="outcome-manuscript">
           最终稿：
-          <a href="#project-questions">
+          <a href={`/projects/${projectId}/planning#project-questions`}>
             {item.manuscript.title || "未命名"} · 第 {item.manuscript.version_no} 版
           </a>
         </span>

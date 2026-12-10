@@ -36,7 +36,7 @@ export function WorkspaceReminders({ workspaceId }: { workspaceId: string }) {
                 <span className={`badge ${item.due ? "failed" : "queued"}`}>
                   {item.due ? "已到期" : "即将到期"}
                 </span>
-                <Link href={`/projects/${item.project_id}#decision-${item.id}`}>
+                <Link href={`/projects/${item.project_id}/meetings#decision-${item.id}`}>
                   {item.title}
                 </Link>
               </div>

@@ -15,7 +15,7 @@ function sourceHref(source: DailyReportSource): string | null {
     return `/projects/${source.project_id}/papers/${source.object_id}`;
   }
   if (source.object_type === "milestone") {
-    return `/projects/${source.project_id}#milestones`;
+    return `/projects/${source.project_id}/planning#milestones`;
   }
   return `/projects/${source.project_id}`;
 }

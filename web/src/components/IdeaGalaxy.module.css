@@ -3,41 +3,41 @@
   height: clamp(22rem, 56vh, 38rem);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #0b1220;
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
 }
 
 .flow :global(.react-flow__node-default) {
   width: 232px;
   min-height: 58px;
   padding: 0;
-  border: 1px solid #466071;
-  border-radius: 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   color: var(--text);
-  background: #172637;
+  background: var(--panel);
   text-align: left;
 }
 
 .flow .problem {
-  border-color: #d3a45f;
-  background: #2a2418;
+  border-color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 10%, var(--panel));
 }
 .flow .hypothesis {
-  border-color: #8b5cf6;
-  background: #211b33;
+  border-color: var(--purple);
+  background: color-mix(in srgb, var(--purple) 10%, var(--panel));
 }
 .flow .method {
-  border-color: #62c9cf;
-  background: #142a2c;
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 8%, var(--panel));
 }
 .flow .technology {
-  border-color: #6f8faf;
-  background: #17222d;
+  border-color: var(--muted);
+  background: var(--panel-raised);
 }
 
 .flow :global(.react-flow__node.selected),
 .flow :global(.react-flow__node:focus-visible) {
-  outline: 2px solid #d0e4ff;
+  outline: 2px solid var(--blue);
   outline-offset: 3px;
 }
 
@@ -52,7 +52,7 @@
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: inherit;
   background: transparent;
   font: inherit;
@@ -61,11 +61,11 @@
 }
 
 .card:hover {
-  background: rgba(208, 228, 255, 0.08);
+  background: var(--panel-hover);
 }
 
 .card span {
-  color: #b0c7dc;
+  color: var(--muted);
   font-size: 11px;
 }
 
@@ -78,7 +78,7 @@
 }
 
 .card em {
-  color: #8ea7bd;
+  color: var(--muted);
   font-size: 10px;
   font-style: normal;
 }
@@ -109,14 +109,14 @@
 }
 
 .table th {
-  color: #b9cde0;
+  color: var(--text);
   font-weight: 600;
 }
 
 .table button {
   padding: 0;
   border: 0;
-  color: var(--accent, #8fbcff);
+  color: var(--accent, var(--blue));
   background: transparent;
   font: inherit;
   text-align: left;
@@ -128,8 +128,8 @@
   gap: 0.5rem;
   padding: 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #101a26;
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
 }
 
 .details h3,
@@ -156,7 +156,7 @@
 
 .objectType {
   margin-left: 0.35rem;
-  color: #7f97ad;
+  color: var(--muted);
   font-family: var(--mono, monospace);
   font-size: 10px;
 }
@@ -165,9 +165,9 @@
 .quote {
   margin: 0.25rem 0;
   padding: 0.35rem 0.6rem;
-  border-left: 3px solid #62c9cf;
-  color: #dce8f3;
-  background: #16232f;
+  border-left: 3px solid var(--blue);
+  color: var(--text);
+  background: var(--panel-raised);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -189,7 +189,7 @@
 .expansion button {
   padding: 0;
   border: 0;
-  color: var(--accent, #8fbcff);
+  color: var(--accent, var(--blue));
   background: transparent;
   font: inherit;
   text-align: left;

@@ -144,7 +144,7 @@ test("V1: a seeded workspace shows every dimension with its window, denominator 
   await createMeeting(page, first.id);
   await saveReport(page, second.id);
 
-  await page.goto("/");
+  await page.goto("/analysis");
   const panel = page.getByTestId("capability-profile");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("capability-summary")).toBeVisible();
@@ -169,7 +169,7 @@ test("V2: an empty workspace shows explicit insufficient states without NaN or I
   page,
 }) => {
   await signUp(page);
-  await page.goto("/");
+  await page.goto("/analysis");
   const panel = page.getByTestId("capability-profile");
   await expect(panel.getByTestId("capability-summary")).toBeVisible();
   await expectDimensionTable(page);
@@ -204,7 +204,7 @@ test("V3: archived projects do not inflate the active denominators", async ({ pa
   await createManuscript(page, retired.id, 3, 0);
   await archive(page, retired);
 
-  await page.goto("/");
+  await page.goto("/analysis");
   const tasks = row(page, "tasks");
   await expect(tasks.getByTestId("capability-value")).toContainText("1 / 4 个任务");
   await expect(tasks.getByTestId("capability-evidence")).toContainText("已完成 1");
@@ -228,7 +228,7 @@ test("V4: fewer than three measured dimensions skip the radar but keep the table
   await createTask(page, project.id, userId);
   await createTask(page, project.id, userId);
 
-  await page.goto("/");
+  await page.goto("/analysis");
   await expectDimensionTable(page);
   await expect(row(page, "tasks")).toHaveAttribute("data-status", "ok");
   await expect(page.getByTestId("capability-radar")).toHaveCount(0);

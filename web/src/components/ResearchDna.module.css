@@ -30,13 +30,13 @@
 }
 
 .area {
-  fill: rgba(34, 211, 238, 0.18);
-  stroke: var(--cyan);
+  fill: color-mix(in srgb, var(--blue) 14%, transparent);
+  stroke: var(--blue);
   stroke-width: 2;
 }
 
 .point {
-  fill: var(--cyan);
+  fill: var(--blue);
 }
 
 .label {
@@ -59,9 +59,11 @@
 }
 
 .item {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
 }
 
 .item summary {
@@ -116,9 +118,9 @@
 
 .selfRow {
   display: grid;
-  grid-template-columns: minmax(110px, 1fr) 90px minmax(140px, 2fr);
-  gap: 8px;
-  align-items: center;
+  grid-template-columns: minmax(120px, 220px) 90px minmax(220px, 1fr);
+  gap: 10px;
+  align-items: end;
 }
 
 .selfRow label {
@@ -126,8 +128,18 @@
   gap: 2px;
 }
 
+@media (max-width: 720px) {
+  .selfRow {
+    grid-template-columns: minmax(0, 1fr) 90px;
+  }
+
+  .selfRow > label:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
 .applied {
   border: 1px dashed var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
 }

@@ -24,7 +24,7 @@ const ROLE_LABELS: Record<Role, string> = {
   outgoing: "本文引用",
   reciprocal: "双向引用",
 };
-const COLORS = { incoming: "#62c9cf", outgoing: "#e7b874" };
+const COLORS = { incoming: "var(--cyan)", outgoing: "var(--amber)" };
 const ROWS_PER_COLUMN = 6;
 const FIT = { maxZoom: 1.1, padding: 0.13 };
 
@@ -116,8 +116,7 @@ export function CitationFlow({ root, nodes, edges }: {
         <ReactFlow
           defaultNodes={flow.nodes}
           defaultEdges={flow.edges}
-          forceColorMode="dark"
-          nodesConnectable={false}
+                    nodesConnectable={false}
           edgesReconnectable={false}
           nodeDragThreshold={4}
           deleteKeyCode={null}
@@ -134,7 +133,7 @@ export function CitationFlow({ root, nodes, edges }: {
             "controls.fitView.ariaLabel": "适配引文图",
           }}
         >
-          <Background color="#2b3d4e" gap={18} />
+          <Background gap={18} />
           <Controls showInteractive={false} fitViewOptions={FIT} />
         </ReactFlow>
       </div>

@@ -149,7 +149,7 @@ test("S2: view toggles, typed nodes, node detail, evidence and bounded expansion
   await expect(panel.locator('[data-node-type="method"]')).toHaveCount(0);
 
   // Selecting a node opens its detail: type, title, evidence and routes.
-  await rows.filter({ hasText: "Does the treatment change the score?" })
+  await panel.locator('[data-testid="brain-star-map-node-row"][data-node-type="question"]')
     .getByTestId("brain-star-map-row-select").click();
   const detail = panel.getByTestId("brain-star-map-detail");
   await expect(detail).toBeVisible();
@@ -158,7 +158,7 @@ test("S2: view toggles, typed nodes, node detail, evidence and bounded expansion
   await expect(detail.getByTestId("brain-star-map-provenance")).toContainText("研究问题");
   await expect(detail.getByTestId("brain-star-map-provenance")
     .getByRole("link", { name: "查看来源" }))
-    .toHaveAttribute("href", new RegExp(`/projects/${id}#project-questions`));
+    .toHaveAttribute("href", new RegExp(`/projects/${id}/planning#project-questions`));
   await expect(detail).toContainText("派生");
   // Clicking the explicit action opens the underlying object route from the API.
   await expect(detail.getByTestId("brain-star-map-open-link"))

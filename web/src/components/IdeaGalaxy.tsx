@@ -156,9 +156,9 @@ function flowGraph(
     label: edge.label,
     selectable: false,
     ariaLabel: edge.label,
-    markerEnd: { type: MarkerType.ArrowClosed, color: "#5b7a96" },
-    labelStyle: { fill: "#b9cde0", fontSize: 11 },
-    style: { stroke: "#5b7a96" },
+    markerEnd: { type: MarkerType.ArrowClosed, color: "var(--muted)" },
+    labelStyle: { fill: "var(--muted)", fontSize: 11 },
+    style: { stroke: "var(--muted)" },
   }));
   return { nodes, edges };
 }
@@ -313,8 +313,7 @@ export function IdeaGalaxy({ projectId }: { projectId: string }) {
                 key={`${projectId}:${data.nodes.length}:${data.edges.length}`}
                 defaultNodes={flow.nodes}
                 defaultEdges={flow.edges}
-                forceColorMode="dark"
-                nodesDraggable={false}
+                                nodesDraggable={false}
                 nodesConnectable={false}
                 edgesReconnectable={false}
                 deleteKeyCode={null}
@@ -330,7 +329,7 @@ export function IdeaGalaxy({ projectId }: { projectId: string }) {
                   "controls.fitView.ariaLabel": "适配灵感星系",
                 }}
               >
-                <Background color="#2b3d4e" gap={18} />
+                <Background gap={18} />
                 <Controls showInteractive={false} fitViewOptions={FIT} />
               </ReactFlow>
             </div>

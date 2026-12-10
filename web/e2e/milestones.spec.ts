@@ -35,7 +35,7 @@ test("G2: acceptance creates a historical milestone that the home link can open"
   await expect(meter).toHaveAttribute("value", "0");
   await expect(meter).toHaveAttribute("max", "1");
   await expect(progress.getByRole("link", { name: "查看里程碑" })).toHaveAttribute(
-    "href", /\/projects\/[^/]+#milestones$/,
+    "href", /\/projects\/[^/]+\/planning#milestones$/,
   );
   const link = page.getByRole("link", { name: "验收里程碑", exact: true });
   await expect(link).toHaveAttribute("href", /milestone_version=2#milestones$/);

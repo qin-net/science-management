@@ -3,32 +3,32 @@
   height: clamp(20rem, 51vh, 34rem);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #0b1220;
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
 }
 
 .flow :global(.react-flow__node-default) {
   width: 190px;
   min-height: 63px;
   padding: 7px 10px;
-  border: 1px solid #466071;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   color: var(--text);
-  background: #172637;
+  background: var(--panel);
   text-align: left;
 }
 
-.flow .incoming { border-inline-start: 3px solid #62c9cf; }
-.flow .outgoing { border-inline-start: 3px solid #e7b874; }
-.flow .reciprocal { border-inline-start: 3px double #e4ecf3; }
+.flow .incoming { border-inline-start: 3px solid var(--blue); }
+.flow .outgoing { border-inline-start: 3px solid var(--amber); }
+.flow .reciprocal { border-inline-start: 3px double var(--line); }
 .flow .center {
-  border-color: #a7c2de;
-  background: #233850;
+  border-color: var(--blue);
+  background: var(--panel-raised);
 }
 
 .flow :global(.react-flow__node.selected),
 .flow :global(.react-flow__node:focus-visible) {
-  outline: 2px solid #d0e4ff;
+  outline: 2px solid var(--blue);
   outline-offset: 3px;
 }
 
@@ -44,7 +44,7 @@
 }
 
 .card span {
-  color: #b0c7dc;
+  color: var(--muted);
   font-size: 11px;
 }
 
@@ -64,8 +64,8 @@
   font-size: 12px;
 }
 
-.incomingKey { color: #8cdde0; }
-.outgoingKey { color: #f0c789; }
+.incomingKey { color: var(--blue); }
+.outgoingKey { color: var(--amber); }
 
 .selection {
   min-width: 0;

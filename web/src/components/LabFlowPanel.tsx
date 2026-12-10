@@ -425,8 +425,7 @@ function FlowEditorInner({
             nodes={nodes}
             edges={edges}
             nodeTypes={FLOW_NODE_TYPES}
-            forceColorMode="dark"
-            onNodesChange={onNodesChange}
+                        onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             nodesDraggable={canWrite}
@@ -441,7 +440,7 @@ function FlowEditorInner({
             minZoom={0.25}
             fitViewOptions={{ maxZoom: 1, padding: 0.18 }}
           >
-            <Background color="#27314a" />
+            <Background />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>

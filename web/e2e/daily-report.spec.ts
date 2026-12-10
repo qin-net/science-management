@@ -49,7 +49,7 @@ test("R1: real events become a grounded report and an invented source is dropped
   await control(page, "/model?mode=daily_report");
   await signUp(page);
   await createProject(page, "Daily report lab");
-  await page.goto("/");
+  await page.goto("/lab");
 
   const panel = page.getByTestId("daily-report");
   await expect(panel.getByTestId("daily-report-privacy")).toContainText("Anthropic");
@@ -77,7 +77,7 @@ test("R1: real events become a grounded report and an invented source is dropped
 test("R2: an empty day says so without calling the model", async ({ page }) => {
   await control(page, "/model?mode=ok");
   await signUp(page);
-  await page.goto("/");
+  await page.goto("/lab");
   const before = (await control(page, "/model-seen")).count;
   const panel = page.getByTestId("daily-report");
   await panel.getByTestId("daily-report-generate").click();
@@ -93,7 +93,7 @@ test("R3: an upstream failure shows a Chinese error with retry", async ({ page }
   await control(page, "/model?mode=down");
   await signUp(page);
   await createProject(page, "Failing report");
-  await page.goto("/");
+  await page.goto("/lab");
   const panel = page.getByTestId("daily-report");
   await panel.getByTestId("daily-report-generate").click();
 
@@ -108,7 +108,7 @@ test("R4: a viewer can read and generate the report", async ({ browser, page }) 
   await signUp(page);
   const projectUrl = await createProject(page, "Viewer report");
   const viewer = await viewerOf(browser, page, projectUrl);
-  await viewer.page.goto("/");
+  await viewer.page.goto("/lab");
 
   const panel = viewer.page.getByTestId("daily-report");
   await panel.getByTestId("daily-report-generate").click();

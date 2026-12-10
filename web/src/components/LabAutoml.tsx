@@ -542,7 +542,20 @@ function StudyForm({
 
 function ParetoChart({ study }: { study: Study }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const [dark, setDark] = useState(false);
   const objectives = study.objectives;
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => setDark(root.dataset.theme === "dark");
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
+  const ink = dark ? "#e9e8e1" : "#1b1e1a";
+  const muted = dark ? "#9b9d92" : "#64675e";
+  const rule = dark ? "#3a3d35" : "#d2d1c8";
+  const accent = dark ? "#8cb4d8" : "#235789";
   const completed = study.trials.filter(
     (trial) =>
       trial.status === "completed" &&
@@ -562,31 +575,31 @@ function ParetoChart({ study }: { study: Study }) {
       grid: { left: 56, right: 16, top: 40, bottom: 44 },
       legend: {
         data: ["Pareto 前沿", "其他已完成试验"],
-        textStyle: { color: "#c9d1d9" },
+        textStyle: { color: ink },
       },
       tooltip: { trigger: "item" },
       xAxis: {
         type: "value",
         name: objectives[0].name,
         scale: true,
-        axisLabel: { color: "#c9d1d9" },
-        nameTextStyle: { color: "#c9d1d9" },
-        splitLine: { lineStyle: { color: "#30363d" } },
+        axisLabel: { color: muted },
+        nameTextStyle: { color: muted },
+        splitLine: { lineStyle: { color: rule } },
       },
       yAxis: {
         type: "value",
         name: objectives[1].name,
         scale: true,
-        axisLabel: { color: "#c9d1d9" },
-        nameTextStyle: { color: "#c9d1d9" },
-        splitLine: { lineStyle: { color: "#30363d" } },
+        axisLabel: { color: muted },
+        nameTextStyle: { color: muted },
+        splitLine: { lineStyle: { color: rule } },
       },
       series: [
         {
           name: "其他已完成试验",
           type: "scatter",
           symbolSize: 9,
-          itemStyle: { color: "#8b949e" },
+          itemStyle: { color: muted },
           data: completed
             .filter((trial) => !front.has(trial.number))
             .map((trial) => ({ name: `试验 ${trial.number}`, value: axis(trial) })),
@@ -595,7 +608,7 @@ function ParetoChart({ study }: { study: Study }) {
           name: "Pareto 前沿",
           type: "scatter",
           symbolSize: 14,
-          itemStyle: { color: "#58a6ff" },
+          itemStyle: { color: accent },
           data: completed
             .filter((trial) => front.has(trial.number))
             .map((trial) => ({ name: `试验 ${trial.number}`, value: axis(trial) })),
@@ -609,7 +622,7 @@ function ParetoChart({ study }: { study: Study }) {
       window.removeEventListener("resize", resize);
       chart.dispose();
     };
-  }, [study, objectives, completed, front]);
+  }, [study, objectives, completed, front, ink, muted, rule, accent]);
 
   if (objectives.length < 2) {
     return (

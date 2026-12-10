@@ -1671,6 +1671,9 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
         "MODEL_USER_PER_MINUTE": "1000",
         "MODEL_USER_PER_DAY": "1000",
         "MODEL_TIMEOUT_SECONDS": "10",
+        # Keep the whole project surface on one page for the acceptance suite; production opens
+        # the focused overview and the suite's navigation is covered by its own spec.
+        "NEXT_PUBLIC_PROJECT_ENTRY": "full",
     }
     control = start_control(upstream, model, database_url)
     npm = shutil.which("npm") or "npm"

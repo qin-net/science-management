@@ -74,7 +74,7 @@ test("HOME-05: seeded runs show counts, metrics, links and the recent failure", 
   });
   expect(archived.status()).toBe(200);
 
-  await page.goto("/");
+  await page.goto("/lab");
   const panel = page.getByTestId("experiment-progress");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("experiment-progress-totals")).toContainText("登记实验 2");
@@ -102,7 +102,7 @@ test("HOME-05: seeded runs show counts, metrics, links and the recent failure", 
   await expect(failures.first()).toContainText("Loss diverged");
   await expect(failures.first().getByRole("link")).toHaveAttribute(
     "href",
-    `/projects/${projectId}#project-experiments`,
+    `/projects/${projectId}/experiments#project-experiments`,
   );
   await expect(panel).not.toContainText("Archived lab");
   await expect(panel).not.toContainText("Archived failure");
@@ -117,7 +117,7 @@ test("HOME-05: seeded runs show counts, metrics, links and the recent failure", 
 
 test("HOME-05: an empty workspace states that there is nothing to monitor", async ({ page }) => {
   await signUp(page);
-  await page.goto("/");
+  await page.goto("/lab");
   const panel = page.getByTestId("experiment-progress");
   await expect(panel.getByTestId("experiment-progress-empty-workspace")).toHaveText(
     "工作区还没有活跃项目，无法监控实验进度。",

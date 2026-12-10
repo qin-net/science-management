@@ -193,7 +193,7 @@ function BucketList({
           {reasonText(emptyReason, RHYTHM_REASONS)}
         </p>
       ) : (
-        <ul className={styles.bars}>
+        <ul className={`${styles.bars} ${buckets.length > 12 ? styles.barsTwo : ""}`}>
           {buckets.map((bucket) => (
             <Bar
               key={bucket.key}

@@ -99,8 +99,7 @@ export function TaskGraph({ projectId, assignee, refresh }: {
               <ReactFlow
                 nodes={nodes}
                 edges={graph.edges}
-                forceColorMode="dark"
-                nodesDraggable={false}
+                                nodesDraggable={false}
                 nodesConnectable={false}
                 edgesReconnectable={false}
                 onNodeClick={(_, node) => setSelected(node.id)}
@@ -114,7 +113,7 @@ export function TaskGraph({ projectId, assignee, refresh }: {
                 minZoom={0.25}
                 fitViewOptions={{ maxZoom: 1, padding: 0.18 }}
               >
-                <Background color="#27314a" />
+                <Background />
                 <Controls showInteractive={false} />
               </ReactFlow>
             </div>

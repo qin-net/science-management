@@ -2,11 +2,57 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { NotificationBell } from "@/components/Notifications";
 import { ApiFailure, describeCode, sendJson } from "@/lib/api";
 import type { Job, JobStatus } from "@/lib/types";
+
+type Theme = "dark" | "light";
+
+const THEME_KEY = "researchos-theme";
+
+export function ThemeToggle() {
+  const [theme, setTheme] = useState<Theme>("light");
+
+  useEffect(() => {
+    const stored = window.localStorage.getItem(THEME_KEY);
+    const current: Theme = stored === "dark" ? "dark" : "light";
+    setTheme(current);
+    document.documentElement.dataset.theme = current;
+  }, []);
+
+  function toggle() {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    window.localStorage.setItem(THEME_KEY, next);
+  }
+
+  const label = theme === "dark" ? "切换到浅色配色" : "切换到深色配色";
+
+  return (
+    <button
+      type="button"
+      className="theme-toggle"
+      onClick={toggle}
+      aria-label={label}
+      title={label}
+      data-testid="theme-toggle"
+    >
+      {theme === "dark" ? (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+          <circle cx="12" cy="12" r="4.2" />
+          <path d="M12 2.5v2.2M12 19.3v2.2M4.3 4.3l1.6 1.6M18.1 18.1l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.3 19.7l1.6-1.6M18.1 5.9l1.6-1.6" strokeLinecap="round" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+          <path d="M20.2 14.1A8.4 8.4 0 0 1 9.9 3.8a8.4 8.4 0 1 0 10.3 10.3Z" strokeLinejoin="round" />
+        </svg>
+      )}
+    </button>
+  );
+}
 
 export function Header({ children }: { children?: ReactNode }) {
   const router = useRouter();
@@ -21,12 +67,10 @@ export function Header({ children }: { children?: ReactNode }) {
       <Link className="brand" href="/">
         Research<span>OS</span>
       </Link>
-      <Link href="/time-machine" data-testid="time-machine-nav">
-        时间机器
-      </Link>
       <NotificationBell />
       {children}
       <div className="spacer" />
+      <ThemeToggle />
       <button onClick={logout}>退出</button>
     </header>
   );
@@ -48,7 +92,12 @@ export function ErrorNotice({ error, onRetry }: { error: ApiFailure; onRetry?: (
 }
 
 export function Loading({ label = "加载中…" }: { label?: string }) {
-  return <p className="muted">{label}</p>;
+  return (
+    <p className="loading" role="status">
+      <span className="spinner" aria-hidden="true" />
+      <span>{label}</span>
+    </p>
+  );
 }
 
 const STATUS_LABELS: Record<JobStatus, string> = {

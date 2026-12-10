@@ -112,7 +112,7 @@ test("V2/V3: typed nodes, provenance, table and bounded expansion come from stor
   await expect(detail).toBeVisible();
   await expect(detail.getByTestId("brain-graph-provenance")).toContainText("研究问题");
   await expect(detail.getByTestId("brain-graph-provenance").getByRole("link", { name: "查看来源" }))
-    .toHaveAttribute("href", new RegExp(`/projects/${id}#project-questions`));
+    .toHaveAttribute("href", new RegExp(`/projects/${id}/planning#project-questions`));
   await expect(detail).toContainText("派生");
 
   await detail.getByTestId("brain-graph-expand").click();

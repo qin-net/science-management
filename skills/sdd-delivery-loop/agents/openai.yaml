@@ -1,0 +1,4 @@
+interface:
+  display_name: "SDD 交付闭环"
+  short_description: "规格驱动地把需求切成可验收、带真实证据的交付切片，禁止 mock 冒充完成"
+  default_prompt: "Use $sdd-delivery-loop to turn this requirement into an acceptance-tested delivery slice."

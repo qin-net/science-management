@@ -30,13 +30,13 @@
 }
 
 .area {
-  fill: rgba(34, 211, 238, 0.2);
-  stroke: var(--cyan);
+  fill: color-mix(in srgb, var(--blue) 14%, transparent);
+  stroke: var(--blue);
   stroke-width: 2;
 }
 
 .point {
-  fill: var(--cyan);
+  fill: var(--blue);
 }
 
 .label {

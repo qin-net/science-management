@@ -144,11 +144,19 @@ export function ProjectMaterials({ projectId, canWrite, refresh }: {
       </div>
       <nav className="row project-material-links" aria-label="项目资料入口">
         <a href="#project-information">研究目标与背景</a>
-        <a href="#project-questions">研究问题与假设{data && `（${data.hypotheses} 条假设）`}</a>
-        <a href="#project-papers">文献{data && `（${data.papers}）`}</a>
-        <a href="#project-experiments">实验{data && `（${data.experiments}）`}</a>
-        <a href="#project-meetings">组会{data && `（${data.meetings}）`}</a>
-        <a href="#project-reports">项目周报</a>
+        <a href={`/projects/${projectId}/planning#project-questions`}>
+          研究问题与假设{data && `（${data.hypotheses} 条假设）`}
+        </a>
+        <a href={`/projects/${projectId}/literature#project-papers`}>
+          文献{data && `（${data.papers}）`}
+        </a>
+        <a href={`/projects/${projectId}/experiments#project-experiments`}>
+          实验{data && `（${data.experiments}）`}
+        </a>
+        <a href={`/projects/${projectId}/meetings#project-meetings`}>
+          组会{data && `（${data.meetings}）`}
+        </a>
+        <a href={`/projects/${projectId}/experiments#project-reports`}>项目周报</a>
       </nav>
       <DeliveryPack projectId={projectId} />
       {resource.loading && <Loading />}

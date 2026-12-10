@@ -10,7 +10,7 @@
   - 对 n<2、非有限值、零方差、完全相同的样本、极小样本返回显式状态/警告。
   - 在现有实验对比/图表区域增加“统计检验”表，允许切换 Welch 与 Mann–Whitney，保留原表格和横条图。
 - 非目标：
-  - 不做多重比较校正、不推算趋势、不做等效性/优效性检验、不自动选择检验方法。
+  - 只对同一响应内的多个指标做 Holm–Bonferroni 校正，不推算趋势、不做等效性/优效性检验、不自动选择检验方法。
   - 不执行外部实验，不新增数据库迁移，不引入 scipy/numpy/统计第三方包或 LLM 调用。
   - 不改变 specs/036 已冻结的指标登记与点值对比契约。
 
@@ -20,7 +20,7 @@
 2. 点击“比较指标”后，原有差值表、横条图和输入对照保持不变；下方新增“统计检验”表。
 3. 表格逐指标显示：指标名/单位、两组 n、两组“均值 ± 样本标准差”、差值（对比 − 基线）、95% bootstrap 置信区间、p 值及所用方法、Cohen's d、逐指标警告。
 4. 用户可在“检验方法”下拉框切换 Welch t 检验 / Mann–Whitney U 检验；切换后重新请求同一组数据，表格即时更新。
-5. 只有一条记录时：差值仍显示，p 值、置信区间和效应量为“—”，并提示“样本量不足，仅描述”。零方差时 p 值为“—”，提示“方差为零”。任一指标存在警告时逐行展示；表下方固定提示“未做多重比较校正”。
+5. 只有一条记录时：差值仍显示，p 值、置信区间和效应量为“—”，并提示“样本量不足，仅描述”。零方差时 p 值为“—”，提示“方差为零”。任一指标存在警告时逐行展示；表下方固定展示顶层警告：有多个可计算 p 值时说明已按 Holm–Bonferroni 在同一响应内校正，只有一个时说明未发生校正，没有可计算 p 值时不声称校正。
 6. 空/加载/失败状态：加载中显示既有 `Loading`；请求失败显示 `ErrorNotice` 并可重试；所选记录没有指标时表格显示空提示。
 7. 权限：项目 viewer 可读，归档项目仍可读；项目外成员得到 404。记录失败（failed）的运行不参与样本，接口在 `excluded_failed_ids` 和顶层警告中说明。
 8. 页面文案为中文，沿用现有 className（`stack`/`row`/`muted small`/`list`）和 `data-testid` 约定，新表使用 `data-testid="experiment-stats"`。
@@ -54,13 +54,13 @@
 {
   "baseline_ids": ["..."], "candidate_ids": ["..."], "excluded_failed_ids": [],
   "method": "welch", "method_label": "Welch t 检验", "seed": 20261203,
-  "warnings": ["未做多重比较校正"],
+  "warnings": [],
   "metrics": [{
     "name": "Accuracy", "unit": "%",
     "baseline": {"run_ids": ["..."], "values": [80.0], "n": 1, "mean": 80.0, "sd": null, "status": "insufficient"},
     "candidate": {"run_ids": ["..."], "values": [87.0], "n": 1, "mean": 87.0, "sd": null, "status": "insufficient"},
     "difference": 7.0, "ci_low": null, "ci_high": null,
-    "statistic": null, "df": null, "p_value": null,
+    "statistic": null, "df": null, "p_value": null, "adjusted_p_value": null,
     "method": "welch", "method_label": "Welch t 检验", "effect_size": null,
     "status": "descriptive", "warnings": ["无法计算效应量", "样本量不足，仅描述"]
   }]
@@ -75,7 +75,7 @@
 
 ## 4. 验收标准
 
-- Given 两条已完成运行、每组仅一条指标值，When 点击“比较指标”，Then 统计检验表显示 n=1/1、差值、`—` 的 CI/p/效应量，且含“样本量不足，仅描述”和“未做多重比较校正”。
+- Given 两条已完成运行、每组仅一条指标值，When 点击“比较指标”，Then 统计检验表显示 n=1/1、差值、`—` 的 CI/p/校正后 p/效应量，且含“样本量不足，仅描述”；顶层警告不声称做过校正。
 - Given 每组两条同值运行，When 用默认 Welch 请求统计接口，Then 两组 `sd=0.0`、`p_value` 为 `null`、含“方差为零”，响应中不含 NaN/inf；切换到 Mann–Whitney 时秩检验可给出近似 p 值，但仍保留该警告。
 - Given 某指标只在一侧登记，Then 该指标仍出现，另一侧 n=0、差值为 `null`，并提示样本不足。
 - Given 失败运行被选中，Then 它不出现在样本值中，`excluded_failed_ids` 列出它并带排除警告。
@@ -87,7 +87,7 @@
 
 ## 5. 技术决策与风险
 
-- 方法选择：Welch 不假设等方差，适合两组 n 不等；Mann–Whitney 提供秩检验选项。p 值不自动择优、不做多重比较校正，避免掩盖假阳性；显著性与样本量一起展示。
+- 方法选择：Welch 不假设等方差，适合两组 n 不等；Mann–Whitney 提供秩检验选项。p 值不自动择优；同一响应内的多个指标用 Holm–Bonferroni 校正并同时展示原始与校正后 p 值，避免掩盖假阳性；显著性与样本量一起展示。
 - Cohen's d 使用合并方差，方向与差值一致；它是描述性效应量，不因切换到 Mann–Whitney 而变成秩效应量。
 - bootstrap 使用固定默认种子和 2000 次重采样，保证可复现；它只描述均值差的不确定性，不替代假设检验。
 - Mann–Whitney 只有正态近似（含连续性/并列校正），极小样本或有大量并列时 p 值可能明显偏离精确置换 p；规格与警告均写明这一限制。

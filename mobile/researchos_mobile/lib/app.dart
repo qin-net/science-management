@@ -97,11 +97,11 @@ class _BootScreen extends StatelessWidget {
               height: 76,
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: Icon(
                 Icons.science_outlined,
-                size: 40,
+                size: 36,
                 color: Theme.of(context).colorScheme.onPrimaryContainer,
               ),
             ),

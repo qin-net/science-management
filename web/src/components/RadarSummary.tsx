@@ -28,7 +28,7 @@ export function RadarSummary({ workspaceId }: { workspaceId: string }) {
     {data.error && <ErrorNotice error={data.error} onRetry={data.reload} />}
     {data.data?.length === 0 && <p>工作区还没有文献快照。可在项目页手动采样或启用每日采样。</p>}
     {!!data.data?.length && <ul className="list">{data.data.map((item) => <li key={item.id} className="list-item">
-      <Link href={`/projects/${item.project_id}#literature-radar`}>{item.project_name} ·「{item.scope.query}」</Link>
+      <Link href={`/projects/${item.project_id}/literature#literature-radar`}>{item.project_name} ·「{item.scope.query}」</Link>
       <div className="muted small">{formatTime(item.created_at)} · 年份 {item.scope.year_from ?? "不限"} 至 {item.scope.year_to ?? "不限"} · 每源最多 {item.scope.limit} 条
         {item.schedule && " · 定时采样"}
       </div>

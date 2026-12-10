@@ -61,7 +61,7 @@ test("TEAM-04/05/06: a seeded workspace shows the hub, report and a reasoned rec
   await member.goto(projectUrl);
   await addTask(member, "Member benchmark task");
 
-  await page.goto("/");
+  await page.goto("/team");
   const hub = page.getByTestId("team-hub");
   await expect(hub.getByTestId("team-hub-project").filter({ hasText: "Graph collaboration lab" }))
     .toBeVisible();
@@ -95,7 +95,7 @@ test("TEAM-04/05/06: a seeded workspace shows the hub, report and a reasoned rec
 
 test("TEAM-04/05/06: an empty workspace explains each empty list", async ({ page }) => {
   await signUp(page);
-  await page.goto("/");
+  await page.goto("/team");
   await expect(page.getByTestId("team-hub-empty")).toHaveText("这个工作区还没有项目。");
   await expect(page.getByTestId("team-report-empty")).toHaveText("该窗口没有团队活动。");
   await expect(page.getByTestId("team-recommendations-empty")).toContainText(

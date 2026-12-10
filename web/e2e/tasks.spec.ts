@@ -204,7 +204,9 @@ test("M4: a stale edit is refused, says so, and keeps what was typed", async ({ 
   await expect(column(page, "todo").getByTestId("task-title")).toHaveText("第一次修改");
 
   await edit(other, "第二个人的修改");
-  await expect(other.locator('.notice.error[role="alert"]')).toContainText("内容已被他人修改");
+  await expect(
+    other.locator('.notice.error[role="alert"]').filter({ hasText: "内容已被他人修改" }),
+  ).toBeVisible();
   await expect(column(other, "todo").getByTestId("task").getByLabel("标题", { exact: true })).toHaveValue(
     "第二个人的修改",
   );
@@ -369,12 +371,14 @@ test("M11: paging reaches older tasks and resetting the filter returns to the fi
   const todo = column(page, "todo");
   await expect(todo.getByTestId("task")).toHaveCount(50);
   await page.getByRole("button", { name: "下一页任务" }).click();
+  await expect(todo.getByTestId("task")).toHaveCount(1);
   await expect(todo.getByTestId("task-title")).toHaveText("Task 0");
   await expect(todo.getByTestId("task-count")).toHaveText("51");
   await page.getByTestId("tasks-filter").selectOption("none");
   await expect(todo.getByTestId("task")).toHaveCount(50);
   await expect(page.getByRole("button", { name: "上一页任务" })).toHaveCount(0);
   await page.getByRole("button", { name: "下一页任务" }).click();
+  await expect(todo.getByTestId("task")).toHaveCount(1);
   await expect(todo.getByTestId("task-title")).toHaveText("Task 0");
   page.once("dialog", dialog => dialog.accept());
   await todo.getByTestId("task-delete").click();

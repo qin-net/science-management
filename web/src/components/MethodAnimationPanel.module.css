@@ -1,17 +1,17 @@
 .flow {
   height: 360px;
   overflow: hidden;
-  border: 1px solid #2b3d4e;
-  border-radius: 12px;
-  background: #101a24;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
 }
 
 .node {
   padding: 8px 10px;
-  border: 1px solid #35506a;
-  border-radius: 10px;
-  background: #16222e;
-  color: #dbe7f1;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
   font-size: 12px;
   box-shadow: none;
 }
@@ -31,43 +31,34 @@
 }
 
 .nodeBody span {
-  color: #9fb3c5;
+  color: var(--muted);
   font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.node_input {
-  border-color: #4f7f9c;
-}
-
-.node_output {
-  border-color: #7aa37a;
-}
-
+.node_input { border-inline-start: 3px solid var(--cyan); }
+.node_output { border-inline-start: 3px solid var(--green); }
 .node_block,
-.node_conv {
-  border-color: #b58b53;
-}
-
+.node_conv { border-inline-start: 3px solid var(--amber); }
 .node_stack {
-  border-color: #8c6bb1;
+  border-inline-start: 3px solid var(--purple);
   border-style: dashed;
 }
 
 .node_dense,
 .node_loop {
-  border-color: #62c9cf;
+  border-color: var(--blue);
 }
 
 .active {
-  border-color: #62c9cf !important;
-  box-shadow: 0 0 0 2px rgba(98, 201, 207, 0.38);
+  border-color: var(--blue) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 30%, transparent);
 }
 
 .activeEdge {
-  stroke: #62c9cf;
+  stroke: var(--blue);
 }
 
 .controls {
@@ -79,26 +70,26 @@
 
 .stepText {
   padding: 10px 12px;
-  border: 1px solid #2b3d4e;
-  border-radius: 10px;
-  background: #121d27;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
 }
 
 .barsWrap svg {
   width: 100%;
   height: 190px;
-  border: 1px solid #2b3d4e;
-  border-radius: 12px;
-  background: #101a24;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
 }
 
 .bar {
-  fill: #2f4a60;
+  fill: var(--line);
   transition: fill 0.2s ease;
 }
 
 .barActive {
-  fill: #62c9cf;
+  fill: var(--blue);
   transition: fill 0.2s ease;
 }
 

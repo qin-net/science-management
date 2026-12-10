@@ -116,7 +116,7 @@ function ProjectWritingProgress({ projectId, writing }: {
     <div className={styles.progress} data-testid="project-writing-progress">
       <div className={styles.readout}>
         <strong>写作进度</strong>
-        <Link className="small" href={`/projects/${projectId}#project-questions`}>查看稿件</Link>
+        <Link className="small" href={`/projects/${projectId}/planning#project-questions`}>查看稿件</Link>
       </div>
       {writing.manuscripts === 0 ? (
         <span className="muted small">暂无稿件</span>
@@ -189,7 +189,7 @@ function ProjectProgress({ progress, project }: {
             <span className="muted small">
               {milestoneCount ? `已验收 ${milestones.accepted} / ${milestoneCount}` : "暂无里程碑"}
             </span>
-            <Link className="small" href={`/projects/${project.id}#milestones`}>查看里程碑</Link>
+            <Link className="small" href={`/projects/${project.id}/planning#milestones`}>查看里程碑</Link>
           </div>
           {milestoneCount > 0 && (
             <>
@@ -233,7 +233,7 @@ export function NextMeeting({ data }: { data: OverviewData }) {
       ) : (
         <div className="stack">
           <div className="row-between">
-            <Link href={`/projects/${meeting.project_id}`} data-testid="next-meeting-title">
+            <Link href={`/projects/${meeting.project_id}/meetings#project-meetings`} data-testid="next-meeting-title">
               {meeting.title}
             </Link>
             <strong data-testid="next-meeting-countdown">{countdown(meeting.seconds_until)}</strong>
@@ -264,7 +264,7 @@ export function NextSubmission({ data }: { data: OverviewData }) {
         <div className="stack">
           <div className="row-between">
             <Link
-              href={`/projects/${submission.project_id}`}
+              href={`/projects/${submission.project_id}/meetings#project-submissions`}
               data-testid="next-submission-venue"
             >
               {submission.venue}
@@ -306,7 +306,7 @@ export function MyTasks({ data }: { data: OverviewData }) {
             <li className="list-item" key={task.id} data-testid="my-task">
               <div className="row-between">
                 <Link
-                  href={`/projects/${task.project_id}`}
+                  href={`/projects/${task.project_id}/planning#tasks`}
                   data-testid="my-task-title"
                 >
                   {task.title}
@@ -351,7 +351,7 @@ export function RecentEvents({ data }: { data: OverviewData }) {
               {event.project_name ?? "已删除的项目"}：
               {event.project_id && event.milestone_id && event.milestone_version ? (
                 <Link data-testid="overview-milestone-link"
-                  href={`/projects/${event.project_id}?${new URLSearchParams({
+                  href={`/projects/${event.project_id}/planning?${new URLSearchParams({
                     milestone: event.milestone_id, milestone_version: String(event.milestone_version),
                   })}#milestones`}>
                   {EVENT_LABELS[event.event_type] ?? event.event_type}
@@ -386,32 +386,34 @@ export function Activity({ data }: { data: OverviewData }) {
         共 {sum} 次操作
         {sum === 0 && "（这 14 天没有活动）"}
       </p>
-      <table className="small" data-testid="activity-table">
-        <thead>
-          <tr>
-            <th>日期（UTC）</th>
-            <th>合计</th>
-            <th>文献</th>
-            <th>笔记</th>
-            <th>任务</th>
-            <th>项目</th>
-            <th>组会</th>
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((day) => (
-            <tr key={day.date} data-testid="activity-day" data-date={day.date}>
-              <td>{day.date}</td>
-              <td data-key="total">{day.total}</td>
-              <td data-key="papers">{day.papers}</td>
-              <td data-key="notes">{day.notes}</td>
-              <td data-key="tasks">{day.tasks}</td>
-              <td data-key="projects">{day.projects}</td>
-              <td data-key="meetings">{day.meetings}</td>
+      <div className="table-scroll">
+        <table className="small" data-testid="activity-table">
+          <thead>
+            <tr>
+              <th>日期（UTC）</th>
+              <th>合计</th>
+              <th>文献</th>
+              <th>笔记</th>
+              <th>任务</th>
+              <th>项目</th>
+              <th>组会</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {days.map((day) => (
+              <tr key={day.date} data-testid="activity-day" data-date={day.date}>
+                <td>{day.date}</td>
+                <td data-key="total">{day.total}</td>
+                <td data-key="papers">{day.papers}</td>
+                <td data-key="notes">{day.notes}</td>
+                <td data-key="tasks">{day.tasks}</td>
+                <td data-key="projects">{day.projects}</td>
+                <td data-key="meetings">{day.meetings}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
