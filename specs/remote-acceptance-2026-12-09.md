@@ -1,6 +1,6 @@
 # 远端验收报告（2026-12-09）
 
-本报告记录 ResearchOS 在独立远端验收机上的 PostgreSQL 后端全量测试、Chromium 全量浏览器回归和静态检查。验收基线为提交 `45284c6`，验收改动提交在 `acceptance/remote-2026-12-09` 分支。
+本报告记录 ResearchOS 在独立远端验收机上的 PostgreSQL 后端全量测试、Chromium 全量浏览器回归和静态检查。验收基线为提交 `45284c6`，验收改动提交在 `acceptance/remote-2026-12-09` 分支；2026-12-10 补齐测试缺口并启用门控样本后重跑了全量，结果以本节为准。
 
 ## 环境
 
@@ -14,7 +14,7 @@
 | 浏览器 | Playwright 1.64.1 Chromium，`workers=1`，无重试 |
 | 数据库 | 嵌入式 PostgreSQL 16.2（`pgserver`）+ pgvector，套接字位于 `data/pg-e2e` |
 | 服务 | API `:8100`；假模型/假上游控制 `:8101`；解析、通知、分析 worker |
-| 外部依赖 | 模型与检索上游均为本地 fixture；未设置 `E2E_VERSITYGW`、`E2E_PRIVATE_MODEL_DIR`、`E2E_PANDOC` |
+| 外部依赖 | 模型与检索上游均为本地 fixture；本轮启用 VersityGW 1.11.0（S3）、私有 E5 权重、Pandoc 3.1.3、Tesseract 与真实论文样本；其余外部服务按滚动矩阵单独验证 |
 
 浏览器栈由 `scripts/e2e.py` 一次性启动和停止：迁移、API、三个 worker、生产 Web 构建、Chromium 用例，使用独立数据库与存储，不接触开发数据。
 
@@ -22,29 +22,29 @@
 
 | 检查 | 命令 | 结果 | 耗时 |
 | --- | --- | --- | --- |
-| 后端全量 | `cd backend && .venv/bin/python -m pytest -q -p no:cacheprovider` | **1991 passed, 26 skipped, 0 failed**（19 warnings） | 38:05 |
-| Chromium 全量 | `bash scripts/setup.sh` 后 `backend/.venv/bin/python scripts/e2e.py` | **316 passed, 3 skipped, 0 failed**（319 项） | 34.4 分钟 |
-| 秘密扫描 | `.venv/bin/python scripts/check_secrets.py` | 1009 个文件，0 问题 | — |
-| 需求映射 | `.venv/bin/python scripts/check_requirements.py` | 152 个 ID / 152 行，0 问题 | — |
-| 模型 schema | `.venv/bin/python scripts/check_model_schemas.py` | 30 组，0 不匹配 | — |
-| ruff | `.venv/bin/ruff check .` | All checks passed | — |
+| 后端全量 | `cd backend && .venv/bin/python -m pytest -q -p no:cacheprovider` | **2211 passed, 22 skipped, 0 failed**（19 warnings）；行覆盖 91.5%、分支 82.7% | 45:59 |
+| Chromium 全量 | `backend/.venv/bin/python scripts/e2e.py`（S3 + E5 + Pandoc + 真实论文） | **319 passed, 0 skipped, 0 failed** | 35.3 分钟 |
+| 秘密扫描 | `backend/.venv/bin/python scripts/check_secrets.py` | 1029 个文件，0 问题 | — |
+| 需求映射 | `backend/.venv/bin/python scripts/check_requirements.py` | 152 个 ID / 152 行，0 问题 | — |
+| 模型 schema | `backend/.venv/bin/python scripts/check_model_schemas.py` | 30 组，0 不匹配 | — |
+| ruff | `cd backend && .venv/bin/ruff check .` | All checks passed | — |
 | mypy | `.venv/bin/mypy` | 208 个源文件，无问题 | — |
 | Web 类型检查 | `npm run typecheck` | 通过 | — |
 | Web 生产构建 | `npm run build` | 通过（Next.js 16.4.6） | — |
 
-### 跳过的浏览器用例（3）
+### 门控用例
 
-| 用例 | 原因 |
-| --- | --- |
-| `ask.spec.ts` K1：长项目问题取最后一页并打开引用区间 | 需要本地 E5 权重（`E2E_PRIVATE_MODEL_DIR` 未设置） |
-| `export.spec.ts` C3：APA 与两版 GB/T 7714 下载 | 需要 Pandoc（`E2E_PANDOC` / `PANDOC_BINARY` 未设置） |
-| `reader.spec.ts` D1：真实论文的文本块 | 样本 `samples/pdfs/1706.03762.pdf` 未随仓库提供 |
+浏览器全量 **0 跳过**：此前跳过的 K1（私有 E5 检索）、C3（Pandoc 导出）、D1（真实论文解析）均已真实执行并通过。K1 初跑时暴露了测试环境问题（启用 E5 时未启动 analysis worker；`late-fact.pdf` 未超过上下文预算；假模型固定引用第 1 个来源），修复见 [`test-gap-closure.md`](test-gap-closure.md) 6.5。
 
-后端 26 个跳过均为可选运行时/样本门控（本地 E5 权重、tesseract、PDF 运行时、真实论文样本等），不是失败。
+后端 22 个跳过均为可选运行时/样本门控（未常驻的 Redis/MLflow/Jupyter/GROBID/Keycloak/Temporal/Neo4j、ASR/TTS 模型等），不是失败；这些服务中的 Redis、MLflow、Jupyter、GROBID、Keycloak、Temporal、Neo4j/Graphiti、VersityGW 已在滚动验证中逐项跑通。
+
+### 测试缺口补齐（2026-12-10）
+
+新增 210 项确定性用例（11 个分支测试文件 + 4 个 API/客户端批次），后端行覆盖从 88% 提升到 91.5%、分支从 77% 提升到 82.7%，低于 80% 的文件从 42 个降到 9 个（全部为无法常驻的外部服务/重型模型）。批次、真实服务滚动矩阵与逐文件原因见 [`test-gap-closure.md`](test-gap-closure.md)。
 
 ### 最终一次全量回归的稳定性
 
-全量回归在一次中间运行中只有 `matrix-trend` 失败：测试辅助函数用大小写不敏感的 `getByText("imagenet")` 同时匹配了 `ImageNet` 与 `imagenet`。改为在对应论文行内定位后，该用例单独通过；随后 319 项全量重跑 **0 失败**。此外早期定向批次发现并修复了下列产品缺陷和测试选择器问题。
+全量回归在一次中间运行中只有 `matrix-trend` 失败：测试辅助函数用大小写不敏感的 `getByText("imagenet")` 同时匹配了 `ImageNet` 与 `imagenet`。改为在对应论文行内定位后，该用例单独通过；最终启用全部门控后 319 项 **0 失败**。此外早期定向批次发现并修复了下列产品缺陷和测试选择器问题。
 
 ## 验收中发现并修复的问题
 
@@ -65,16 +65,17 @@
 
 ## 未覆盖与限制
 
-- 本次浏览器栈使用本地假模型和假检索上游；真实 IEEE/ACM、PubMed、Semantic Scholar、DBLP、OpenAlex 联机路径，真实 PaperAgent 实例、Presenton、完整 JupyterHub、WhisperX/FunASR/CosyVoice 模型、Docling/GROBID/tesseract 运行时仍不在本次范围内。
-- Pandoc 与私有 E5 权重未安装，对应 3 个浏览器用例按设计跳过。
+- 浏览器栈仍使用本地假模型和假检索上游；真实 IEEE/ACM、PubMed、Semantic Scholar、DBLP、OpenAlex 联机路径与真实 PaperAgent 实例未在浏览器全链路中联机。
+- 可选外部服务按内存滚动验证：Redis、MLflow、Jupyter、GROBID、Keycloak、Temporal、Neo4j/Graphiti、VersityGW 均已跑通；RAGFlow（>4 GB）、Presenton（需外部 LLM）、WhisperX/FunASR/CosyVoice（模型与 CPU 推理）受 3.7 GiB 验收机限制未能常驻。
 - 仅验证 Chromium 无头模式，未覆盖 Firefox/WebKit 和真机移动端；Flutter 客户端仍需真机验收。
-- 验收机为 2 vCPU / 3.7 GiB，浏览器用例串行执行；全量耗时约 34 分钟。
+- 验收机为 2 vCPU / 3.7 GiB，浏览器用例串行执行；全量耗时约 35 分钟。
 
 ## 日志
 
 以下文件保留在验收机 `/home/ubuntu`：
 
-- `accept-backend-full2.log`：后端全量 pytest。
-- `accept-e2e-final2.log`：最终 Chromium 全量（含逐请求 JSON 日志，约 15 MB）。
-- `accept-checks-final.log`：秘密、需求、schema、ruff、mypy、类型检查与构建。
+- `accept-coverage-final3.log` / `coverage-final3.json`：最终后端全量与逐文件覆盖率。
+- `accept-e2e-final4.log`：最终 Chromium 全量（含逐请求 JSON 日志，约 15 MB）。
+- `accept-e2e-k1-final.log`、`accept-e2e-target-final.log`：K1 与 S020/S037 的定向修复验证。
+- `accept-coverage.log`、`accept-e2e-final2.log`、`accept-checks-final.log`：基线轮次的后端、浏览器与静态检查。
 - `accept-e2e-target3.log`、`accept-e2e-targeted{,2,3,4}.log`、`accept-e2e-mat4.log`：定向回归与缺陷定位。

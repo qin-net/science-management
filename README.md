@@ -6,9 +6,9 @@
 
 ## 当前状态
 
-需求映射共 152 项：152 项「完成」、0 项「进行中」、0 项「阻塞」。远端 PostgreSQL 后端全量与 Chromium 全量回归均已完成（2026-12-09）：后端 1991 通过 / 26 跳过 / 0 失败，Chromium 316 通过 / 3 跳过 / 0 失败；环境、日志、跳过原因与仍需真实外部服务的限制见[远端验收报告](specs/remote-acceptance-2026-12-09.md)。PaperAgent（WRITE-05）经所有者授权后改为固定提交的外部服务接入，不再阻塞。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
+需求映射共 152 项：152 项「完成」、0 项「进行中」、0 项「阻塞」。远端 PostgreSQL 后端全量与 Chromium 全量回归均已完成（2026-12-10）：后端 2211 通过 / 22 跳过 / 0 失败（行覆盖 91.5%、分支 82.7%），Chromium 319 通过 / 0 跳过 / 0 失败；环境、日志、跳过原因与仍需真实外部服务的限制见[远端验收报告](specs/remote-acceptance-2026-12-09.md)与[测试缺口收尾计划](specs/test-gap-closure.md)。PaperAgent（WRITE-05）经所有者授权后改为固定提交的外部服务接入，不再阻塞。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
 
-第 19 轮集成的完整报告（组件、证据、未完成项、审查顺序）见 [`specs/round-nineteen-integration-report.md`](specs/round-nineteen-integration-report.md)。该轮把文档推荐但此前未接的开源能力落到了代码：OIDC/Keycloak（Authlib PKCE）、LangGraph、MLflow、LightRAG/Graphiti/RAGFlow、FunASR/WhisperX/CosyVoice、DVC、Temporal、Redis 协调、JupyterHub、Presenton 与 PaperAgent 外部服务适配；重型服务在未配置时一律显式返回 unavailable，不伪造结果。远端验收（212.64.14.155）已完成后端三轮：206 + 303 + 83 个测试通过，0058→0066 降级/升级与迁移漂移检查通过。2026-12-09 在另一台 2 vCPU / 3.7 GiB 验收机上补齐 Chromium 全量回归（316 通过 / 3 跳过 / 0 失败，34.4 分钟）与后端全量（1991 通过 / 26 跳过 / 0 失败），详见[远端验收报告](specs/remote-acceptance-2026-12-09.md)。
+第 19 轮集成的完整报告（组件、证据、未完成项、审查顺序）见 [`specs/round-nineteen-integration-report.md`](specs/round-nineteen-integration-report.md)。该轮把文档推荐但此前未接的开源能力落到了代码：OIDC/Keycloak（Authlib PKCE）、LangGraph、MLflow、LightRAG/Graphiti/RAGFlow、FunASR/WhisperX/CosyVoice、DVC、Temporal、Redis 协调、JupyterHub、Presenton 与 PaperAgent 外部服务适配；重型服务在未配置时一律显式返回 unavailable，不伪造结果。远端验收（212.64.14.155）已完成后端三轮：206 + 303 + 83 个测试通过，0058→0066 降级/升级与迁移漂移检查通过。2026-12-10 在另一台 2 vCPU / 3.7 GiB 验收机上启用 S3、私有 E5、Pandoc 与真实论文样本后重跑：Chromium 319 通过 / 0 跳过 / 0 失败（35.3 分钟），后端 2211 通过 / 22 跳过 / 0 失败（行覆盖 91.5%、分支 82.7%），详见[远端验收报告](specs/remote-acceptance-2026-12-09.md)。
 
 | 已实现并有检查 | 未实现或未验证 |
 | --- | --- |
