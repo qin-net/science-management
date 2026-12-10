@@ -149,7 +149,7 @@ test("S2: view toggles, typed nodes, node detail, evidence and bounded expansion
   await expect(panel.locator('[data-node-type="method"]')).toHaveCount(0);
 
   // Selecting a node opens its detail: type, title, evidence and routes.
-  await rows.filter({ hasText: "Does the treatment change the score?" })
+  await panel.locator('[data-node-type="question"]')
     .getByTestId("brain-star-map-row-select").click();
   const detail = panel.getByTestId("brain-star-map-detail");
   await expect(detail).toBeVisible();

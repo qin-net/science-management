@@ -75,7 +75,7 @@ test("roles, capabilities and expiry drive shared-literature access", async ({ p
   await page.getByRole("button", { name: "添加协作成员", exact: true }).click();
   const guestRow = page.getByTestId("team-member-row").filter({ hasText: guest.email });
   await expect(guestRow).toBeVisible();
-  await expect(guestRow.getByText("外部协作者")).toBeVisible();
+  await expect(guestRow.locator('select[name="team_research_role"]')).toHaveValue("external");
 
   // The owner creates a shared view and adds one of the two papers.
   await page.getByLabel("共享视图名称").fill("团队共享方向");

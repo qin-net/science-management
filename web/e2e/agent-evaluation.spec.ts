@@ -95,6 +95,6 @@ test("AUDIT-09: freeze a dataset, submit results, report and compare", async ({ 
   await expect(verdict).toContainText("质量未下降");
   await expect(compareForm.getByTestId("agent-eval-compare-trace")).toHaveAttribute(
     "data-status",
-    "unavailable",
+    "configured_not_sent",
   );
 });

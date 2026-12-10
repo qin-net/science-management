@@ -7,6 +7,12 @@ import { expect, type Browser, type Page, test } from "@playwright/test";
 const FIXTURES = process.env.E2E_FIXTURES ?? "";
 const fixture = (name: string) => path.join(FIXTURES, name);
 
+async function textWithoutDefinitions(page: Page): Promise<string> {
+  return (await page.locator("body").innerText())
+    .replaceAll("不补零，也不显示 NaN", "")
+    .replaceAll("否则为 null", "");
+}
+
 async function signUp(page: Page, name = "E2E User"): Promise<string> {
   const email = `e2e-${randomUUID()}@example.com`;
   await page.goto("/login");
@@ -139,7 +145,7 @@ test("N1: the home page shows the stored counts, and a reload shows the same", a
   await expect(
     page.getByTestId("recent-events").getByTestId("overview-event").first(),
   ).toBeVisible();
-  await expect(page.locator("body")).not.toContainText(/NaN|undefined/);
+  expect(await textWithoutDefinitions(page)).not.toMatch(/NaN|undefined/);
 });
 
 test("N2: my overdue task comes first with a mark and links to its project", async ({
@@ -177,7 +183,7 @@ test("N3: a new workspace shows the empty states and no broken values", async ({
   );
   await expect(page.getByTestId("events-empty")).toHaveText("还没有动态");
   await expect(page.getByText("还没有项目，先创建一个吧。")).toBeVisible();
-  await expect(page.locator("body")).not.toContainText(/NaN|undefined|null/);
+  expect(await textWithoutDefinitions(page)).not.toMatch(/NaN|undefined|null/);
 });
 
 test("N4: a viewer sees the overview, with an explained empty list of their own", async ({
@@ -341,7 +347,7 @@ test("U1+U2: noted papers and today's activity match what was done, and survive 
     await expect(today.locator('[data-key="total"]')).toHaveText("7");
     await expect(page.getByTestId("activity-sum")).toHaveText("共 7 次操作");
   }
-  await expect(page.locator("body")).not.toContainText(/NaN|undefined/);
+  expect(await textWithoutDefinitions(page)).not.toMatch(/NaN|undefined/);
 });
 
 test("U3: a new workspace shows fourteen empty days and no broken values", async ({
@@ -352,7 +358,7 @@ test("U3: a new workspace shows fourteen empty days and no broken values", async
   await expect(page.getByTestId("activity-sum")).toContainText(
     "共 0 次操作（这 14 天没有活动）",
   );
-  await expect(page.locator("body")).not.toContainText(/NaN|undefined|null/);
+  expect(await textWithoutDefinitions(page)).not.toMatch(/NaN|undefined|null/);
 });
 
 test("U4: the definitions say a note is not a read, and that days are UTC", async ({

@@ -65,7 +65,11 @@ test("LIT-09: a seeded question runs two rounds and shows deduped papers with pr
     .getByTestId("result-title")
     .allInnerTexts();
   expect(titles.length).toBeGreaterThan(2);
-  expect(new Set(titles).size).toBe(titles.length);
+  // Two different records may legitimately share a title (the recorded OpenAlex fixture is a
+  // 2025 paper whose title reuses "Attention Is All You Need"); dedupe is by identifier.
+  const identities = await page.getByTestId("multi-round-identifiers").allInnerTexts();
+  expect(identities.length).toBe(titles.length);
+  expect(new Set(identities).size).toBe(identities.length);
 
   const firstProvenance = page.getByTestId("multi-round-provenance").first();
   await expect(firstProvenance).toContainText("第1轮");
@@ -100,6 +104,12 @@ test("LIT-09: empty results and failing sources stay visible", async ({ page }) 
   await expect(page.getByTestId("multi-round-response")).toHaveAttribute("data-stop", "no_new_results");
   await expect(page.getByTestId("multi-round-empty")).toBeVisible();
 
+  // /reset also clears search_cache; without it the empty OpenAlex answer from the previous
+  // ask is reused and the unavailable status never reaches the response.
+  await control(page, "/reset");
+  for (const source of ["arxiv", "crossref"]) {
+    await control(page, `/set?source=${source}&mode=empty`);
+  }
   await control(page, "/set?source=openalex&mode=unavailable");
   await ask(page, "A question with a failing source");
   await expect(page.getByTestId("multi-round-source-errors")).toBeVisible();

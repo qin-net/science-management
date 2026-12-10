@@ -85,7 +85,9 @@ test("R2: an empty day says so without calling the model", async ({ page }) => {
   await expect(panel.getByTestId("daily-report-empty")).toHaveText("今天没有活动，未生成日报。");
   await expect(panel.getByTestId("daily-report-result")).toHaveCount(0);
   expect((await control(page, "/model-seen")).count).toBe(before);
-  const text = await page.locator("body").innerText();
+  // The home page also shows the digital twin rule ("否则为 null"), which is legitimate copy;
+  // only the report panel must be free of leaked JavaScript values.
+  const text = await panel.innerText();
   expect(text).not.toMatch(/NaN|undefined|null/);
 });
 

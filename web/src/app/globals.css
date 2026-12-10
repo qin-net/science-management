@@ -122,6 +122,8 @@ button.danger {
 }
 
 .shell-header {
+  position: relative;
+  z-index: 40;
   display: flex;
   align-items: center;
   gap: 16px;

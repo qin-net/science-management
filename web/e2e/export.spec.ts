@@ -98,7 +98,7 @@ test("X2: no papers disables export, and a paper without a title explains instea
   let downloads = 0;
   page.on("download", () => (downloads += 1));
   await page.getByTestId("export-bibtex").click();
-  await expect(page.locator(".notice.error[role='alert']")).toContainText(
+  await expect(page.locator(".notice.error[role='alert']").filter({ hasText: "没有带标题的文献可以导出" })).toContainText(
     "没有带标题的文献可以导出",
   );
   expect(downloads).toBe(0);
@@ -216,7 +216,7 @@ test("READ-10: exporting a selected subset sends exactly those paper_id values",
   await page.getByTestId("export-bibtex").click();
   const fullUrl = new URL((await fullRequest).url());
   expect(fullUrl.searchParams.getAll("paper_id")).toEqual([]);
-  await expect(page.locator(".notice.error[role='alert']")).toContainText(
+  await expect(page.locator(".notice.error[role='alert']").filter({ hasText: "没有带标题的文献可以导出" })).toContainText(
     "没有带标题的文献可以导出",
   );
 

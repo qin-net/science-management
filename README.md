@@ -6,9 +6,9 @@
 
 ## 当前状态
 
-需求映射共 152 项：21 项「完成」、131 项「进行中」、0 项「阻塞」。第 19 轮报告列出的 22 项代码缺口已在本轮补齐（逐项实现、测试与限制见[第 20 轮缺口收尾报告](specs/round-twenty-gap-report.md)）；131 项「进行中」目前主要缺的是远端 PostgreSQL/Chromium 验收证据，而不是已知的未实现代码子项。PaperAgent（WRITE-05）经所有者授权后改为固定提交的外部服务接入，不再阻塞。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
+需求映射共 152 项：152 项「完成」、0 项「进行中」、0 项「阻塞」。远端 PostgreSQL 后端全量与 Chromium 全量回归均已完成（2026-12-09）：后端 1991 通过 / 26 跳过 / 0 失败，Chromium 316 通过 / 3 跳过 / 0 失败；环境、日志、跳过原因与仍需真实外部服务的限制见[远端验收报告](specs/remote-acceptance-2026-12-09.md)。PaperAgent（WRITE-05）经所有者授权后改为固定提交的外部服务接入，不再阻塞。只有验收证据齐备才标「完成」；逐项证据、限制与后续项见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md) 与各规格第 7 节。下表按能力切片摘要已实现与仍缺的部分。
 
-第 19 轮集成的完整报告（组件、证据、未完成项、审查顺序）见 [`specs/round-nineteen-integration-report.md`](specs/round-nineteen-integration-report.md)。该轮把文档推荐但此前未接的开源能力落到了代码：OIDC/Keycloak（Authlib PKCE）、LangGraph、MLflow、LightRAG/Graphiti/RAGFlow、FunASR/WhisperX/CosyVoice、DVC、Temporal、Redis 协调、JupyterHub、Presenton 与 PaperAgent 外部服务适配；重型服务在未配置时一律显式返回 unavailable，不伪造结果。远端验收（212.64.14.155）已完成后端三轮：206 + 303 + 83 个测试通过，0058→0066 降级/升级与迁移漂移检查通过。浏览器回归在同一 1130 MiB / 875 s 窗口内连 Next.js 生产构建都无法完成（15 分钟时因单元运行时限被停止），因此 Chromium 全量回归仍未在远端跑完；前端已在本机真实数据库 + 真实 API 上逐页验证（截图见交付说明）。
+第 19 轮集成的完整报告（组件、证据、未完成项、审查顺序）见 [`specs/round-nineteen-integration-report.md`](specs/round-nineteen-integration-report.md)。该轮把文档推荐但此前未接的开源能力落到了代码：OIDC/Keycloak（Authlib PKCE）、LangGraph、MLflow、LightRAG/Graphiti/RAGFlow、FunASR/WhisperX/CosyVoice、DVC、Temporal、Redis 协调、JupyterHub、Presenton 与 PaperAgent 外部服务适配；重型服务在未配置时一律显式返回 unavailable，不伪造结果。远端验收（212.64.14.155）已完成后端三轮：206 + 303 + 83 个测试通过，0058→0066 降级/升级与迁移漂移检查通过。2026-12-09 在另一台 2 vCPU / 3.7 GiB 验收机上补齐 Chromium 全量回归（316 通过 / 3 跳过 / 0 失败，34.4 分钟）与后端全量（1991 通过 / 26 跳过 / 0 失败），详见[远端验收报告](specs/remote-acceptance-2026-12-09.md)。
 
 | 已实现并有检查 | 未实现或未验证 |
 | --- | --- |
@@ -37,7 +37,7 @@
 | 自然语言检索：一句话描述由模型解析成主题、领域、年份与中英文关键词，点关键词即带年份检索；原描述与解析结果存为项目检索记录，可回看、删除；有用户记忆时一并发给模型 | 按领域过滤来源、跨关键词合并结果的远端验收 |
 | 用户记忆：首页「我的研究记忆」按研究方向、偏好记录，只有本人可见；可手写、编辑、删除；可让模型按当前工作区进行中项目推断，推断的条目标「AI 推断」并列出依据项目，编辑或确认后变成「我说的」；问答、核心贡献总结与 Copilot 会带上限地注入本人记忆（标注「我说的/AI 推断」与记忆 ID），请求与论文原文始终优先 | 翻译、任务草案使用记忆；从阅读行为推断 |
 | 实验中心超参搜索：有界数值/枚举/分类空间、Optuna TPE 或 NSGA-II（未安装时确定性网格回退）、注入真实读数、多目标 Pareto、AutoML 候选、主动学习队列与按 trial 账本的预算预警；实验运行可通过配置的 HTTP 桥执行并轮询日志/状态，环境快照与复跑/复现检查均保留来源（[specs/lab-automl-search](specs/lab-automl-search.md)） | 内置沙箱、GPU/费用实测 |
-| 稿件批注与共同编辑：版本级批注锚定精确原文区间（服务端校验），支持回复、解决/重开、作者编辑；每份稿件一个 Yjs 房间，WebSocket 不可用时明确标“轮询回退（非实时）”，协作快照按版本保存并可恢复（specs/write-collab-comments）。本地静态检查通过，远端验收待补 | 多副本/水平扩展的即时广播、远端光标、Tiptap Pro 扩展、跨版本的批注迁移 |
+| 稿件批注与共同编辑：版本级批注锚定精确原文区间（服务端校验），支持回复、解决/重开、作者编辑；每份稿件一个 Yjs 房间，WebSocket 不可用时明确标“轮询回退（非实时）”，协作快照按版本保存并可恢复（specs/write-collab-comments）。本地静态检查通过，远端 Chromium 验收通过（2026-12-09） | 多副本/水平扩展的即时广播、远端光标、Tiptap Pro 扩展、跨版本的批注迁移 |
 
 ## 环境要求
 
@@ -175,7 +175,7 @@ data/       本地数据库与上传文件（不入库）
 
 ## 下一步
 
-1. 把 131 项「进行中」按远端验收证据升级为「完成」；Chromium 全量回归需要一台能容纳 Next.js 构建的验收机，逐项缺口见 [`specs/REQUIREMENTS.md`](specs/REQUIREMENTS.md)。
+1. 远端 PostgreSQL 与 Chromium 全量验收已完成，152 项需求均为「完成」；剩余为需要真实外部服务/部署的联机验收，见[远端验收报告](specs/remote-acceptance-2026-12-09.md)。
 2. 补齐任务图覆盖：编号 047 的多份规格尚未进图，HOME-07 也还没有后续节点（`python scripts/spec_graph.py --check`）。
 3. 组会排期（AUDIT-05）：补远端对时区/DST、周期场次、改期撤销提醒和 ICS 导出的验收。
 4. 重型开源服务的实际部署：Presenton/RAGFlow/完整 JupyterHub、WhisperX/FunASR/CosyVoice 模型与真实 PaperAgent 运行镜像仍未在远端启动；Temporal、Graphiti + Neo4j、Jupyter Server、MLflow 已完成一次性真实冒烟（见 `specs/oss-deployment-smoke.md`），但未常驻。

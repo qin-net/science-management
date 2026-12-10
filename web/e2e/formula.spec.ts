@@ -73,7 +73,7 @@ test("E1: symbols, shapes and the derivation carry page-linked quotes", async ({
   await generate(page, "Formula: y = W_q x + b.");
   await expect(page.getByTestId("formula-version")).toContainText("v1");
   const weight = section(page, "symbols").getByTestId("formula-symbol-row").filter({
-    hasText: "W_q",
+    has: page.getByTestId("formula-symbol-name").getByText("W_q", { exact: true }),
   });
   await expect(weight.getByTestId("formula-shape")).toContainText("d_model × d_k");
   await expect(weight.getByTestId("ask-evidence-text")).toContainText(

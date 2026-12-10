@@ -327,7 +327,11 @@ test("READ-04 shows original crops and captions and opens the source page", asyn
     .toBeGreaterThan(0);
   await expect(panel.getByText("Figure 1: Blue rectangle.")).toBeVisible();
   await expect(panel.getByText("Table 1: Results without a graphic.")).toBeVisible();
-  await expect(panel.getByText("仅识别到图表说明，未生成裁图。")).toBeVisible();
+  const tableImage = panel.getByRole("img", { name: "Table 1 原图" });
+  await tableImage.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() => tableImage.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
   await panel.getByRole("button", { name: "查看原页（第 2 页）" }).click();
   await waitForRender(page, 2);
 });

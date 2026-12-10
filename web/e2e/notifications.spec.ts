@@ -52,7 +52,14 @@ test("N1: a new user has an empty inbox and can save timezone-aware preferences"
   await expect(page.getByTestId("notification-preferences")).toBeVisible();
   await page.getByLabel("免打扰开始").fill("22:00");
   await page.getByLabel("免打扰结束").fill("07:00");
-  await page.getByLabel("时区").fill("Asia/Shanghai");
+  // Typing into a datalist leaves a native popup open in headless Chromium, which swallows
+  // the next synthetic click. Set the React-controlled value directly instead.
+  const timezone = page.getByTestId("notification-preferences").getByLabel("时区");
+  await timezone.evaluate((input: HTMLInputElement) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, "Asia/Shanghai");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   await page.getByRole("button", { name: "保存通知偏好" }).click();
   await expect(page.getByTestId("notification-prefs-saved")).toBeVisible();
 
@@ -61,7 +68,7 @@ test("N1: a new user has an empty inbox and can save timezone-aware preferences"
   await page.getByTestId("notification-bell").click();
   await page.getByRole("button", { name: "通知偏好" }).click();
   await expect(page.getByLabel("免打扰开始")).toHaveValue("22:00");
-  await expect(page.getByLabel("时区")).toHaveValue("Asia/Shanghai");
+  await expect(page.getByTestId("notification-preferences").getByLabel("时区")).toHaveValue("Asia/Shanghai");
 });
 
 test("N2: assigning a task notifies the recipient, who can read and open it", async ({

@@ -66,7 +66,7 @@ test("READ-16 S1-S3/S7: generates the page fallback on demand and jumps from a l
   await expect(panel(page).locator('[data-kind="page"]').nth(3)).toContainText("第 4 页");
   await expect(panel(page).locator('[data-kind="block"]')).toHaveCount(4);
 
-  const labels = (await nodes(page).allInnerTexts()).sort();
+  const labels = (await nodes(page).allTextContents()).sort();
 
   // S3: a text-block leaf opens its real page and selects the block in the reader.
   await nodes(page).filter({ hasText: "Marker text 3" }).click();
@@ -78,7 +78,7 @@ test("READ-16 S1-S3/S7: generates the page fallback on demand and jumps from a l
   // S7: generating again produces the same node labels and count.
   await panel(page).getByTestId("mindmap-generate").click();
   await expect(nodes(page)).toHaveCount(9);
-  expect((await nodes(page).allInnerTexts()).sort()).toEqual(labels);
+  expect((await nodes(page).allTextContents()).sort()).toEqual(labels);
 });
 
 test("READ-16 S4/S6: capped section structure reports truncation and loads explicitly", async ({
@@ -116,7 +116,7 @@ test("READ-16 S4/S6: capped section structure reports truncation and loads expli
   await expect(panel(page).getByTestId("mindmap-loading")).toBeVisible();
   await expect(panel(page).getByTestId("mindmap-truncated")).toContainText("已截断");
   await expect(panel(page).getByTestId("mindmap-truncated")).toContainText("省略 4 个顶层分组");
-  await expect(panel(page).getByTestId("mindmap-source")).toContainText("Docling 章节结构");
+  await expect(panel(page).getByTestId("mindmap-source")).toContainText("按章节结构");
   // root + 8 kept sections + the four real blocks that fall in Section 01's range.
   await expect(nodes(page)).toHaveCount(13);
   await expect(panel(page).locator('[data-kind="section"]')).toHaveCount(8);

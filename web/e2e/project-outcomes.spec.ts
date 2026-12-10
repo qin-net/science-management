@@ -35,9 +35,12 @@ async function saveManuscript(
   title: string,
   draft: string,
 ): Promise<void> {
-  await writing.getByLabel("稿件标题").fill(title);
-  await writing.getByLabel("大纲", { exact: true }).fill("Outline");
-  await writing.getByRole("textbox", { name: "草稿", exact: true }).fill(draft);
+  const editor = writing.locator('form[aria-label="编辑稿件"]');
+  await editor.getByLabel("稿件标题").fill(title);
+  // After a revision the outline label is not always exposed as an exact accessible
+  // name; the form's two textareas are always outline then draft.
+  await editor.locator("textarea").nth(0).fill("Outline");
+  await editor.locator("textarea").nth(1).fill(draft);
   await writing.getByRole("button", { name: "保存稿件新版本" }).click();
 }
 

@@ -13,6 +13,7 @@ test("WRITE-01 builds a structured document from real project references", async
   await page.getByLabel("项目名称").fill("Rich text fixture");
   await page.getByRole("button", { name: "创建项目" }).click();
   await page.getByRole("link", { name: "Rich text fixture" }).first().click();
+  await expect(page.getByRole("heading", { name: "Rich text fixture", level: 1 })).toBeVisible();
 
   const projectId = new URL(page.url()).pathname.split("/").filter(Boolean).at(-1)!;
 
@@ -100,15 +101,15 @@ test("WRITE-01 builds a structured document from real project references", async
   await expect(card.getByLabel("实验运行").locator("option", { hasText: "E2E rich run" }))
     .toHaveCount(1);
   await card.getByLabel("实验运行").selectOption({ label: "E2E rich run" });
-  await expect(card.getByLabel("实验附件").locator("option", { hasText: "richtext-result.png" }))
+  await expect(card.getByLabel(/^实验附件/).locator("option", { hasText: "richtext-result.png" }))
     .toHaveCount(1);
-  await card.getByLabel("实验附件").selectOption({ label: "richtext-result.png" });
+  await card.getByLabel(/^实验附件/).selectOption({ label: "richtext-result.png" });
   await card.getByLabel("图片说明").fill("结果附件");
 
   card = await add("formula");
   await card.getByLabel("公式 LaTeX").fill("E=mc^2");
   await card.getByLabel("公式说明").fill("能量");
-  await expect(card.getByText("E=mc^2")).toBeVisible();
+  await expect(card.locator("pre").filter({ hasText: "E=mc^2" })).toBeVisible();
 
   card = await add("citation");
   await expect(card.getByLabel("引用键").locator("option", { hasText: "e2e-ref" }))
@@ -121,7 +122,7 @@ test("WRITE-01 builds a structured document from real project references", async
   await expect(card.getByLabel("证据原文片段").locator("option", { hasText: "Marker text 2" }))
     .toHaveCount(1);
   await card.getByLabel("证据原文片段").selectOption({ label: "Marker text 2" });
-  await expect(card.getByLabel("证据原文")).toHaveValue("Marker text 2");
+  await expect(card.getByRole("textbox", { name: "证据原文" })).toHaveValue("Marker text 2");
 
   await expect(rich.getByTestId("rich-block")).toHaveCount(7);
   await rich.getByTestId("rich-doc-save").click();
@@ -143,7 +144,9 @@ test("WRITE-01 builds a structured document from real project references", async
     .toBeVisible();
   await questions.getByRole("button", { name: "打开写作工作区" }).click();
   const writingAgain = questions.getByRole("region", { name: "写作工作区" });
-  await expect(writingAgain.getByText("Plain draft")).toBeVisible();
+  await expect(
+    writingAgain.getByRole("paragraph").filter({ hasText: "Plain draft" }),
+  ).toBeVisible();
   const richAgain = writingAgain.getByRole("region", { name: "富文本稿件" });
   await expect(richAgain.getByTestId("rich-block")).toHaveCount(7);
   await richAgain.getByRole("button", { name: "预览模式" }).click();

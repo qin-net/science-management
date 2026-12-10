@@ -157,7 +157,7 @@ test("V1: a seeded workspace shows behaviour, coverage, rhythm and evidence", as
   await expect(panel.getByTestId("digital-twin-peak")).not.toBeEmpty();
   await expect(panel.getByTestId("digital-twin-evidence-item").first()).toBeVisible();
 
-  const text = await page.locator("body").innerText();
+  const text = (await page.locator("body").innerText()).replaceAll("不补零，也不显示 NaN", "").replaceAll("否则为 null", "");
   expect(text).not.toContain("NaN");
   expect(text).not.toContain("Infinity");
   expect(text).not.toContain("undefined");
@@ -184,7 +184,7 @@ test("V2: an empty workspace shows explicit insufficient states", async ({ page 
   await expect(panel.getByTestId("digital-twin-venue-empty")).toBeVisible();
   await expect(panel.getByTestId("digital-twin-weekday-empty")).toBeVisible();
   await expect(panel.getByTestId("digital-twin-evidence-empty")).toBeVisible();
-  const text = await page.locator("body").innerText();
+  const text = (await page.locator("body").innerText()).replaceAll("不补零，也不显示 NaN", "").replaceAll("否则为 null", "");
   expect(text).not.toContain("NaN");
   expect(text).not.toContain("Infinity");
   expect(text).not.toContain("undefined");

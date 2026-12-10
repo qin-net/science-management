@@ -180,7 +180,7 @@ test("V2: an empty workspace shows explicit insufficient states without NaN or I
   }
   await expect(panel.getByTestId("capability-radar")).toHaveCount(0);
   await expect(panel.getByTestId("capability-radar-skip")).toBeVisible();
-  const text = await page.locator("body").innerText();
+  const text = (await page.locator("body").innerText()).replaceAll("不补零，也不显示 NaN", "").replaceAll("否则为 null", "");
   expect(text).not.toContain("NaN");
   expect(text).not.toContain("Infinity");
   expect(text).not.toContain("undefined");

@@ -30,8 +30,9 @@ test("WRITE-11 groups format findings and shows the empty state after fixing", a
   await expect(writing.getByRole("button", { name: "修订当前稿件" })).toBeVisible();
 
   await writing.getByTestId("format-check-run").click();
-  await expect(writing.getByRole("heading", { name: /占位标记/ })).toBeVisible();
-  await expect(writing.getByRole("heading", { name: /图表编号/ })).toBeVisible();
+  const format = writing.getByRole("region", { name: "格式检查" });
+  await expect(format.getByRole("heading", { name: /占位标记/ })).toBeVisible();
+  await expect(format.getByRole("heading", { name: /图表编号/ })).toBeVisible();
   await expect(writing.getByTestId("format-finding")).toHaveCount(2);
   await expect(writing.getByTestId("format-finding").filter({ hasText: "TODO" })).toBeVisible();
   await expect(

@@ -351,7 +351,7 @@ function ProjectForm({
         <textarea name="background" defaultValue={project.background} disabled={archived} />
       </label>
       {error && <ErrorNotice error={error} />}
-      {saved && <span className="muted small">已保存</span>}
+      {saved && <span className="muted small" data-testid="project-saved">已保存</span>}
       <div className="row">
         {!archived && <button className="primary">保存</button>}
         <button
@@ -525,7 +525,7 @@ export default function ProjectPage() {
             <div className="row">
               <h1>{project.data.name}</h1>
               {project.data.status === "archived" && (
-                <span className="badge cancelled">已归档，只读</span>
+                <span className="badge cancelled" data-testid="project-archived">已归档，只读</span>
               )}
             </div>
             <WorkspaceCopilot
@@ -533,7 +533,7 @@ export default function ProjectPage() {
               workspaceId={project.data.workspace_id}
               project={{ id: project.data.id, name: project.data.name }}
             />
-            <ProjectMaterials key={project.data.id} projectId={project.data.id}
+            <ProjectMaterials key={`materials:${project.data.id}`} projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"} refresh={notesRefresh} />
             <BrainGraphPanel key={`brain-graph:${project.data.id}`} projectId={project.data.id} />
             <BrainStarMap key={`brain-star-map:${project.data.id}`} projectId={project.data.id} />
@@ -574,7 +574,7 @@ export default function ProjectPage() {
                   canWrite={canWrite && project.data.status === "active"}
                 />
                 <AnalysisPanel
-                  key={project.data.id}
+                  key={`analysis:${project.data.id}`}
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />
@@ -618,7 +618,7 @@ export default function ProjectPage() {
                   canWrite={canWrite && project.data.status === "active"}
                   refresh={notesRefresh}
                 />
-                <Milestones key={project.data.id} projectId={project.data.id}
+                <Milestones key={`milestones:${project.data.id}`} projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"} />
                 <section className="panel" id="notes">
                   <Notes
@@ -642,7 +642,7 @@ export default function ProjectPage() {
                   )}
                 </section>
                 <ResearchQuestions
-                  key={project.data.id}
+                  key={`questions:${project.data.id}`}
                   projectId={project.data.id}
                   canWrite={canWrite && project.data.status === "active"}
                 />
@@ -653,7 +653,11 @@ export default function ProjectPage() {
                 />
                 {workspace && <Members workspace={workspace} />}
                 {workspace && (
-                  <TeamRolesPanel workspace={workspace} project={project.data} />
+                  <TeamRolesPanel
+                    key={`team-roles:${project.data.id}:${notesRefresh}`}
+                    workspace={workspace}
+                    project={project.data}
+                  />
                 )}
               </div>
             </div>
@@ -699,13 +703,13 @@ export default function ProjectPage() {
               canWrite={canWrite && project.data.status === "active"}
             />
             <LiteratureMatrix
-              key={project.data.id}
+              key={`matrix:${project.data.id}:${notesRefresh}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />
-            <LiteratureComparison key={`comparison:${project.data.id}`} projectId={project.data.id} />
+            <LiteratureComparison key={`comparison:${project.data.id}:${notesRefresh}`} projectId={project.data.id} />
             <ConflictsPanel
-              key={`conflicts:${project.data.id}`}
+              key={`conflicts:${project.data.id}:${notesRefresh}`}
               projectId={project.data.id}
               canWrite={canWrite && project.data.status === "active"}
             />

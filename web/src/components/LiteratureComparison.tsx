@@ -282,6 +282,7 @@ export function LiteratureComparison({ projectId }: { projectId: string }) {
                   <tr
                     key={dimension.key}
                     data-testid="comparison-dimension"
+                    data-dimension={dimension.key}
                     data-status={dimension.comparability.status}
                   >
                     <th scope="row" style={{ verticalAlign: "top" }}>

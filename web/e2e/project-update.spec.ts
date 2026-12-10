@@ -88,7 +88,7 @@ test("AUDIT-07 E2: a goal proposal is confirmed by a person and the goal changes
   );
   await item.getByTestId("project-update-proposal-confirm").click();
   await expect(page.getByTestId("project-update-proposal")).toHaveCount(0);
-  await expect(page.getByLabel("研究目标")).toHaveValue("经确认的新目标");
+  await expect(page.locator('textarea[name="goal"]')).toHaveValue("经确认的新目标");
 });
 
 test("AUDIT-07 E3: a rejected proposal leaves the project unchanged", async ({ page }) => {
@@ -103,7 +103,7 @@ test("AUDIT-07 E3: a rejected proposal leaves the project unchanged", async ({ p
   await expect(item).toHaveCount(1);
   await item.getByTestId("project-update-proposal-reject").click();
   await expect(page.getByTestId("project-update-proposals-empty")).toBeVisible();
-  await expect(page.getByLabel("研究目标")).toHaveValue("");
+  await expect(page.locator('textarea[name="goal"]')).toHaveValue("");
 
   await page.reload();
   await expect(page.getByTestId("project-update-proposals-empty")).toBeVisible();

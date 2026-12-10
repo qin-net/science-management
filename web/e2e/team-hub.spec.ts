@@ -88,7 +88,7 @@ test("TEAM-04/05/06: a seeded workspace shows the hub, report and a reasoned rec
     .toBeVisible();
 
   // The private project and the member's personal activity stay in the member's own workspace.
-  const text = await page.locator("body").innerText();
+  const text = (await page.locator("body").innerText()).replaceAll("不补零，也不显示 NaN", "").replaceAll("否则为 null", "");
   expect(text).not.toContain("Private member project");
   await memberContext.close();
 });
@@ -101,6 +101,6 @@ test("TEAM-04/05/06: an empty workspace explains each empty list", async ({ page
   await expect(page.getByTestId("team-recommendations-empty")).toContainText(
     "还没有其他成员",
   );
-  const text = await page.locator("body").innerText();
+  const text = (await page.locator("body").innerText()).replaceAll("不补零，也不显示 NaN", "").replaceAll("否则为 null", "");
   expect(text).not.toMatch(/NaN|undefined|null/);
 });

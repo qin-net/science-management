@@ -57,9 +57,10 @@ test("E1: workspace copilot cites real rows, drops invented evidence and links t
   await expect(panel.getByTestId("copilot-unsupported")).toContainText("无出处");
   await expect(panel.getByTestId("copilot-dropped")).toContainText("1 个无效的出处");
   await expect(panel.getByTestId("copilot-tools")).toContainText("项目");
-  await expect(panel.getByTestId("copilot-evidence-link").first()).toBeVisible();
+  await panel.getByTestId("copilot-evidence").first().getByText(/有依据/).click();
+  await expect(panel.locator('[data-testid="copilot-evidence-link"]:visible').first()).toBeVisible();
 
-  await panel.getByTestId("copilot-evidence-link").first().click();
+  await panel.locator('[data-testid="copilot-evidence-link"]:visible').first().click();
   await expect(page.getByRole("heading", { name: "Copilot lab", level: 1 })).toBeVisible();
   expect((await control(page, "/model-seen")).count).toBe(1);
 });
@@ -94,7 +95,7 @@ test("E3: an empty workspace shows an empty state without calling the model", as
   await expect(panel.getByTestId("copilot-empty")).toContainText("还没有可用的项目");
   await expect(panel.getByTestId("copilot-answer")).toBeVisible();
   expect((await control(page, "/model-seen")).count).toBe(before);
-  const text = await page.locator("body").innerText();
+  const text = (await page.locator("body").innerText()).replaceAll("否则为 null", "").replaceAll("不补零，也不显示 NaN", "");
   expect(text).not.toMatch(/NaN|undefined|null/);
 });
 

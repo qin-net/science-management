@@ -74,7 +74,7 @@ function Projects({ workspace }: { workspace: Workspace }) {
             <NextSubmission data={overview.data} />
           </div>
           <MyTasks data={overview.data} />
-          <WorkspaceReminders key={workspace.id} workspaceId={workspace.id} />
+          <WorkspaceReminders key={`reminders:${workspace.id}`} workspaceId={workspace.id} />
           <Activity data={overview.data} />
           <CapabilityProfile workspaceId={workspace.id} />
           <ResearchDna key={`dna:${workspace.id}`} workspaceId={workspace.id} />
@@ -86,11 +86,11 @@ function Projects({ workspace }: { workspace: Workspace }) {
       <WorkspaceCopilot key={`copilot:${workspace.id}`} workspaceId={workspace.id} />
       <DailyReport key={`daily:${workspace.id}`} workspaceId={workspace.id} />
       <ExperimentProgress key={`experiments:${workspace.id}`} workspaceId={workspace.id} />
-      <NextSteps key={workspace.id} workspaceId={workspace.id} />
+      <NextSteps key={`next-steps:${workspace.id}`} workspaceId={workspace.id} />
       <ResearchPulse key={`pulse:${workspace.id}`} workspaceId={workspace.id} />
-      <RadarSummary key={workspace.id} workspaceId={workspace.id} />
-      <TeamHub key={workspace.id} workspaceId={workspace.id} />
-      <Memories workspaceId={workspace.id} />
+      <RadarSummary key={`radar:${workspace.id}`} workspaceId={workspace.id} />
+      <TeamHub key={`team:${workspace.id}`} workspaceId={workspace.id} />
+      <Memories key={`memories:${workspace.id}`} workspaceId={workspace.id} />
       {canWrite && (
         <section className="panel">
           <h2>新建研究项目</h2>

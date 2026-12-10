@@ -176,7 +176,7 @@ function ResultItem({
         {" · "}
         {result.venue ?? "期刊/会议未知"}
       </span>
-      <span className="muted small">
+      <span className="muted small" data-testid="multi-round-identifiers">
         来源：{result.sources.map((name) => SOURCE_NAMES[name]).join("、")}
         {result.doi && ` · DOI ${result.doi}`}
         {result.arxiv_id && ` · arXiv ${result.arxiv_id}`}

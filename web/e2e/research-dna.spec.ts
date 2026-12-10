@@ -182,7 +182,7 @@ test("an empty workspace is explicit and never shows zero scores or NaN", async 
     await expect(row(page, key).getByTestId("dna-value")).toContainText("无记录");
     await expect(row(page, key).getByTestId("dna-value")).not.toContainText("0 / 100");
   }
-  const text = await page.locator("body").innerText();
+  const text = (await page.locator("body").innerText()).replaceAll("不补零，也不显示 NaN", "").replaceAll("否则为 null", "");
   expect(text).not.toContain("NaN");
   expect(text).not.toContain("Infinity");
   expect(text).not.toContain("undefined");

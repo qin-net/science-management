@@ -134,6 +134,7 @@ test("P3: a viewer can read the protocol and run the template check but cannot w
   await viewerPage.getByLabel("邮箱").fill(email);
   await viewerPage.getByLabel(/密码/).fill("correct horse battery");
   await viewerPage.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(viewerPage.getByRole("heading", { name: "新建研究项目" })).toBeVisible();
 
   const workspaces = await (await page.request.get("/api/v1/workspaces")).json();
   const added = await page.request.post(

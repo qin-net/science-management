@@ -555,6 +555,8 @@ def metric_statistics(
         warnings.append(f"p 值已按 Holm–Bonferroni 在同一响应的 {tested} 个指标内校正")
     elif tested == 1:
         warnings.append("只有 1 个指标有 p 值，未发生多重比较校正")
+    elif metrics:
+        warnings.append("没有可计算的 p 值，未做多重比较校正")
     response.headers["Cache-Control"] = PRIVATE
     return StatisticsOut(
         baseline_ids=baseline_ids,
