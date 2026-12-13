@@ -80,9 +80,9 @@ export function DailyReport({ workspaceId }: { workspaceId: string }) {
   const report = data?.status === "completed" ? data.report : null;
 
   return (
-    <section className="panel stack" aria-label="AI 科研日报" data-testid="daily-report">
+    <section className="panel stack" aria-label="科研日报" data-testid="daily-report">
       <div className="row-between">
-        <h2>AI 科研日报</h2>
+        <h2>科研日报</h2>
         <button
           data-testid="daily-report-generate"
           disabled={busy}

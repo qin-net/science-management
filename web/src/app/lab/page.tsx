@@ -16,9 +16,8 @@ export default function LabPage() {
   return (
     <>
       <PageHead
-        eyebrow="LAB"
         title="科研实验室"
-        description="跟踪实验进度与最近一次自动生成的科研日报，数据只来自工作区内已登记的记录。"
+        description="各项目的实验进度和每日日报。"
       />
       <ExperimentProgress
         key={`experiments:${workspace.id}`}

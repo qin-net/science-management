@@ -44,7 +44,7 @@ function Radar({ items }: { items: CapabilityDimension[] }) {
   if (items.length < 3) {
     return (
       <p className="muted small" data-testid="capability-radar-skip">
-        有足够数据的维度少于 3 个，暂不绘制雷达图，避免用少量样本画出误导形状。以下表格列出全部维度。
+        有足够数据的维度不足 3 个，暂不画雷达图。下表列出全部维度。
       </p>
     );
   }
@@ -204,16 +204,14 @@ export function CapabilityProfile({ workspaceId }: { workspaceId: string }) {
         <>
           <div className={styles.summary}>
             <p data-testid="capability-summary">{data.summary.headline}</p>
-            <span className="muted small">
-              共 {data.summary.total} 个维度 · 有足够数据 {data.summary.measured} · 数据不足{" "}
-              {data.summary.insufficient} · 生成于 {formatTime(data.generated_at)}
-            </span>
-            <span className="muted small" data-testid="capability-summary-rule">
-              {data.summary.rule}
-            </span>
+            <span className="muted small">生成于 {formatTime(data.generated_at)}</span>
           </div>
           <Radar items={measured} />
           <DimensionTable items={data.dimensions} />
+          <details className="caliber">
+            <summary>计算口径</summary>
+            <p data-testid="capability-summary-rule">{data.summary.rule}</p>
+          </details>
         </>
       )}
     </section>

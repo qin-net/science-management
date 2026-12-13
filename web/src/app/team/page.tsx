@@ -15,9 +15,8 @@ export default function TeamPage() {
   return (
     <>
       <PageHead
-        eyebrow="COLLABORATION"
         title="团队协作"
-        description="项目、组会、成果、资源与成员推荐集中在这里，只聚合当前工作区内共享的内容。"
+        description="当前工作区内共享的项目、组会、成果和资源。"
       />
       <TeamHub key={`team:${workspace.id}`} workspaceId={workspace.id} />
     </>

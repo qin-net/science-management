@@ -99,9 +99,6 @@ function Activity({ data }: { data: DigitalTwin["activity"] }) {
           />
         ))}
       </ul>
-      <p className="muted small" data-testid="digital-twin-activity-rule">
-        {data.rule}
-      </p>
     </div>
   );
 }
@@ -166,9 +163,6 @@ function Coverage({ data }: { data: DigitalTwinCoverage }) {
           emptyReason={data.reason}
         />
       </div>
-      <p className="muted small" data-testid="digital-twin-coverage-rule">
-        {data.rule}
-      </p>
     </div>
   );
 }
@@ -239,9 +233,6 @@ function Rhythm({ data }: { data: DigitalTwinRhythm }) {
           emptyReason={data.reason}
         />
       </div>
-      <p className="muted small" data-testid="digital-twin-rhythm-rule">
-        {data.rule}
-      </p>
     </div>
   );
 }
@@ -273,7 +264,7 @@ export function DigitalTwinPanel({
         </div>
         <button onClick={() => void result.reload()}>刷新</button>
       </div>
-      <p className="notice info small" data-testid="digital-twin-disclaimer">
+      <p className="muted small" data-testid="digital-twin-disclaimer">
         {data?.disclaimer ??
           "这是根据已记录活动生成的只读描述，不是能力评分、排名或预测；不调用模型，不推断没有记录的信息。"}
       </p>
@@ -321,6 +312,12 @@ export function DigitalTwinPanel({
               只展示最多 {data.limits.evidence_total} 条证据；每条记录 id 来自数据库。
             </p>
           </div>
+          <details className="caliber">
+            <summary>计算口径</summary>
+            <p data-testid="digital-twin-activity-rule">{data.activity.rule}</p>
+            <p data-testid="digital-twin-coverage-rule">{data.coverage.rule}</p>
+            <p data-testid="digital-twin-rhythm-rule">{data.rhythm.rule}</p>
+          </details>
         </>
       )}
     </section>

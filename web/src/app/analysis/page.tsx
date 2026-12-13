@@ -27,9 +27,8 @@ export default function AnalysisPage() {
   return (
     <>
       <PageHead
-        eyebrow="INSIGHTS"
         title="科研分析"
-        description="把能力覆盖、研究构成与工作节奏放在同一页，所有指标都标注数据窗口与样本量。"
+        description="阅读、写作、实验和工作节奏的统计，每项都注明数据范围和样本量。"
         anchors={ANCHORS}
       />
       <div id="capability" className="anchor-section">

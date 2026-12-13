@@ -17,13 +17,11 @@ export default function ProjectsPage() {
   return (
     <>
       <PageHead
-        eyebrow="PROJECTS"
         title="研究项目"
-        description="每个项目拥有独立的文献、任务、组会与实验记录；进入项目后继续处理具体研究。"
+        description="每个项目有自己的文献、任务、组会和实验记录。"
         actions={
           <Link className="page-action" href="/time-machine">
-            打开时间机器
-            <span aria-hidden="true">→</span>
+            时间机器
           </Link>
         }
       />

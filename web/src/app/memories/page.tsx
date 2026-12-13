@@ -15,9 +15,8 @@ export default function MemoriesPage() {
   return (
     <>
       <PageHead
-        eyebrow="MEMORY"
         title="研究记忆"
-        description="长期保存的研究偏好、事实与约束；只有你自己能查看，也不会混入团队视图。"
+        description="长期保存的研究偏好、事实和约束，只有你自己能看到。"
       />
       <Memories key={`memories:${workspace.id}`} workspaceId={workspace.id} />
     </>

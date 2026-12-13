@@ -16,13 +16,13 @@ export default function CopilotPage() {
   return (
     <>
       <PageHead
-        eyebrow="ASSISTANT"
         title="科研助手"
-        description="基于工作区内已记录的项目、文献、任务与组会回答，每个结论都附带可核对的依据。"
+        description="按工作区里已有的记录回答问题，每条结论都附出处。"
       />
       <WorkspaceCopilot
         key={`copilot:${workspace.id}`}
         workspaceId={workspace.id}
+        heading={false}
       />
       <NextSteps key={`next:${workspace.id}`} workspaceId={workspace.id} />
     </>

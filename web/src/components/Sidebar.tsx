@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { useWorkspace } from "@/components/WorkspaceContext";
 import type { Role } from "@/lib/types";
@@ -22,7 +22,8 @@ type IconName =
   | "team"
   | "memories"
   | "projects"
-  | "time";
+  | "time"
+  | "more";
 
 function Icon({ name }: { name: IconName }) {
   const common = {
@@ -60,8 +61,8 @@ function Icon({ name }: { name: IconName }) {
     case "copilot":
       return (
         <svg {...common}>
-          <path d="M12 3.5 13.6 9l5.4 1.6-5.4 1.6L12 17.6l-1.6-5.4L5 10.6 10.4 9 12 3.5Z" />
-          <path d="M18.5 16.5 19.3 19l2.5.8-2.5.8-.8 2.5" />
+          <path d="M20.5 11.6a7.6 7.6 0 0 1-8.2 7.5 9 9 0 0 1-2.6-.5L4.5 20l1.4-3.9a7.4 7.4 0 0 1-1.4-4.4 7.6 7.6 0 0 1 7.6-7.5h.6a7.6 7.6 0 0 1 7.8 7.4Z" />
+          <path d="M8.8 10.6h6.4M8.8 14h4" />
         </svg>
       );
     case "team":
@@ -90,6 +91,14 @@ function Icon({ name }: { name: IconName }) {
         <svg {...common}>
           <circle cx="12" cy="12" r="8.5" />
           <path d="M12 7.5V12l3 1.8" />
+        </svg>
+      );
+    case "more":
+      return (
+        <svg {...common}>
+          <circle cx="5.5" cy="12" r="1.1" fill="currentColor" />
+          <circle cx="12" cy="12" r="1.1" fill="currentColor" />
+          <circle cx="18.5" cy="12" r="1.1" fill="currentColor" />
         </svg>
       );
   }
@@ -121,26 +130,38 @@ const GROUPS: { label: string; items: { href: string; label: string; icon: IconN
   },
 ];
 
+/** Pages kept in the phone bottom bar; the rest live behind "更多". */
+const PRIMARY = new Set(["/", "/projects", "/lab", "/copilot"]);
+
+function isActive(pathname: string, href: string) {
+  return href === "/"
+    ? pathname === "/"
+    : pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export function Sidebar({ children }: { children?: ReactNode }) {
   const pathname = usePathname();
   const { workspace } = useWorkspace();
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [pathname]);
 
   return (
     <aside className="app-sidebar" aria-label="主导航">
-      <div className="sidebar-scroll">
+      <nav className="sidebar-scroll">
         {GROUPS.map((group) => (
           <div className="sidebar-group" key={group.label}>
             <span className="sidebar-label">{group.label}</span>
             {group.items.map((item) => {
-              const active =
-                item.href === "/"
-                  ? pathname === "/"
-                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
+              const active = isActive(pathname, item.href);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   className="sidebar-link"
+                  data-primary={PRIMARY.has(item.href) ? "true" : "false"}
                   aria-current={active ? "page" : undefined}
                 >
                   <Icon name={item.icon} />
@@ -150,7 +171,43 @@ export function Sidebar({ children }: { children?: ReactNode }) {
             })}
           </div>
         ))}
-      </div>
+      </nav>
+      <button
+        type="button"
+        className="sidebar-more"
+        aria-expanded={moreOpen}
+        onClick={() => setMoreOpen((open) => !open)}
+      >
+        <Icon name="more" />
+        <span>更多</span>
+      </button>
+      {moreOpen && (
+        <div className="sidebar-sheet-backdrop" onClick={() => setMoreOpen(false)}>
+          <nav
+            className="sidebar-sheet"
+            aria-label="全部页面"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {GROUPS.map((group) => (
+              <div className="sidebar-sheet-group" key={group.label}>
+                <span className="sidebar-label">{group.label}</span>
+                {group.items.map((item) => (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className="sidebar-sheet-link"
+                    aria-current={isActive(pathname, item.href) ? "page" : undefined}
+                    onClick={() => setMoreOpen(false)}
+                  >
+                    <Icon name={item.icon} />
+                    <span>{item.label}</span>
+                  </Link>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </div>
+      )}
       {workspace && (
         <div className="sidebar-foot">
           <span className="sidebar-label">当前工作区</span>

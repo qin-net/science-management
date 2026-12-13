@@ -39,7 +39,12 @@ export function Totals({ data }: { data: OverviewData }) {
     ["overdue", "逾期任务", totals.overdue_tasks],
   ];
   if (data.reading_coverage) {
-    cells.splice(3, 0, ["read", "我读过 / 当前 PDF", readingFraction(data.reading_coverage)]);
+    const coverage = data.reading_coverage;
+    cells.splice(3, 0, [
+      "read",
+      coverage.current_versions ? "我读过 / 当前 PDF" : "我读过（暂无 PDF）",
+      coverage.current_versions ? readingFraction(coverage) : "—",
+    ]);
   }
   return (
     <div className="totals" data-testid="overview-totals">
@@ -49,6 +54,7 @@ export function Totals({ data }: { data: OverviewData }) {
           key={key}
           data-testid="overview-total"
           data-key={key}
+          data-alert={key === "overdue" && Number(value) > 0 ? "true" : undefined}
         >
           <span className="total-value">{value}</span>
           <span className="muted small">{label}</span>
@@ -386,34 +392,37 @@ export function Activity({ data }: { data: OverviewData }) {
         共 {sum} 次操作
         {sum === 0 && "（这 14 天没有活动）"}
       </p>
-      <div className="table-scroll">
-        <table className="small" data-testid="activity-table">
-          <thead>
-            <tr>
-              <th>日期（UTC）</th>
-              <th>合计</th>
-              <th>文献</th>
-              <th>笔记</th>
-              <th>任务</th>
-              <th>项目</th>
-              <th>组会</th>
-            </tr>
-          </thead>
-          <tbody>
-            {days.map((day) => (
-              <tr key={day.date} data-testid="activity-day" data-date={day.date}>
-                <td>{day.date}</td>
-                <td data-key="total">{day.total}</td>
-                <td data-key="papers">{day.papers}</td>
-                <td data-key="notes">{day.notes}</td>
-                <td data-key="tasks">{day.tasks}</td>
-                <td data-key="projects">{day.projects}</td>
-                <td data-key="meetings">{day.meetings}</td>
+      <details>
+        <summary className="small">按日明细</summary>
+        <div className="table-scroll">
+          <table className="small" data-testid="activity-table">
+            <thead>
+              <tr>
+                <th>日期（UTC）</th>
+                <th>合计</th>
+                <th>文献</th>
+                <th>笔记</th>
+                <th>任务</th>
+                <th>项目</th>
+                <th>组会</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {days.map((day) => (
+                <tr key={day.date} data-testid="activity-day" data-date={day.date}>
+                  <td>{day.date}</td>
+                  <td data-key="total">{day.total}</td>
+                  <td data-key="papers">{day.papers}</td>
+                  <td data-key="notes">{day.notes}</td>
+                  <td data-key="tasks">{day.tasks}</td>
+                  <td data-key="projects">{day.projects}</td>
+                  <td data-key="meetings">{day.meetings}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </section>
   );
 }

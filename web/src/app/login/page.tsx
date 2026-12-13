@@ -55,35 +55,24 @@ export default function LoginPage() {
   return (
     <main className="auth-shell">
       <section className="auth-story" aria-hidden="true">
-        <span className="eyebrow">RESEARCH WORKSPACE</span>
+        <p className="auth-wordmark">
+          Research<span>OS</span>
+        </p>
         <h1>
-          把研究过程，
+          文献、任务、组会和稿件，
           <br />
-          放进<em>一张研究桌</em>。
+          放在同一个工作区里。
         </h1>
         <p>
-          从检索、精读到组会与投稿，ResearchOS 让每一步都可追溯，
-          让下一步始终清楚。
+          导入论文、做笔记、排组会、记实验、改稿件，课题组成员看到的是同一份记录。
         </p>
-        <ul className="auth-points">
-          <li>文献解析、引用核对与阅读覆盖</li>
-          <li>任务、组会、里程碑与长期提醒联动</li>
-          <li>写作、实验与团队协作同屏展开</li>
-        </ul>
       </section>
 
       <section className="panel auth-card">
         <div className="auth-card-head">
-          <div className="auth-brand">
-            <span className="auth-mark" aria-hidden="true">R</span>
-            <div>
-              <strong>ResearchOS</strong>
-              <p className="muted small">安静、可信的科研工作台</p>
-            </div>
-          </div>
+          <h2>{mode === "login" ? "登录" : "注册账号"}</h2>
           <ThemeToggle />
         </div>
-        <h2>{mode === "login" ? "登录" : "注册账号"}</h2>
         <form className="stack" onSubmit={submit}>
           {mode === "register" && (
             <label>

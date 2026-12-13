@@ -25,11 +25,6 @@ export default function ProjectOverviewPage() {
       {({ project, canWrite, writable, revision, reloadProject }) => (
         <>
           <ProjectHashRedirect projectId={project.id} />
-          <WorkspaceCopilot
-            key={`copilot:${project.id}`}
-            workspaceId={project.workspace_id}
-            project={{ id: project.id, name: project.name }}
-          />
           <ProjectMaterials
             key={`materials:${project.id}`}
             projectId={project.id}
@@ -60,6 +55,11 @@ export default function ProjectOverviewPage() {
               />
             </div>
           </div>
+          <WorkspaceCopilot
+            key={`copilot:${project.id}`}
+            workspaceId={project.workspace_id}
+            project={{ id: project.id, name: project.name }}
+          />
         </>
       )}
     </ProjectFrame>
