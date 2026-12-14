@@ -33,7 +33,7 @@ function Radar({ items }: { items: DnaDimension[] }) {
   if (items.length < 3) {
     return (
       <p className="muted small" data-testid="dna-radar-skip">
-        有记录的维度少于 3 个，暂不绘制雷达图，避免把少量记录画成能力形状。以下列表列出全部七个维度。
+        有记录的维度不足 3 个，暂不画雷达图。下表是全部七个维度。
       </p>
     );
   }
@@ -229,7 +229,7 @@ function SelfAssessment({
     <div className="stack" data-testid="dna-self-assessment">
       <h3>自评（可选，0–5）</h3>
       <p className="muted small" data-testid="dna-self-note">
-        {data.self_assessment.note}
+        自评只在本次请求中返回，不写入数据库，刷新后丢失，也不并入任何指标。
       </p>
       <div className={styles.selfForm}>
         {data.dimensions.map((item) => (
@@ -315,8 +315,8 @@ export function ResearchDna({
   const measured = data?.dimensions.filter((item) => item.data_coverage) ?? [];
 
   return (
-    <section className="panel stack" aria-label="Research DNA 科研 DNA" data-testid="research-dna">
-      <h2>Research DNA（科研 DNA）</h2>
+    <section className="panel stack" aria-label="科研 DNA" data-testid="research-dna">
+      <h2>科研 DNA</h2>
       {profile.loading && <Loading />}
       {profile.error && <ErrorNotice error={profile.error} onRetry={profile.reload} />}
       {data && (
@@ -324,12 +324,12 @@ export function ResearchDna({
           <div className={styles.summary}>
             <p data-testid="dna-summary">{data.summary.headline}</p>
             <span className="muted small">
-              {data.scope === "workspace" ? "工作区" : "项目"}视角 · 共 {data.summary.total} 个维度 ·
-              有记录 {data.summary.measured} · 无记录 {data.summary.no_data} · 生成于{" "}
+              {data.scope === "workspace" ? "工作区" : "项目"}视角 · 有记录{" "}
+              {data.summary.measured} · 无记录 {data.summary.no_data} · 生成于{" "}
               {formatTime(data.generated_at)}
             </span>
             <span className="muted small" data-testid="dna-disclaimer">
-              {data.disclaimer}
+              数值由真实记录按固定公式归一化到 0–100，不是能力判断。
             </span>
           </div>
           {measured.length === 0 && (
@@ -340,6 +340,11 @@ export function ResearchDna({
           <Radar items={measured} />
           <DimensionList items={data.dimensions} />
           <SelfAssessment data={data} endpoint={endpoint} />
+          <details className="caliber">
+            <summary>计算口径</summary>
+            <p>{data.disclaimer}</p>
+            <p data-testid="dna-summary-rule">{data.summary.rule}</p>
+          </details>
         </>
       )}
     </section>

@@ -20,8 +20,8 @@ function evidenceHref(projectId: string, item: DebateEvidence): string {
     return `/projects/${projectId}/papers/${item.paper_id}${suffix ? `?${suffix}` : ""}`;
   }
   return item.kind === "note"
-    ? `/projects/${projectId}#notes`
-    : `/projects/${projectId}#project-questions`;
+    ? `/projects/${projectId}/planning#notes`
+    : `/projects/${projectId}/planning#project-questions`;
 }
 
 export function DebatePanel({ projectId }: { projectId: string }) {

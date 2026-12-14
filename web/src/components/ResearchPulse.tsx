@@ -297,9 +297,9 @@ export function ResearchPulse({ workspaceId }: { workspaceId: string }) {
   }
 
   return (
-    <section className="panel stack" data-testid="research-pulse" aria-label="Research Pulse 风险与提醒">
+    <section className="panel stack" data-testid="research-pulse" aria-label="研究脉搏">
       <div className="row-between">
-        <h2>Research Pulse</h2>
+        <h2>研究脉搏</h2>
         {data.data && items.length > 0 && (
           <span className="muted small" data-testid="research-pulse-count">
             规则命中 {items.length} 项
@@ -338,8 +338,7 @@ export function ResearchPulse({ workspaceId }: { workspaceId: string }) {
         </div>
       )}
       <p className="muted small" data-testid="pulse-note">
-        提醒由确定性规则根据任务、里程碑、投稿和实验记录计算；生成解释时才可选调用模型，模型不会改写事实。
-        反馈（有帮助/没帮助/忽略）仅保存在当前浏览器会话，不会上传服务器，也不会改变接口返回的证据。
+        提醒由确定性规则计算，只有生成解释时才调用模型；反馈仅保存在当前浏览器会话，不上传服务器。
       </p>
     </section>
   );

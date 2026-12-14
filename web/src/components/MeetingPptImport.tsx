@@ -68,7 +68,7 @@ async function uploadPresentation(
 function evidenceHref(projectId: string, evidence: PresentationEvidence): string {
   return evidence.kind === "paper_block"
     ? `/projects/${projectId}/papers/${evidence.source_id}`
-    : "#notes";
+    : `/projects/${projectId}/planning#notes`;
 }
 
 function Citations({

@@ -15,7 +15,7 @@
 .meter {
   width: min(100%, 20rem);
   height: 8px;
-  accent-color: var(--cyan);
+  accent-color: var(--blue);
 }
 
 .risk {

@@ -42,6 +42,7 @@ async function add(page: Page, text: string, kind: "direction" | "preference" = 
 
 test("R1: add, edit and delete a memory; it stays after a reload", async ({ page }) => {
   await signUp(page);
+  await page.goto("/memories");
   await expect(panel(page).getByTestId("memory-privacy")).toContainText("只有你自己能看到");
   await add(page, "  lightweight   vision  ");
   await expect(items(page)).toHaveCount(1);
@@ -84,11 +85,14 @@ test("R2: inferred entries are marked with their projects; confirming makes them
 }) => {
   await signUp(page);
   await control(page, "/model?mode=memory"); // also clears the calls earlier specs left
+  await page.goto("/memories");
   await panel(page).getByTestId("memory-infer").click();
   await expect(panel(page).getByTestId("memory-error")).toContainText("没有进行中的项目");
   expect((await control(page, "/model-seen")).count).toBe(0);
 
+  await page.goto("/");
   await newProject(page, "Leaf project");
+  await page.goto("/memories");
   await panel(page).getByTestId("memory-infer").click();
   await expect(panel(page).getByTestId("memory-outcome")).toHaveText("新增 2 条，舍弃 1 条。");
   await expect(items(page).getByTestId("memory-text")).toHaveText([
@@ -109,12 +113,14 @@ test("R2: inferred entries are marked with their projects; confirming makes them
 
 test("R3: another user does not see my memories", async ({ page, browser }) => {
   await signUp(page);
+  await page.goto("/memories");
   await add(page, "my-private-direction");
   await expect(items(page)).toHaveCount(1);
 
   const other = await browser.newContext();
   const second = await other.newPage();
   await signUp(second);
+  await second.goto("/memories");
   await expect(panel(second).getByTestId("memory-group-direction")).toContainText("还没有");
   await expect(second.getByText("my-private-direction")).toHaveCount(0);
   await other.close();
@@ -125,6 +131,7 @@ test("R4: model text stays text; a failed inference shows an error and changes n
 }) => {
   await signUp(page);
   await newProject(page, "Leaf project");
+  await page.goto("/memories");
   await add(page, "kept");
   await control(page, "/model?mode=memory_hostile");
   await panel(page).getByTestId("memory-infer").click();

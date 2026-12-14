@@ -318,7 +318,7 @@ function MemoryItem({
             {memory.run.available ? (
               <a
                 data-testid="experiment-memory-run-link"
-                href={`/projects/${projectId}#project-experiments`}
+                href={`/projects/${projectId}/experiments#project-experiments`}
               >
                 运行：{memory.run.title}
               </a>

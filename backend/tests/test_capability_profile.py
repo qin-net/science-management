@@ -453,9 +453,9 @@ def test_s10_percentages_and_summary_are_derived_from_dimensions(owner: Account)
             assert item["percent"] is None
     assert data["summary"]["measured"] + data["summary"]["insufficient"] == 6
     assert data["summary"]["total"] == 6
-    assert data["summary"]["headline"].startswith("共 6 个维度")
+    assert data["summary"]["headline"].startswith("6 个维度中")
     assert "不是能力评分" in data["summary"]["headline"]
-    assert "阅读覆盖" in data["summary"]["headline"]
+    assert "阅读覆盖" not in data["summary"]["headline"]
     assert data["summary"]["rule"] == (
         "概要先按维度自身状态分类，再只汇总有足够数据的维度；"
         "不使用模型，不计算综合分。"

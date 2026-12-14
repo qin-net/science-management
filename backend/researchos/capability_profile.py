@@ -138,23 +138,15 @@ def compute(db: Session, workspace_id: uuid.UUID, user_id: uuid.UUID) -> Capabil
 
     measured = [dimension for dimension in dimensions if dimension.status == "ok"]
     insufficient = len(dimensions) - len(measured)
-    parts = [
-        f"共 {len(dimensions)} 个维度，{len(measured)} 个有足够数据，"
-        f"{insufficient} 个数据不足。"
-    ]
-    if measured:
-        values = "；".join(
-            f"{item.label} {item.percent}%（{item.numerator}/{item.denominator} {item.unit}）"
-            for item in measured
-        )
-        parts.append(f"有足够数据：{values}。其余维度未参与任何汇总；本概要不是能力评分。")
-    else:
-        parts.append("当前没有维度有足够数据，未生成任何百分比；本概要不是能力评分。")
+    headline = (
+        f"{len(dimensions)} 个维度中 {len(measured)} 个达到各自的最小样本，"
+        f"{insufficient} 个数据不足、不显示百分比。本概要不是能力评分。"
+    )
     summary = CapabilitySummary(
         total=len(dimensions),
         measured=len(measured),
         insufficient=insufficient,
-        headline="".join(parts),
+        headline=headline,
         rule=SUMMARY_RULE,
     )
     return CapabilityProfile(

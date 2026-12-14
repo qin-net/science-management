@@ -15,7 +15,7 @@ function sourceHref(source: DailyReportSource): string | null {
     return `/projects/${source.project_id}/papers/${source.object_id}`;
   }
   if (source.object_type === "milestone") {
-    return `/projects/${source.project_id}#milestones`;
+    return `/projects/${source.project_id}/planning#milestones`;
   }
   return `/projects/${source.project_id}`;
 }
@@ -80,9 +80,9 @@ export function DailyReport({ workspaceId }: { workspaceId: string }) {
   const report = data?.status === "completed" ? data.report : null;
 
   return (
-    <section className="panel stack" aria-label="AI 科研日报" data-testid="daily-report">
+    <section className="panel stack" aria-label="科研日报" data-testid="daily-report">
       <div className="row-between">
-        <h2>AI 科研日报</h2>
+        <h2>科研日报</h2>
         <button
           data-testid="daily-report-generate"
           disabled={busy}

@@ -6,12 +6,45 @@
   gap: 6px;
 }
 
+.barsTwo {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 24px;
+}
+
+.barsTwo .barRow {
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 4px;
+}
+
+.barsTwo .barRow .track {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+@media (max-width: 900px) {
+  .barsTwo {
+    grid-template-columns: 1fr;
+  }
+}
+
 .barRow {
   display: grid;
   grid-template-columns: minmax(90px, 150px) 1fr minmax(110px, auto);
   gap: 8px;
   align-items: center;
   font-size: 12px;
+}
+
+@media (max-width: 1400px) {
+  .barRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+
+  .barRow .track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 
 .barLabel {
@@ -21,7 +54,7 @@
 .track {
   display: block;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--line);
   overflow: hidden;
 }
@@ -29,7 +62,7 @@
 .fill {
   display: block;
   height: 100%;
-  background: var(--cyan);
+  background: var(--blue);
 }
 
 .barValue {

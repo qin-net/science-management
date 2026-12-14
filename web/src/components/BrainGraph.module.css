@@ -1,9 +1,9 @@
 .flow {
   height: 520px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #172033;
+  background: var(--bg-soft);
 }
 
 .card {
@@ -32,19 +32,19 @@
 }
 
 /* Node type accents; the same classes are reused by the legend. */
-.paper { border-left: 3px solid #62c9cf; }
-.author { border-left: 3px solid #d49a6a; }
-.direction { border-left: 3px solid #7fbf9a; }
-.method { border-left: 3px solid #b18cf2; }
-.experiment { border-left: 3px solid #e7b874; }
-.dataset { border-left: 3px solid #7fc97f; }
-.note { border-left: 3px solid #e49a9a; }
-.decision { border-left: 3px solid #d6c36a; }
-.meeting { border-left: 3px solid #8fb3e8; }
-.question { border-left: 3px solid #6ee7d2; }
-.hypothesis { border-left: 3px solid #f0a6ca; }
-.technique { border-left: 3px solid #a0a8b8; }
-.draft { border-left: 3px solid #c9a3ff; }
+.paper { border-left: 3px solid #2f7f7a; }
+.author { border-left: 3px solid #a06a38; }
+.direction { border-left: 3px solid #4f7f5a; }
+.method { border-left: 3px solid #7a6f9a; }
+.experiment { border-left: 3px solid #a07a2f; }
+.dataset { border-left: 3px solid #5f8f5f; }
+.note { border-left: 3px solid #b06a6a; }
+.decision { border-left: 3px solid #8a7a3f; }
+.meeting { border-left: 3px solid #4f7fae; }
+.question { border-left: 3px solid #2f9a92; }
+.hypothesis { border-left: 3px solid #b06a8a; }
+.technique { border-left: 3px solid #8a8f98; }
+.draft { border-left: 3px solid #8a6fae; }
 
 .searchRow {
   display: flex;
@@ -69,21 +69,21 @@
 }
 
 .legend > span {
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   padding: 0.08rem 0.5rem;
 }
 
 .legendDivider {
   border: 0 !important;
   padding-left: 0 !important;
-  color: var(--cyan) !important;
+  color: var(--blue) !important;
 }
 
 .tableWrap {
   overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
 }
 
 .tableWrap table {
@@ -94,7 +94,7 @@
 .tableWrap th,
 .tableWrap td {
   padding: 0.45rem 0.55rem;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
@@ -113,7 +113,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--cyan);
+  color: var(--blue);
   text-align: left;
   cursor: pointer;
   font: inherit;
@@ -135,8 +135,8 @@
 .detail {
   display: grid;
   gap: 0.45rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   padding: 0.7rem;
 }
 
@@ -145,8 +145,8 @@
 }
 
 .typeBadge {
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   padding: 0.05rem 0.45rem;
   font-size: 0.72rem;
   color: var(--muted);
@@ -169,14 +169,14 @@
 
 .provenanceType {
   font-size: 0.78rem;
-  color: var(--cyan);
+  color: var(--blue);
 }
 
 .quote {
   grid-column: 1 / -1;
   margin: 0;
   padding: 0.35rem 0.55rem;
-  border-left: 2px solid var(--border);
+  border-left: 2px solid var(--line);
   color: var(--muted);
   font-size: 0.8rem;
   max-height: 6rem;

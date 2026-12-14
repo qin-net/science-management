@@ -37,19 +37,19 @@ const MAX_DEPTH = 3;
 const GRAPH_HEIGHT = 560;
 
 const TYPE_COLORS: Record<BrainGraphNodeType, string> = {
-  paper: "#62c9cf",
-  author: "#d49a6a",
-  direction: "#7fbf9a",
-  method: "#b18cf2",
-  experiment: "#e7b874",
-  dataset: "#7fc97f",
-  note: "#e49a9a",
-  decision: "#d6c36a",
-  meeting: "#8fb3e8",
-  question: "#6ee7d2",
-  hypothesis: "#f0a6ca",
-  technique: "#a0a8b8",
-  draft: "#c9a3ff",
+  paper: "#2f7f7a",
+  author: "#a06a38",
+  direction: "#4f7f5a",
+  method: "#7a6f9a",
+  experiment: "#a07a2f",
+  dataset: "#5f8f5f",
+  note: "#b06a6a",
+  decision: "#8a7a3f",
+  meeting: "#4f7fae",
+  question: "#2f9a92",
+  hypothesis: "#b06a8a",
+  technique: "#8a8f98",
+  draft: "#8a6fae",
 };
 
 const OBJECT_LABELS: Record<string, string> = {
@@ -74,12 +74,14 @@ function provenanceHref(projectId: string, item: BrainGraphProvenance): string {
   const base = `/projects/${projectId}`;
   if (item.object_type === "paper") return `${base}/papers/${item.object_id}`;
   if (item.object_type === "research_question" || item.object_type === "research_hypothesis"
-    || item.object_type === "research_plan_version") return `${base}#project-questions`;
-  if (item.object_type === "note") return `${base}#notes`;
+    || item.object_type === "research_plan_version") return `${base}/planning#project-questions`;
+  if (item.object_type === "note") return `${base}/planning#notes`;
   if (item.object_type === "decision") return `${base}#project-decisions`;
-  if (item.object_type === "meeting") return `${base}#project-meetings`;
-  if (item.object_type === "experiment_run" || item.object_type === "experiment_input_version"
-    || item.object_type === "literature_matrix_cell") return `${base}#project-experiments`;
+  if (item.object_type === "meeting") return `${base}/meetings#project-meetings`;
+  if (item.object_type === "literature_matrix_cell") return `${base}/literature`;
+  if (item.object_type === "experiment_run" || item.object_type === "experiment_input_version") {
+    return `${base}/experiments#project-experiments`;
+  }
   return base;
 }
 
@@ -242,6 +244,7 @@ export function BrainStarMap({ projectId }: { projectId: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [webgl, setWebgl] = useState(true);
+  const [dark, setDark] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<BrainGraphResponse | null>(null);
   const [expanding, setExpanding] = useState(false);
@@ -262,6 +265,16 @@ export function BrainStarMap({ projectId }: { projectId: string }) {
     } else if (!hasWebgl) {
       setNotice("当前浏览器没有可用的 WebGL，已回退到 2D 视图。");
     }
+  }, []);
+
+  // Canvas text and edges cannot read CSS variables, so repaint when the theme flips.
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => setDark(root.dataset.theme === "dark");
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
   }, []);
 
   const view = expanded ?? resource.data;
@@ -327,11 +340,15 @@ export function BrainStarMap({ projectId }: { projectId: string }) {
   const nodeVal = (node: StarNode) => 3 + Math.min(degree.get(node.id) ?? 0, 8)
     + (node.id === selected ? 5 : 0);
   const linkLabel = (link: StarLink) => link.relation;
+  const ink = dark ? "#e9e8e1" : "#1b1e1a";
+  const halo = dark ? "#151614" : "#fffefa";
+  const rule = dark ? "#5d6258" : "#b9b8ae";
+  const accent = dark ? "#8cb4d8" : "#235789";
 
   function draw2dNode(node: StarNode, ctx: CanvasRenderingContext2D, scale: number) {
     const x = node.x ?? 0;
     const y = node.y ?? 0;
-    const radius = 4 + Math.min(degree.get(node.id) ?? 0, 8) * 0.55
+    const radius = 5 + Math.min(degree.get(node.id) ?? 0, 8) * 0.55
       + (node.id === selected ? 2 : 0);
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, 2 * Math.PI);
@@ -339,7 +356,7 @@ export function BrainStarMap({ projectId }: { projectId: string }) {
     ctx.fill();
     if (node.id === selected) {
       ctx.lineWidth = 2 / Math.max(scale, 0.2);
-      ctx.strokeStyle = "#f8fafc";
+      ctx.strokeStyle = accent;
       ctx.stroke();
     }
     if (scale > 0.65) {
@@ -348,7 +365,10 @@ export function BrainStarMap({ projectId }: { projectId: string }) {
       ctx.font = `${fontSize}px ui-sans-serif, system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      ctx.fillStyle = "#dbe4f3";
+      ctx.lineWidth = 3 / scale;
+      ctx.strokeStyle = halo;
+      ctx.strokeText(label, x, y + radius + 1.5 / scale);
+      ctx.fillStyle = ink;
       ctx.fillText(label, x, y + radius + 1.5 / scale);
     }
   }
@@ -384,9 +404,9 @@ export function BrainStarMap({ projectId }: { projectId: string }) {
             nodeColor={nodeColor as never}
             nodeLabel={nodeLabel as never}
             nodeVal={nodeVal as never}
-            nodeRelSize={4}
+            nodeRelSize={6}
             nodeOpacity={0.9}
-            linkColor={() => "#3a4a68"}
+            linkColor={() => rule}
             linkWidth={1}
             linkLabel={linkLabel as never}
             linkDirectionalArrowLength={3}
@@ -412,7 +432,7 @@ export function BrainStarMap({ projectId }: { projectId: string }) {
         nodeColor={nodeColor as never}
         nodeLabel={nodeLabel as never}
         nodeVal={nodeVal as never}
-        linkColor={() => "#3a4a68"}
+        linkColor={() => rule}
         linkWidth={1}
         linkLabel={linkLabel as never}
         linkDirectionalArrowLength={3}

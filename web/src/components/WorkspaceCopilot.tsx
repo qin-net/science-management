@@ -35,9 +35,11 @@ type Turn = { question: string; answer: CopilotAnswer };
 export function WorkspaceCopilot({
   workspaceId,
   project,
+  heading = true,
 }: {
   workspaceId: string;
   project?: { id: string; name: string };
+  heading?: boolean;
 }) {
   const projects = useResource(
     () =>
@@ -108,11 +110,10 @@ export function WorkspaceCopilot({
   }
 
   return (
-    <section className="panel" data-testid="copilot-panel" aria-label="Research Copilot 全局助手">
-      <h2>Research Copilot 全局助手</h2>
+    <section className="panel" data-testid="copilot-panel" aria-label="工作区助手">
+      {heading && <h2>工作区助手</h2>}
       <p className="muted small" data-testid="copilot-privacy">
-        提问时，你的问题和这里的项目、文献、任务、笔记、组会与活动摘要会发送给配置的模型服务；
-        追问还会发送最近四轮上下文。每个回答都附带服务端核对过的依据，请以依据为准。
+        问题和相关记录摘要会发给配置的模型服务，追问附最近四轮上下文；回答都带服务端核对过的出处，请以出处为准。
       </p>
       {!project && projects.error && (
         <div data-testid="copilot-projects-error">

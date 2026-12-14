@@ -23,18 +23,19 @@ const SEVERITY_CLASS = {
   info: "cancelled",
 } as const;
 
-// Every risk rule already points at the panel that holds its evidence.
+// Every risk rule already points at the panel that holds its evidence. Each panel now lives on
+// its own project page, so keep both the route and the anchor.
 const RISK_ANCHOR: Record<string, string> = {
-  overdue_tasks: "tasks",
-  blocked_tasks: "tasks",
-  waiting_on_cancelled_prerequisite: "tasks",
-  all_tasks_cancelled: "tasks",
-  milestone_overdue: "milestones",
-  submission_due_soon: "project-submissions",
-  experiment_failures: "project-experiments",
+  overdue_tasks: "planning#tasks",
+  blocked_tasks: "planning#tasks",
+  waiting_on_cancelled_prerequisite: "planning#tasks",
+  all_tasks_cancelled: "planning#tasks",
+  milestone_overdue: "planning#milestones",
+  submission_due_soon: "meetings#project-submissions",
+  experiment_failures: "experiments#project-experiments",
   // PROJ-08 rules point at the panel that holds their evidence.
-  duplicate_research: "project-papers",
-  resource_insufficiency: "project-experiments",
+  duplicate_research: "literature#project-papers",
+  resource_insufficiency: "experiments#project-experiments",
 };
 
 const TASK_KEYS = ["todo", "doing", "blocked", "done", "cancelled"] as const;
@@ -49,7 +50,7 @@ function Cell({ label, value }: { label: string; value: number | string }) {
 }
 
 function RiskItem({ projectId, risk }: { projectId: string; risk: ProjectAnalyticsRisk }) {
-  const anchor = RISK_ANCHOR[risk.id] ?? "tasks";
+  const anchor = RISK_ANCHOR[risk.id] ?? "planning#tasks";
   return (
     <li
       className="list-item stack"

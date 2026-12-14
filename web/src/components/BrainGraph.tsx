@@ -113,12 +113,12 @@ function provenanceHref(projectId: string, source: Provenance): string {
   if (source.object_type === "literature_matrix_cell") return `${base}/papers/${source.object_id}`;
   if (source.object_type === "research_question" || source.object_type === "research_hypothesis"
     || source.object_type === "research_plan_version"
-    || source.object_type === "manuscript_version") return `${base}#project-questions`;
-  if (source.object_type === "note") return `${base}#notes`;
+    || source.object_type === "manuscript_version") return `${base}/planning#project-questions`;
+  if (source.object_type === "note") return `${base}/planning#notes`;
   if (source.object_type === "decision") return `${base}#project-decisions`;
-  if (source.object_type === "meeting") return `${base}#project-meetings`;
+  if (source.object_type === "meeting") return `${base}/meetings#project-meetings`;
   if (source.object_type === "experiment_run" || source.object_type === "experiment_input_version") {
-    return `${base}#project-experiments`;
+    return `${base}/experiments#project-experiments`;
   }
   return base;
 }
@@ -445,8 +445,7 @@ export function BrainGraphPanel({ projectId }: { projectId: string }) {
               <ReactFlow
                 nodes={flow.nodes.map((node) => ({ ...node, selected: node.id === selected }))}
                 edges={flow.edges}
-                forceColorMode="dark"
-                nodesDraggable={false}
+                                nodesDraggable={false}
                 nodesConnectable={false}
                 edgesReconnectable={false}
                 onNodeClick={(_, node) => setSelected(node.id)}
@@ -467,7 +466,7 @@ export function BrainGraphPanel({ projectId }: { projectId: string }) {
                   "controls.fitView.ariaLabel": "适配科研图谱",
                 }}
               >
-                <Background color="#2b3d4e" gap={18} />
+                <Background gap={18} />
                 <Controls showInteractive={false} />
               </ReactFlow>
             </div>

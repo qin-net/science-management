@@ -91,7 +91,7 @@ class _LoginPageState extends State<LoginPage> {
                       height: 72,
                       decoration: BoxDecoration(
                         color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(22),
+                        borderRadius: BorderRadius.circular(16),
                       ),
                       child: Icon(
                         Icons.science_outlined,

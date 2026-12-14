@@ -135,7 +135,7 @@ test("V1: a seeded workspace shows behaviour, coverage, rhythm and evidence", as
   await createRun(page, project.id);
   await createManuscript(page, project.id);
 
-  await page.goto("/");
+  await page.goto("/analysis");
   const panel = page.getByTestId("digital-twin");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("digital-twin-disclaimer")).not.toBeEmpty();
@@ -165,7 +165,7 @@ test("V1: a seeded workspace shows behaviour, coverage, rhythm and evidence", as
 
 test("V2: an empty workspace shows explicit insufficient states", async ({ page }) => {
   await signUp(page);
-  await page.goto("/");
+  await page.goto("/analysis");
   const panel = page.getByTestId("digital-twin");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("digital-twin-activity")).toHaveAttribute(
@@ -199,13 +199,13 @@ test("V3: archived project activity stays readable", async ({ page }) => {
   await createMeeting(page, project.id);
   await archive(page, project);
 
-  await page.goto("/");
+  await page.goto("/analysis");
   await expect(page.getByTestId("digital-twin")).toBeVisible();
   await expect(source(page, "notes")).toHaveAttribute("data-count", "1");
   await expect(source(page, "tasks")).toHaveAttribute("data-count", "1");
   await expect(source(page, "meetings")).toHaveAttribute("data-count", "1");
 
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/insights`);
   await expect(page.getByTestId("digital-twin")).toBeVisible();
   await expect(page.getByTestId("digital-twin-read-only")).toBeVisible();
   await expect(source(page, "notes")).toHaveAttribute("data-count", "1");
@@ -230,7 +230,7 @@ test("V4: a viewer sees personal counts and shared coverage", async ({ page, bro
   );
   expect(added.status()).toBe(201);
 
-  await viewerPage.goto("/");
+  await viewerPage.goto("/analysis");
   await viewerPage.locator("header select").selectOption({ label: owner.workspaceName });
   const panel = viewerPage.getByTestId("digital-twin");
   await expect(panel).toBeVisible();

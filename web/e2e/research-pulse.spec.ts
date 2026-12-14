@@ -95,7 +95,7 @@ test("P1: seeded failures and overdue items appear with evidence, AI label and s
 }) => {
   await signUp(page);
   const { workspaceId, projectId } = await seedPulse(page);
-  await page.goto("/");
+  await page.goto("/analysis");
 
   const panel = page.getByTestId("research-pulse");
   await expect(panel).toBeVisible();
@@ -157,7 +157,7 @@ test("P1: seeded failures and overdue items appear with evidence, AI label and s
 
 test("P2: empty workspaces and quiet projects say so explicitly", async ({ page }) => {
   await signUp(page);
-  await page.goto("/");
+  await page.goto("/analysis");
   const panel = page.getByTestId("research-pulse");
   await expect(panel.getByTestId("pulse-empty")).toHaveText(
     "没有进行中的项目，暂无可计算的提醒。",

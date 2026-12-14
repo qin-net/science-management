@@ -189,17 +189,10 @@ def compute(
 
     measured = [item for item in dimensions if item.data_coverage]
     no_data = len(dimensions) - len(measured)
-    if measured:
-        values = "；".join(f"{item.label} {item.value}" for item in measured)
-        headline = (
-            f"共 {len(dimensions)} 个维度，{len(measured)} 个有记录，{no_data} 个无记录。"
-            f"有记录：{values}。无记录维度不显示数值；本页不是能力判断。"
-        )
-    else:
-        headline = (
-            f"共 {len(dimensions)} 个维度，0 个有记录，{no_data} 个无记录。"
-            "当前没有可用于计算的活动记录；本页不是能力判断。"
-        )
+    headline = (
+        f"{len(dimensions)} 个维度中 {len(measured)} 个有记录，{no_data} 个无记录；"
+        "无记录的维度不显示数值，本页不是能力判断。"
+    )
     summary = DnaSummary(
         total=len(dimensions),
         measured=len(measured),

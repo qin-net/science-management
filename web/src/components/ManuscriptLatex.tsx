@@ -433,7 +433,7 @@ export function ManuscriptLatex({ projectId, questionId, canWrite, hasDraft, onS
           <div
             data-testid="latex-monaco-editor"
             aria-labelledby="latex-source-label"
-            style={{ border: "1px solid #d0d7de", borderRadius: 6, overflow: "hidden" }}
+            style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}
           >
             <LatexSourceEditor
               value={source}

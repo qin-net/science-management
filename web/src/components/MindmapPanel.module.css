@@ -3,32 +3,32 @@
   height: clamp(18rem, 46vh, 31rem);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #0b1220;
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
 }
 
 .flow :global(.react-flow__node-default) {
   width: 218px;
   min-height: 54px;
   padding: 0;
-  border: 1px solid #466071;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   color: var(--text);
-  background: #172637;
+  background: var(--panel);
   text-align: left;
 }
 
 .flow .root {
-  border-color: #a7c2de;
-  background: #233850;
+  border-color: var(--blue);
+  background: var(--panel-raised);
 }
-.flow .section { border-inline-start: 3px solid #62c9cf; }
-.flow .page { border-inline-start: 3px solid #e7b874; }
-.flow .block { border-inline-start: 3px solid #8b5cf6; }
+.flow .section { border-inline-start: 3px solid var(--blue); }
+.flow .page { border-inline-start: 3px solid var(--amber); }
+.flow .block { border-inline-start: 3px solid var(--purple); }
 
 .flow :global(.react-flow__node.selected),
 .flow :global(.react-flow__node:focus-visible) {
-  outline: 2px solid #d0e4ff;
+  outline: 2px solid var(--blue);
   outline-offset: 3px;
 }
 
@@ -43,7 +43,7 @@
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: inherit;
   background: transparent;
   font: inherit;
@@ -52,11 +52,11 @@
 }
 
 .card:hover {
-  background: rgba(208, 228, 255, 0.08);
+  background: var(--panel-hover);
 }
 
 .card span {
-  color: #b0c7dc;
+  color: var(--muted);
   font-size: 11px;
 }
 

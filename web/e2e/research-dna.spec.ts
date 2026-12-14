@@ -133,7 +133,7 @@ test("seeded activity shows the radar, definitions and evidence; self-assessment
   // Writing: one current draft authored by the signed-in user.
   await createManuscript(page, project.id);
 
-  await page.goto("/");
+  await page.goto("/analysis");
   const panel = page.getByTestId("research-dna");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("dna-summary")).toContainText("7 个维度");
@@ -170,7 +170,7 @@ test("seeded activity shows the radar, definitions and evidence; self-assessment
 
 test("an empty workspace is explicit and never shows zero scores or NaN", async ({ page }) => {
   await signUp(page);
-  await page.goto("/");
+  await page.goto("/analysis");
   const panel = page.getByTestId("research-dna");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("dna-empty")).toBeVisible();
@@ -195,7 +195,7 @@ test("the project page uses the project-scoped DNA endpoint", async ({ page }) =
   const task = await createTask(page, project.id, userId);
   await finishTask(page, project.id, task);
 
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/insights`);
   const panel = page.getByTestId("research-dna");
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("项目视角");

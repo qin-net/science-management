@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { PasswordReset } from "@/components/PasswordReset";
-import { ErrorNotice } from "@/components/ui";
+import { ErrorNotice, ThemeToggle } from "@/components/ui";
 import { api, ApiFailure, sendJson } from "@/lib/api";
 
 type OidcConfig = { enabled: boolean; login_url: string };
@@ -53,53 +53,72 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="panel auth-card">
-      <h1>{mode === "login" ? "登录 ResearchOS" : "注册账号"}</h1>
-      <form className="stack" onSubmit={submit}>
-        {mode === "register" && (
+    <main className="auth-shell">
+      <section className="auth-story" aria-hidden="true">
+        <p className="auth-wordmark">
+          Research<span>OS</span>
+        </p>
+        <h1>
+          文献、任务、组会和稿件，
+          <br />
+          放在同一个工作区里。
+        </h1>
+        <p>
+          导入论文、做笔记、排组会、记实验、改稿件，课题组成员看到的是同一份记录。
+        </p>
+      </section>
+
+      <section className="panel auth-card">
+        <div className="auth-card-head">
+          <h2>{mode === "login" ? "登录" : "注册账号"}</h2>
+          <ThemeToggle />
+        </div>
+        <form className="stack" onSubmit={submit}>
+          {mode === "register" && (
+            <label>
+              显示名称
+              <input name="display_name" required maxLength={200} autoComplete="name" />
+            </label>
+          )}
           <label>
-            显示名称
-            <input name="display_name" required maxLength={200} autoComplete="name" />
+            邮箱
+            <input name="email" type="email" required autoComplete="email" />
           </label>
+          <label>
+            密码{mode === "register" && "（至少 10 位）"}
+            <input
+              name="password"
+              type="password"
+              required
+              minLength={mode === "register" ? 10 : undefined}
+              autoComplete={mode === "register" ? "new-password" : "current-password"}
+            />
+          </label>
+          {error && <ErrorNotice error={error} />}
+          <button className="primary" disabled={busy}>
+            {mode === "login" ? "登录" : "注册"}
+          </button>
+        </form>
+        {sso?.enabled && (
+          <button
+            type="button"
+            onClick={() => {
+              window.location.assign(sso.login_url);
+            }}
+          >
+            使用 Keycloak 登录
+          </button>
         )}
-        <label>
-          邮箱
-          <input name="email" type="email" required autoComplete="email" />
-        </label>
-        <label>
-          密码{mode === "register" && "（至少 10 位）"}
-          <input
-            name="password"
-            type="password"
-            required
-            minLength={mode === "register" ? 10 : undefined}
-            autoComplete={mode === "register" ? "new-password" : "current-password"}
-          />
-        </label>
-        {error && <ErrorNotice error={error} />}
-        <button className="primary" disabled={busy}>
-          {mode === "login" ? "登录" : "注册"}
-        </button>
-      </form>
-      {sso?.enabled && (
         <button
-          type="button"
           onClick={() => {
-            window.location.assign(sso.login_url);
+            setMode(mode === "login" ? "register" : "login");
+            setError(null);
           }}
         >
-          使用 Keycloak 登录
+          {mode === "login" ? "没有账号？去注册" : "已有账号？去登录"}
         </button>
-      )}
-      <button
-        onClick={() => {
-          setMode(mode === "login" ? "register" : "login");
-          setError(null);
-        }}
-      >
-        {mode === "login" ? "没有账号？去注册" : "已有账号？去登录"}
-      </button>
-      <PasswordReset />
+        <PasswordReset />
+      </section>
     </main>
   );
 }

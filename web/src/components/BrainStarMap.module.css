@@ -2,10 +2,10 @@
   margin: 0;
   padding: 0.45rem 0.6rem;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--cyan);
-  border-radius: 6px;
+  border-left: 3px solid var(--blue);
+  border-radius: var(--radius-sm);
   color: var(--text);
-  background: var(--panel-raised);
+  background: var(--panel);
   font-size: 0.8rem;
 }
 
@@ -26,7 +26,7 @@
   justify-content: space-between;
   padding: 0.4rem 0.55rem;
   border: 1px dashed var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 0.8rem;
 }
 
@@ -41,7 +41,7 @@
 
 .legend > span {
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   padding: 0.08rem 0.5rem;
 }
 
@@ -61,19 +61,21 @@
 .legendDivider {
   border: 0 !important;
   padding-left: 0 !important;
-  color: var(--cyan) !important;
+  color: var(--blue) !important;
 }
 
 .canvas {
   position: relative;
   width: 100%;
-  border: 1px solid var(--border, var(--line));
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   overflow: hidden;
-  background:
-    radial-gradient(circle at 20% 20%, rgba(59, 130, 246, 0.12), transparent 42%),
-    radial-gradient(circle at 80% 70%, rgba(139, 92, 246, 0.10), transparent 45%),
-    #0b1020;
+  background-color: var(--bg-soft);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--line) 55%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 24px 24px;
 }
 
 .canvasFallback {
@@ -89,7 +91,7 @@
 .tableWrap {
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .tableWrap table {
@@ -121,7 +123,7 @@
   padding: 0;
   background: transparent;
   border: 0;
-  color: var(--cyan);
+  color: var(--blue);
   text-align: left;
   white-space: normal;
 }
@@ -136,7 +138,7 @@
   gap: 0.6rem;
   padding: 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--panel-raised);
 }
 
@@ -157,7 +159,7 @@
 
 .typeBadge {
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   padding: 0.05rem 0.5rem;
   font-size: 0.72rem;
   color: var(--muted);
@@ -165,7 +167,7 @@
 
 .openLink {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 0.25rem 0.6rem;
   font-size: 0.8rem;
   white-space: nowrap;
@@ -186,12 +188,12 @@
   align-items: baseline;
   padding: 0.35rem 0.45rem;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .objectType {
   font-size: 0.78rem;
-  color: var(--cyan);
+  color: var(--blue);
 }
 
 .quote {

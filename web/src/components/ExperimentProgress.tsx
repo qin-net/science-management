@@ -114,7 +114,7 @@ export function ExperimentProgress({ workspaceId }: { workspaceId: string }) {
                   >
                     <div className="row-between">
                       <Link
-                        href={`/projects/${failure.project_id}#project-experiments`}
+                        href={`/projects/${failure.project_id}/experiments#project-experiments`}
                         data-testid="experiment-progress-failure-link"
                       >
                         {failure.title}
@@ -147,7 +147,7 @@ export function ExperimentProgress({ workspaceId }: { workspaceId: string }) {
               >
                 <div className="row-between">
                   <Link
-                    href={`/projects/${project.id}#project-experiments`}
+                    href={`/projects/${project.id}/experiments#project-experiments`}
                     data-testid="experiment-progress-project-link"
                   >
                     {project.name}

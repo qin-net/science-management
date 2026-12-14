@@ -212,8 +212,7 @@ export function MindmapPanel({
                 key={generation}
                 defaultNodes={flow.nodes}
                 defaultEdges={flow.edges}
-                forceColorMode="dark"
-                nodesDraggable={false}
+                                nodesDraggable={false}
                 nodesConnectable={false}
                 edgesReconnectable={false}
                 deleteKeyCode={null}
@@ -233,7 +232,7 @@ export function MindmapPanel({
                   "controls.fitView.ariaLabel": "适配结构导图",
                 }}
               >
-                <Background color="#2b3d4e" gap={18} />
+                <Background gap={18} />
                 <Controls showInteractive={false} fitViewOptions={FIT} />
               </ReactFlow>
             </div>

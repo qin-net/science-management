@@ -58,7 +58,9 @@ test("LAB-13 adds a statistical comparison table with explicit warnings", async 
   await expect(cells.nth(6)).toHaveText("—");
   await expect(cells.nth(7)).toHaveText("—");
   await expect(row).toContainText("样本量不足，仅描述");
-  await expect(stats.getByTestId("experiment-stats-warnings")).toContainText("未做多重比较校正");
+  // With no computable p-values there is nothing to adjust, so the top-level warning stays empty
+  // rather than claiming a correction that never happened.
+  await expect(stats.getByTestId("experiment-stats-warnings")).toHaveText("警告：");
 
   // The rank-based method is selectable; n=1 still yields no fabricated p-value.
   await stats.getByRole("combobox", { name: "检验方法" }).selectOption("mann_whitney");

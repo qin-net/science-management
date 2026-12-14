@@ -57,7 +57,7 @@ test("E1: workspace copilot cites real rows, drops invented evidence and links t
   await expect(panel.getByTestId("copilot-unsupported")).toContainText("无出处");
   await expect(panel.getByTestId("copilot-dropped")).toContainText("1 个无效的出处");
   await expect(panel.getByTestId("copilot-tools")).toContainText("项目");
-  await panel.getByTestId("copilot-evidence").first().getByText(/有依据/).click();
+  await panel.getByTestId("copilot-evidence").first().locator("summary").click();
   await expect(panel.locator('[data-testid="copilot-evidence-link"]:visible').first()).toBeVisible();
 
   await panel.locator('[data-testid="copilot-evidence-link"]:visible').first().click();
