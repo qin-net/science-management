@@ -124,11 +124,20 @@ test("READ-08: Markdown tools preview and persist reader notes while legacy text
   await panel.getByRole("button", { name: "加粗" }).click();
   await expect(composer.locator("b, strong")).toHaveText("需要复核");
 
+  // Playwright fill keeps the bold formatting active; clear the editor so the literal
+  // Markdown below is typed as plain text instead of nested bold markers.
+  await composer.evaluate((editor: HTMLElement) => {
+    editor.innerHTML = "";
+    editor.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  });
+
   const markup = "<img src=ignored alt=外部图片>";
   const link = "[链接](javascript:note-placeholder)";
   await composer.fill(`**需要复核**\n*方法* \`case\`\n- 数据\n- 结论\n${markup}\n${link}`);
   await panel.getByText("预览笔记", { exact: true }).click();
-  await expect(panel.locator("details strong")).toHaveText("需要复核");
+  await expect(
+    panel.locator("details strong").filter({ hasText: "需要复核" }),
+  ).toHaveCount(1);
   await add.click();
 
   await expect(panel.getByTestId("note")).toHaveCount(2);
@@ -150,6 +159,11 @@ test("READ-08: Markdown tools preview and persist reader notes while legacy text
   const editor = page.getByRole("textbox", { name: "编辑笔记", exact: true });
   const editing = panel.getByTestId("note").filter({ has: editor });
   await expect(editing.getByRole("combobox", { name: "笔记格式", exact: true })).toHaveValue("markdown");
+  // The note body renders bold, so the rich editor starts with bold formatting active.
+  await editor.evaluate((element: HTMLElement) => {
+    element.innerHTML = "";
+    element.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  });
   await editor.fill("**已复核**");
   await editing.getByRole("button", { name: "保存", exact: true }).click();
   await expect(panel.getByTestId("note-body").locator("strong")).toHaveText("已复核");

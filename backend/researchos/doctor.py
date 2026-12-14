@@ -14,6 +14,7 @@ HINTS = {
     "migrations": "run: bash scripts/migrate.sh",
     "storage": "make STORAGE_DIR writable",
     "worker": "run: bash scripts/dev.sh, or: cd backend && uv run python -m researchos.worker",
+    "redis": "set REDIS_URL to a reachable Redis, or unset it for the in-process fallback",
 }
 
 

@@ -40,9 +40,9 @@ test("N8: notebook cells, runner unavailable, version history and GPU allocation
   const execution = panel.getByTestId("notebook-execution-status");
   await expect(execution).toHaveAttribute("data-status", "unavailable");
   await expect(panel.getByTestId("notebook-execution-message")).toContainText(
-    "未配置 Notebook Runner",
+    "服务器尚未配置执行器",
   );
-  await expect(execution).toContainText("代码没有被执行");
+  await expect(execution).toContainText("代码或实验没有被执行");
 
   await panel.getByTestId("notebook-cell-content-0").fill("print('v2')");
   await panel.getByTestId("notebook-save").click();

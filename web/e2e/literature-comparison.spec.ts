@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 async function renamePaper(page: Page, index: number, title: string) {
   const row = page.getByTestId("paper-row").nth(index);
   await row.getByRole("link").first().click();
+  await expect(page.getByTestId("page-indicator")).toBeVisible();
   await page.locator('input[name="title"]').fill(title);
   await page.getByRole("button", { name: "保存信息" }).click();
   await expect(page.locator('input[name="title"]')).toHaveValue(title);
@@ -57,7 +58,7 @@ test("READ-18 compares seeded matrix papers with evidence and an incomparable wa
   const upload = page.getByTestId("upload-input");
   await upload.setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "multipage.pdf"));
   await expect(page.getByTestId("paper-row")).toHaveCount(1);
-  await upload.setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "multipage.pdf"));
+  await upload.setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "outline.pdf"));
   await expect(page.getByTestId("paper-row")).toHaveCount(2);
   const statuses = page.getByTestId("paper-row").getByTestId("job-status");
   await expect(statuses.nth(0)).toHaveAttribute("data-status", "succeeded");
@@ -91,16 +92,16 @@ test("READ-18 compares seeded matrix papers with evidence and an incomparable wa
   await expect(warning).toContainText("条件不同");
   await expect(warning).toContainText("方法");
 
-  const methodRow = result
-    .getByTestId("comparison-dimension")
-    .filter({ hasText: "方法" });
+  const methodRow = result.locator(
+    '[data-testid="comparison-dimension"][data-dimension="method"]',
+  );
   await expect(methodRow).toContainText("Logistic regression");
   await expect(methodRow).toContainText("Transformer");
   await expect(methodRow.getByTestId("comparison-verdict")).toHaveText("不可比");
 
-  const datasetRow = result
-    .getByTestId("comparison-dimension")
-    .filter({ hasText: "数据集" });
+  const datasetRow = result.locator(
+    '[data-testid="comparison-dimension"][data-dimension="dataset"]',
+  );
   await expect(datasetRow).toContainText("ImageNet");
   await expect(datasetRow).toContainText("CIFAR-10");
   await expect(datasetRow.getByTestId("comparison-verdict")).toHaveText("不可比");

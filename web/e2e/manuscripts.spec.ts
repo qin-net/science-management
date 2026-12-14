@@ -69,7 +69,7 @@ test("S024 links a source, compares draft versions and retains the historical te
   await expect(index).toContainText("Updated methods");
   await questions.getByRole("button", { name: "打开写作工作区" }).click();
   await writing.getByLabel("打开稿件版本").selectOption("1");
-  await expect(writing.getByText("Original paragraph [[cite:marker]]")).toBeVisible();
+  await expect(writing.getByText("Original paragraph [[cite:marker]]").first()).toBeVisible();
   const pdfEnabled = process.env.E2E_MANUSCRIPT_PDF === "1";
   for (const format of pdfEnabled ? ["docx", "tex", "pdf"] : ["docx", "tex"]) {
     const downloaded = page.waitForEvent("download");

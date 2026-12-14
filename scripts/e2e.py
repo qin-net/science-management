@@ -613,6 +613,26 @@ def apply_model_mode(model: FakeModel, mode: str) -> None:
                 ],
             )
         )
+    elif mode == "late_fact":
+        def late_fact_reply(body: dict) -> ModelReply:
+            # Cite whichever numbered source actually contains the late fact, so document
+            # order and retrieved filler cannot hide it.
+            root = ET.fromstring(f"<root>{body['messages'][0]['content']}</root>")
+            number = next(
+                (
+                    int(block.get("n", "1"))
+                    for block in root.iter("block")
+                    if "Orion" in (block.text or "")
+                ),
+                None,
+            )
+            segments = (
+                [{"text": "Answer with evidence.", "block_numbers": [number]}]
+                if number is not None
+                else []
+            )
+            return message_reply(text=answer(True, segments))
+        model.responder = late_fact_reply
     elif mode == "hostile":
         model.default = message_reply(
             text=answer(True, [{"text": f"{HOSTILE}claim", "block_numbers": [1]}])
@@ -1491,7 +1511,8 @@ def write_fixtures() -> None:
     samples = {
         "multipage.pdf": pdf_samples.text_pdf(pages=3),
         "cross-block-annotation.pdf": pdf_samples.cross_block_annotation_pdf(),
-        "late-fact.pdf": pdf_samples.pdf_with_late_fact(),
+        # Padded past the default context budget so K1 exercises private retrieval.
+        "late-fact.pdf": pdf_samples.pdf_with_late_fact(min_chars=126_000),
         "unicode-range.pdf": pdf_samples.unicode_annotation_pdf(),
         "figures.pdf": pdf_samples.figure_pdf(),
         "experiment.pdf": pdf_samples.experiment_design_pdf(),
@@ -1715,10 +1736,9 @@ def run_stack(argv: list[str], database_url: str, storage_env: dict[str, str]) -
                 env=env,
             )
         )
-        if not env["PRIVATE_EMBEDDING_MODEL_DIR"]:
-            processes.append(subprocess.Popen(
-                [sys.executable, "-m", "researchos.analysis_worker"], cwd=BACKEND, env=env
-            ))
+        processes.append(subprocess.Popen(
+            [sys.executable, "-m", "researchos.analysis_worker"], cwd=BACKEND, env=env
+        ))
         wait_for(f"http://127.0.0.1:{API_PORT}/health/ready", api)
         web = subprocess.Popen(
             [shutil.which("node") or "node", str(WEB / "node_modules/next/dist/bin/next"),

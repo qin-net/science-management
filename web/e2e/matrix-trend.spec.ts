@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 async function setPaper(page: Page, index: number, title: string, year: string) {
   const row = page.getByTestId("paper-row").nth(index);
   await row.getByRole("link").first().click();
+  await expect(page.getByTestId("page-indicator")).toBeVisible();
   await page.locator('input[name="title"]').fill(title);
   await page.locator('input[name="year"]').fill(year);
   await page.getByRole("button", { name: "保存信息" }).click();
@@ -20,7 +21,7 @@ async function editCell(page: Page, paper: string, dimension: string, text: stri
   await row.getByRole("button", { name: `编辑${dimension}` }).click();
   await matrix.getByLabel("对照内容").fill(text);
   await matrix.getByRole("button", { name: "保存矩阵内容" }).click();
-  await expect(matrix.getByText(text.split("\n")[0])).toBeVisible();
+  await expect(row.getByText(text.split("\n")[0])).toBeVisible();
 }
 
 test("MATRIX-03 groups matrix papers into year buckets with method and dataset tags", async ({
@@ -40,7 +41,7 @@ test("MATRIX-03 groups matrix papers into year buckets with method and dataset t
   const upload = page.getByTestId("upload-input");
   await upload.setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "multipage.pdf"));
   await expect(page.getByTestId("paper-row")).toHaveCount(1);
-  await upload.setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "multipage.pdf"));
+  await upload.setInputFiles(path.join(process.env.E2E_FIXTURES ?? "", "outline.pdf"));
   await expect(page.getByTestId("paper-row")).toHaveCount(2);
   const statuses = page.getByTestId("paper-row").getByTestId("job-status");
   await expect(statuses.nth(0)).toHaveAttribute("data-status", "succeeded");

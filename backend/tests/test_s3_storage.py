@@ -127,12 +127,21 @@ def test_s3_versions_permissions_ranges_parsing_and_retry(
     with Session(get_engine()) as db:
         original_row = db.get_one(PaperVersion, first)
         original = original_row.storage_key
+        figure_files = {
+            item["id"]: item["file"] for item in original_row.figures or [] if item["file"]
+        }
         crop_key = next(item["file"] for item in original_row.figures if item["file"])
         newer = db.get_one(PaperVersion, version).storage_key
-    for key, content in ((original, data), (newer, newer_data), (crop_key, image.content)):
+    for key, content in ((original, data), (newer, newer_data)):
         local = storage.resolve(key)
         local.parent.mkdir(parents=True, exist_ok=True)
         local.write_bytes(content)
+    for figure_id, key in figure_files.items():
+        local = storage.resolve(key)
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(
+            viewer.client.get(f"{url}/versions/{first}/figures/{figure_id}/image").content
+        )
 
     verifier = Path(__file__).resolve().parents[2] / "scripts" / "check_s3_migration.py"
     env = dict(
@@ -142,9 +151,13 @@ def test_s3_versions_permissions_ranges_parsing_and_retry(
         STORAGE_S3_ENDPOINT=endpoint,
         STORAGE_S3_BUCKET=bucket,
     )
+    expected = 2 + len(figure_files)
     args = [sys.executable, str(verifier)]
     good = subprocess.run(args, env=env, capture_output=True, timeout=15)
-    assert good.returncode == 0 and b"Checked 3 objects, 0 mismatches" in good.stdout
+    assert (
+        good.returncode == 0
+        and f"Checked {expected} objects, 0 mismatches".encode() in good.stdout
+    ), good.stderr
     storage.resolve(crop_key).write_bytes(b"different crop")
     bad = subprocess.run(args, env=env, capture_output=True, timeout=15)
     assert bad.returncode == 1 and b"Figure differs or is missing" in bad.stderr

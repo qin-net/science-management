@@ -322,7 +322,13 @@ function FlowEditorInner({
         {
           title: title.trim(),
           expected_version: version?.version ?? 0,
-          nodes: specs,
+          nodes: specs.map(({ node_key, node_type, label, params, position }) => ({
+            node_key,
+            node_type,
+            label,
+            params,
+            position,
+          })),
           edges: edgeSpecs,
         },
       );
@@ -665,17 +671,17 @@ function FlowEditorInner({
 
       {error && <ErrorNotice error={error} onRetry={() => void save()} />}
       {runError && <ErrorNotice error={runError} onRetry={() => void onRun("manual")} />}
-      {issues.length > 0 ? (
+      {specs.length === 0 ? (
+        <div className="empty">还没有节点。从左侧节点面板拖入数据集、预处理、训练等节点开始。</div>
+      ) : issues.length > 0 ? (
         <div className="notice error" role="alert" data-testid="flow-issues">
           <strong>结构校验未通过</strong>
           <span>{describeIssues(issues)}</span>
         </div>
-      ) : specs.length > 0 ? (
+      ) : (
         <div className="notice info" data-testid="flow-valid">
           结构校验通过：端口、数据类型、必填参数与环路检查均无问题。
         </div>
-      ) : (
-        <div className="empty">还没有节点。从左侧节点面板拖入数据集、预处理、训练等节点开始。</div>
       )}
     </section>
   );

@@ -40,7 +40,8 @@ test("WRITE-14 checks a manuscript version and assembles a mapped response lette
   await form.getByLabel("截止时间").fill("2030-06-01T09:30");
   await form.getByLabel("投稿时区").fill("UTC");
   await form.getByLabel("说明").fill("正文不超过一万词");
-  await form.getByLabel("上限").fill("10000");
+  await form.getByTestId("submission-requirement-editor")
+    .getByRole("spinbutton", { name: "上限" }).fill("10000");
   await form.getByRole("button", { name: "添加要求" }).click();
   await expect(form.getByTestId("submission-requirement")).toHaveCount(1);
   await form.getByRole("button", { name: "创建投稿目标" }).click();

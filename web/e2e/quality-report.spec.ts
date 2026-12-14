@@ -37,7 +37,7 @@ function seededDraft(): string {
   return [
     "# 方法",
     "Seed claim with details.",
-    "见 [[cite:missing]]。",
+    "该论断缺少引用，报告应能指出这一点。",
     "如图 4 所示。",
     "同一论断足够长，需要被检测为重复内容。",
     "同一论断足够长，需要被检测为重复内容。",

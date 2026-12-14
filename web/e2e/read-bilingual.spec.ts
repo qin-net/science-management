@@ -108,7 +108,9 @@ test("B-2: a partial answer stays missing, and a viewer cannot generate", async 
   const { context, page: viewer } = await viewerOf(browser, page, projectUrl);
   await viewer.goto(paperUrl);
   await openBilingual(viewer);
-  await expect(page.getByTestId("bilingual-translation").first()).toContainText("标记文本（译文）");
+  await expect(viewer.getByTestId("bilingual-translation").first()).toContainText(
+    "标记文本（译文）",
+  );
   await expect(missing(viewer)).toHaveCount(3);
   await expect(viewer.getByTestId("bilingual-generate")).toHaveCount(0);
   await expect(viewer.getByTestId("bilingual-privacy")).toHaveCount(0);

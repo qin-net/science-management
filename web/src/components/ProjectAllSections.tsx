@@ -167,7 +167,13 @@ export function ProjectAllSections({
             canWrite={writable}
           />
           {workspace && <Members workspace={workspace} />}
-          {workspace && <TeamRolesPanel workspace={workspace} project={project} />}
+          {workspace && (
+            <TeamRolesPanel
+              key={`team-roles:${project.id}:${revision}`}
+              workspace={workspace}
+              project={project}
+            />
+          )}
         </div>
       </div>
       <IdeaGalaxy key={`galaxy:${project.id}`} projectId={project.id} />
@@ -212,13 +218,16 @@ export function ProjectAllSections({
         canWrite={writable}
       />
       <LiteratureMatrix
-        key={`matrix:${project.id}`}
+        key={`matrix:${project.id}:${revision}`}
         projectId={project.id}
         canWrite={writable}
       />
-      <LiteratureComparison key={`comparison:${project.id}`} projectId={project.id} />
+      <LiteratureComparison
+        key={`comparison:${project.id}:${revision}`}
+        projectId={project.id}
+      />
       <ConflictsPanel
-        key={`conflicts:${project.id}`}
+        key={`conflicts:${project.id}:${revision}`}
         projectId={project.id}
         canWrite={writable}
       />

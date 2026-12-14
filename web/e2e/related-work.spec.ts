@@ -41,7 +41,8 @@ async function createProject(page: Page, name: string): Promise<{ url: string; i
 async function upload(page: Page, file: string, title: string): Promise<string> {
   const before = await page.getByTestId("paper-row").count();
   await page.getByTestId("upload-input").setInputFiles(fixture(file));
-  const row = page.getByTestId("paper-row").nth(before);
+  await expect(page.getByTestId("paper-row")).toHaveCount(before + 1);
+  const row = page.getByTestId("paper-row").filter({ hasText: file }).first();
   await expect(row.getByTestId("job-status")).toHaveAttribute("data-status", "succeeded");
   const href = await row.getByRole("link").first().getAttribute("href");
   const paperId = href?.split("/papers/")[1]?.split("?")[0];

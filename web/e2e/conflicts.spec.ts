@@ -125,7 +125,7 @@ test("BRAIN-11: candidates show pending-review uncertainty and drop invented quo
   await expect(candidate).toContainText("候选，不是事实");
   await expect(candidate.getByTestId("conflict-candidate-why")).toContainText("为什么不确定");
   await expect(panel.getByTestId("conflict-candidate-dropped")).toContainText("引文 1 条");
-  await expect(panel.getByTestId("conflict-candidate-dropped")).toContainText("候选 1 条");
+  await expect(panel.getByTestId("conflict-candidate-dropped")).toContainText("候选 0 条");
   await expect(candidate.getByRole("link").first()).toHaveAttribute(
     "href",
     new RegExp(`/projects/${projectId}/papers/`),

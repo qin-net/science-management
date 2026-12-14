@@ -1008,7 +1008,7 @@ export function SubmissionWorkflow({
               ) : (
                 <ul>
                   {selected.requirements.map((item) => (
-                    <li key={item.key}>
+                    <li key={item.key} data-testid="submission-requirement">
                       {KIND_LABEL[item.kind]} · {item.label} · {requirementText(item)}
                     </li>
                   ))}

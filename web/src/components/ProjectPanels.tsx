@@ -308,7 +308,7 @@ export function ProjectForm({
         <textarea name="background" defaultValue={project.background} disabled={archived} />
       </label>
       {error && <ErrorNotice error={error} />}
-      {saved && <span className="muted small">已保存</span>}
+      {saved && <span className="muted small" data-testid="project-saved">已保存</span>}
       <div className="row">
         {!archived && <button className="primary">保存</button>}
         <button

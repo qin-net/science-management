@@ -169,7 +169,7 @@ export class CollabSession {
   private connectWebSocket(): void {
     if (this.stopped || typeof window === "undefined") return;
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-    const url = `${protocol}://${window.location.host}${this.basePath}/ws`;
+    const url = `${protocol}://${window.location.host}/api/v1${this.basePath}/ws`;
     let socket: WebSocket;
     try {
       socket = new WebSocket(url);
@@ -222,7 +222,7 @@ export class CollabSession {
   private async pollOnce(): Promise<void> {
     if (this.stopped) return;
     try {
-      const response = await fetch(`${this.basePath}/events?after=${this.cursor}&limit=200`, {
+      const response = await fetch(`/api/v1${this.basePath}/events?after=${this.cursor}&limit=200`, {
         cache: "no-store",
       });
       if (!response.ok) {
@@ -329,7 +329,7 @@ export class CollabSession {
 
   private async postEvent(kind: "update" | "awareness", data: string): Promise<boolean> {
     try {
-      const response = await fetch(`${this.basePath}/events`, {
+      const response = await fetch(`/api/v1${this.basePath}/events`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind, data }),

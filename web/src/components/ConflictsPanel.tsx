@@ -90,6 +90,7 @@ type PaperOption = {
   id: string;
   title: string | null;
   current_version: { current_parse_job_id: string | null } | null;
+  parse_job?: { status: string } | null;
 };
 
 type CandidateClaim = {
@@ -298,6 +299,9 @@ export function ConflictsPanel({
   const papers = useResource(
     () => api<{ items: PaperOption[] }>(`/projects/${projectId}/papers?limit=50`),
     `conflict-papers:${projectId}`,
+    (data) => data.items.some(
+      (paper) => paper.parse_job?.status === "queued" || paper.parse_job?.status === "running",
+    ),
   );
   const [selected, setSelected] = useState<string[]>([]);
   const [candidateResult, setCandidateResult] = useState<CandidateResponse | null>(null);

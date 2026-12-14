@@ -28,7 +28,7 @@ test("MEET-05 exports real versioned milestones and directed task edges as edita
   const savedUrl = new URL(href, page.url());
   savedUrl.pathname = savedUrl.pathname.replace(/\/file$/, "");
   const saved = await (await page.request.get(savedUrl.toString())).json();
-  await report.getByLabel("附带里程碑路线图和任务依赖图（仅独立 PPTX）").check();
+  await report.getByLabel(/附带里程碑路线图、任务依赖图和论文关系图/).check();
   const emptyDownload = page.waitForEvent("download");
   await reportButton.click();
   execFileSync(process.env.E2E_PYTHON ?? "python3", [check, (await (await emptyDownload).path())!, "--empty"]);

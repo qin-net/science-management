@@ -96,7 +96,7 @@ test("S032 records an external experiment and reads the exact inputs after refre
   }
   await comparison.getByRole("button", { name: "比较指标" }).click();
   await expect(comparison.getByText(/未绑定固定版本/)).toBeVisible();
-  const accuracy = comparison.getByRole("row").filter({ hasText: "Accuracy" });
+  const accuracy = comparison.getByRole("row").filter({ hasText: "Accuracy" }).first();
   await expect(accuracy.getByRole("cell")).toHaveText(["%", "80", "87", "7"]);
   const chart = comparison.getByRole("region", { name: "指标对比图" });
   await expect(chart.getByText("基线 80 · 对比 87")).toBeVisible();

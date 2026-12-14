@@ -58,13 +58,40 @@ def cross_block_annotation_pdf() -> bytes:
 FACT = "The Orion trial achieved a 71 percent success rate in validation runs."
 
 
-def pdf_with_late_fact(fact: str = FACT) -> bytes:
+def pdf_with_late_fact(fact: str = FACT, *, min_chars: int = 0) -> bytes:
+    """Twelve pages of unrelated notes and the fact alone on the thirteenth.
+
+    ``min_chars`` pads the first twelve pages so the extracted text exceeds a context
+    budget. The fact page stays a single block starting at offset 0, which the retrieval
+    range assertions rely on.
+    """
     pdf = FPDF(unit="pt")
     pdf.set_font("helvetica", size=12)
+    filler_per_page = -(-min_chars // 12) if min_chars else 0
+    line = (
+        "Wetland survey notes record migratory birds, seasonal water levels, vegetation "
+        "cover and weather observations across the reserve. "
+    )
     for page in range(12):
         pdf.add_page()
-        pdf.text(40, 100, f"Birds breed near the wetland in spring. Survey area {page}.")
+        if filler_per_page:
+            pdf.set_font("helvetica", size=6)
+            written = 0
+            number = 0
+            y = 30
+            while written < filler_per_page:
+                prefix = f"Appendix {page + 1}.{number}. "
+                chunk = (prefix + line)[:110]
+                chunk = chunk[: min(len(chunk), filler_per_page - written)]
+                pdf.text(20, y, chunk)
+                written += len(chunk)
+                number += 1
+                y += 8
+            pdf.set_font("helvetica", size=12)
+        else:
+            pdf.text(40, 100, f"Birds breed near the wetland in spring. Survey area {page}.")
     pdf.add_page()
+    pdf.set_font("helvetica", size=12)
     pdf.text(40, 100, fact)
     return bytes(pdf.output())
 

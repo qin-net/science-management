@@ -119,7 +119,7 @@ test("V2: edit a decision, keep the draft on a conflict, then reject the stale s
   await addDecision(page, "Old title", "First decision", await localAfter(page, 60));
 
   await page.getByTestId("decision-edit").click();
-  await page.getByTestId("decision-title-input").fill("Renamed decision");
+  await page.getByTestId("decision-item").getByTestId("decision-title-input").fill("Renamed decision");
   await page.getByTestId("decision-save").click();
   await expect(page.getByTestId("decision-title")).toHaveText("Renamed decision");
   await page.goto("/");
@@ -137,10 +137,10 @@ test("V2: edit a decision, keep the draft on a conflict, then reject the stale s
   });
   expect(raced.ok()).toBeTruthy();
 
-  await page.getByTestId("decision-title-input").fill("My unsaved title");
+  await page.getByTestId("decision-item").getByTestId("decision-title-input").fill("My unsaved title");
   await page.getByTestId("decision-save").click();
   await expect(page.getByTestId("decision-item")).toContainText("内容已被他人修改");
-  await expect(page.getByTestId("decision-title-input")).toHaveValue("My unsaved title");
+  await expect(page.getByTestId("decision-item").getByTestId("decision-title-input")).toHaveValue("My unsaved title");
   await page.getByTestId("decision-item").getByRole("button", { name: "取消" }).click();
   await page.reload();
   await expect(page.getByTestId("decision-title")).toHaveText("Changed elsewhere");

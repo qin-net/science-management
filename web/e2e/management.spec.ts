@@ -57,19 +57,19 @@ test("project: edit goal and name, archive makes it read-only, restore makes it 
   await upload(page, fixture("rotate-0.pdf"));
 
   await page.getByLabel("项目名称").fill("Renamed project");
-  await page.getByLabel("研究目标").fill("Find out whether boxes match ink");
+  await page.locator('textarea[name="goal"]').fill("Find out whether boxes match ink");
   await page.getByLabel("研究背景").fill("Background text");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.getByText("已保存")).toBeVisible();
+  await expect(page.getByTestId("project-saved")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Renamed project", level: 1 })).toBeVisible();
 
   await page.reload();
   await expect(page.getByLabel("项目名称")).toHaveValue("Renamed project");
-  await expect(page.getByLabel("研究目标")).toHaveValue("Find out whether boxes match ink");
+  await expect(page.locator('textarea[name="goal"]')).toHaveValue("Find out whether boxes match ink");
   await expect(page.getByLabel("研究背景")).toHaveValue("Background text");
 
   await page.getByRole("button", { name: "归档项目" }).click();
-  await expect(page.getByText("已归档，只读")).toBeVisible();
+  await expect(page.getByTestId("project-archived")).toBeVisible();
   await expect(page.getByLabel("项目名称")).toBeDisabled();
   await expect(page.getByRole("button", { name: "保存", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("upload-input")).toHaveCount(0);
@@ -77,11 +77,11 @@ test("project: edit goal and name, archive makes it read-only, restore makes it 
 
   // The state is on the server, not in the page.
   await page.goto(url);
-  await expect(page.getByText("已归档，只读")).toBeVisible();
+  await expect(page.getByTestId("project-archived")).toBeVisible();
   await expect(page.getByTestId("upload-input")).toHaveCount(0);
 
   await page.getByRole("button", { name: "恢复项目" }).click();
-  await expect(page.getByText("已归档，只读")).toBeHidden();
+  await expect(page.getByTestId("project-archived")).toBeHidden();
   await expect(page.getByLabel("项目名称")).toBeEnabled();
   await expect(page.getByTestId("upload-input")).toBeVisible();
   await page.reload();

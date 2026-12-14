@@ -47,6 +47,7 @@ test("WRITE-03/04 edits and versions LaTeX, lints lines, completes real keys and
   await page.getByLabel("项目名称").fill("LaTeX fixture");
   await page.getByRole("button", { name: "创建项目" }).click();
   await page.getByRole("link", { name: "LaTeX fixture" }).first().click();
+  await expect(page.getByRole("heading", { name: "LaTeX fixture", level: 1 })).toBeVisible();
   const projectUrl = page.url();
 
   await page.getByTestId("upload-input").setInputFiles(fixture("multipage.pdf"));
@@ -147,9 +148,9 @@ test("WRITE-03/04 edits and versions LaTeX, lints lines, completes real keys and
 
   // An archived project is read-only even for its owner.
   await page.getByRole("button", { name: "归档项目" }).click();
-  await expect(page.getByText("已归档，只读")).toBeVisible();
+  await expect(page.getByTestId("project-archived")).toBeVisible();
   await page.reload();
-  await expect(page.getByText("已归档，只读")).toBeVisible();
+  await expect(page.getByTestId("project-archived")).toBeVisible();
   const archivedQuestions = page.getByRole("region", { name: "研究问题" });
   await archivedQuestions.getByRole("button", { name: "打开写作工作区" }).click();
   const archivedLatex = page.getByTestId("manuscript-latex");

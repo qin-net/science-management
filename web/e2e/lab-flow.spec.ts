@@ -47,7 +47,7 @@ test("LAB-22 saves a React Flow DAG version, rejects a cycle and compiles to an 
       图表类型: "chart_1",
     }[field];
     await panel.getByLabel("编辑节点").selectOption(key!);
-    await panel.getByLabel(new RegExp(`${field}（必填）`)).fill(`e2e-${field}`);
+    await panel.getByLabel(field, { exact: true }).fill(`e2e-${field}`);
   }
 
   await connect(page, "dataset_1", "dataset", "preprocess_1", "data");

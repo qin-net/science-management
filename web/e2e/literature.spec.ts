@@ -100,7 +100,7 @@ test("J1: all three sources are listed with status and time, results are merged 
 test("PubMed is independently selectable and returns a link to the original record", async ({ page }) => {
   await signUp(page);
   await createProject(page);
-  const sourcePicker = page.getByRole("group", { name: "检索来源" });
+  const sourcePicker = page.getByTestId("literature-search").getByRole("group", { name: "检索来源" });
   const pubmed = sourcePicker.getByRole("checkbox", { name: "PubMed" });
   await expect(pubmed).not.toBeChecked();
   await expect(sourcePicker.getByRole("checkbox", { name: "Crossref" })).toBeChecked();
@@ -137,7 +137,7 @@ test("DBLP can be selected in search and Radar, with incompatible year inputs ex
   const year = literature.getByLabel("起始年份");
   const submit = literature.getByRole("button", { name: "检索", exact: true });
   await year.fill("2020");
-  await expect(literature.getByText(/DBLP 不支持年份范围/)).toBeVisible();
+  await expect(literature.getByText(/DBLP、GitHub 和 Zenodo 不支持年份范围/)).toBeVisible();
   await expect(submit).toBeDisabled();
   await year.fill("");
   await search(page, "bibliographic index");
@@ -158,7 +158,7 @@ test("DBLP can be selected in search and Radar, with incompatible year inputs ex
   const radarYear = radar.getByLabel("起始年份");
   const capture = radar.getByRole("button", { name: "采集检索快照" });
   await radarYear.fill("2020");
-  await expect(radar.getByText(/DBLP 不支持年份范围/)).toBeVisible();
+  await expect(radar.getByText(/DBLP、GitHub 和 Zenodo 不支持年份范围/)).toBeVisible();
   await expect(capture).toBeDisabled();
   await expect(radar.getByRole("button", { name: "保存追踪范围" })).toBeDisabled();
   await radarYear.fill("");

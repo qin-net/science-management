@@ -93,7 +93,7 @@ export function ProjectFrame({
         <div className="row">
           <h1>{project.data.name}</h1>
           {project.data.status === "archived" && (
-            <span className="badge cancelled">已归档，只读</span>
+            <span className="badge cancelled" data-testid="project-archived">已归档，只读</span>
           )}
         </div>
         {project.data.goal && <p className="muted project-goal">{project.data.goal}</p>}
