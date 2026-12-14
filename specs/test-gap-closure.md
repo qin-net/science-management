@@ -90,6 +90,8 @@
 | Temporal | `temporalio/auto-setup:1.25.2` + `postgres:16-alpine`，`:7233` | 真实 workflow/activity 周期（通知扫描与投递） | 通过 |
 | Neo4j / Graphiti | `neo4j:5-community`，`:7687` | 真实 episode 写入、列表与检索 roundtrip | 通过 |
 | VersityGW | 1.11.0，独立私有 bucket | `test_s3_storage` 的 S3 全链路与 `check_s3_migration.py` 对象校验 | 通过 |
+| SMTP sink | `axllent/mailpit`，`:1025`/`:8025` | `send_email` 真实 SMTP 投递，sink API 收到主题与收件人 | 通过 |
+| XeLaTeX PDF | TeX Live 2023（`texlive-xetex`、`texlive-lang-chinese`、`fonts-noto-cjk`） | `TEST_MANUSCRIPT_PDF=1`：中文标题与字面命令的 PDF 下载 | 通过 |
 | Pandoc / Tesseract / E5 | Pandoc 3.1.3；Tesseract `eng`+`chi_sim`；E5-small ONNX | 导出、OCR、真实向量检索与排序（37 项定向用例） | 通过 |
 
 ### 6.3 无法在本机验证
