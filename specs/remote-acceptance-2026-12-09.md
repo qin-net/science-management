@@ -66,7 +66,7 @@
 ## 未覆盖与限制
 
 - 浏览器栈仍使用本地假模型和假检索上游；真实 IEEE/ACM、PubMed、Semantic Scholar、DBLP、OpenAlex 联机路径与真实 PaperAgent 实例未在浏览器全链路中联机。
-- 可选外部服务按内存滚动验证：Redis、MLflow、Jupyter、GROBID、Keycloak、Temporal、Neo4j/Graphiti、VersityGW 均已跑通；RAGFlow（>4 GB）、Presenton（需外部 LLM）、WhisperX/FunASR/CosyVoice（模型与 CPU 推理）受 3.7 GiB 验收机限制未能常驻。
+- 可选外部服务按内存滚动验证：Redis、MLflow、Jupyter、GROBID、Keycloak、Temporal、Neo4j/Graphiti、VersityGW 均已跑通；2026-12-14 补测真实 SMTP（Mailpit）与真实 XeLaTeX 中文 PDF 均通过；RAGFlow（>4 GB）、Presenton（需外部 LLM）、WhisperX/FunASR/CosyVoice（模型与 CPU 推理）受 3.7 GiB 验收机限制未能常驻。
 - 仅验证 Chromium 无头模式，未覆盖 Firefox/WebKit 和真机移动端；Flutter 客户端仍需真机验收。
 - 验收机为 2 vCPU / 3.7 GiB，浏览器用例串行执行；全量耗时约 35 分钟。
 

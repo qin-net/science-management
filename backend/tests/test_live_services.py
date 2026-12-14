@@ -6,9 +6,11 @@ run this module, then stop the service.
 """
 
 import os
+import time
 import uuid
 from pathlib import Path
 
+import httpx
 import pytest
 
 from researchos import grobid, mlflow_tracking, oidc, redis_client, redis_lease
@@ -21,6 +23,9 @@ JUPYTER_URL = os.environ.get("TEST_JUPYTER_SERVER_URL", "")
 JUPYTER_TOKEN = os.environ.get("TEST_JUPYTER_TOKEN", "")
 GROBID_URL = os.environ.get("TEST_GROBID_URL", "")
 OIDC_ISSUER = os.environ.get("TEST_OIDC_ISSUER", "")
+SMTP_HOST = os.environ.get("TEST_SMTP_HOST", "")
+SMTP_PORT = os.environ.get("TEST_SMTP_PORT", "")
+SMTP_HTTP = os.environ.get("TEST_SMTP_HTTP_URL", "")
 REAL_PAPER = Path(__file__).resolve().parents[2] / "samples" / "pdfs" / "1706.03762.pdf"
 
 
@@ -163,3 +168,34 @@ def test_real_keycloak_discovery_jwks_and_rejected_code():
             client_secret="",
         )
     assert rejected.value.code == "oidc_token_exchange_failed"
+
+
+@pytest.mark.skipif(
+    not (SMTP_HOST and SMTP_PORT and SMTP_HTTP),
+    reason="set TEST_SMTP_HOST, TEST_SMTP_PORT and TEST_SMTP_HTTP_URL to a live SMTP sink",
+)
+def test_real_smtp_delivery_reaches_the_sink(settings):
+    from researchos.notification_worker import send_email
+
+    settings.set(
+        smtp_host=SMTP_HOST,
+        smtp_port=int(SMTP_PORT),
+        smtp_username="",
+        smtp_password=None,
+        smtp_from="ResearchOS <researchos@example.com>",
+        smtp_starttls=False,
+    )
+    recipient = "live-smtp@example.com"
+    subject = f"researchos live smtp {uuid.uuid4().hex}"
+    assert send_email(get_settings(), recipient, subject, "hello from the live test")
+
+    url = f"{SMTP_HTTP.rstrip('/')}/api/v1/messages"
+    for _ in range(25):
+        response = httpx.get(url, timeout=5.0)
+        response.raise_for_status()
+        for message in response.json().get("messages", []):
+            if message.get("Subject") == subject:
+                assert recipient in {entry.get("Address") for entry in message["To"]}
+                return
+        time.sleep(0.2)
+    pytest.fail("the SMTP sink did not receive the message")
